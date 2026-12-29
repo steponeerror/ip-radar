@@ -31,7 +31,6 @@ from ipdb._hashretention import _layout
 
 _REC_HEAD = struct.Struct("<II")
 _SPOOL_HEARTBEAT_ROWS = 10_000
-_ALGOS = 4                     # _layout._ALGO_NUM:md5/sha1/sha256/sha512
 
 
 def spool_dir(root, source: str) -> Path:
@@ -57,19 +56,30 @@ def _read_bucket(path: Path) -> list[tuple[bytes, bytes]]:
 
 
 def _clear_spool_siblings(spool_root: Path) -> None:
-    """清 <留档根>/spool/ 下别的源留下的暂存目录(review-2202 R1-7)。
+    """清 <留档根>/spool/ 下没有活属主在途轮的兄弟目录(review-2202 R1-7/R2-1)。
 
     进程被硬杀后 spool/<源名>/ 留在盘上,那个源以后不再归档就永远
-    留着(codelake 一次约 340 MB)。归档轮串行在同一把排他锁里
-    (apply_round 在 with exclusive 内消费喂入生成器,残目录清理、
-    建目录、落桶全在锁内),开头顺手清兄弟目录没有并发窗口。只在
-    父目录名恰好是 spool 时才动手,别的调用形状不动。
+    留着(codelake 一次约 340 MB)。归档轮之间隔着 apply_round 的批间
+    让渡窗口(#2170 lock.yield_lock),别的进程可能在窗口里开新轮,所以
+    只清「没有活着的在途轮」的兄弟:meta.in_progress 里有登记且
+    _layout.round_owner_alive(rec) is True 的源跳过(在途);没登记、
+    或属主已死 → 照删(崩溃残留、下线源都在这一类)。读 meta 抛异常
+    这一轮什么都不清,留给下一轮——宁可留目录,不能让清目录毁掉本轮。
+    只在父目录名恰好是 spool 时才动手,别的调用形状不动。
     """
     parent = spool_root.parent
     if parent.name != "spool" or not parent.exists():
         return
+    try:
+        in_progress = _layout.read_meta(parent.parent).get("in_progress", {})
+    except Exception:                      # noqa: BLE001 — meta 读不了不清
+        return
     for entry in parent.iterdir():
         if entry.name == spool_root.name:
+            continue
+        rec = in_progress.get(entry.name)
+        if isinstance(rec, dict) \
+                and _layout.round_owner_alive(rec) is True:
             continue
         if entry.is_dir():
             shutil.rmtree(entry, ignore_errors=True)
@@ -83,18 +93,22 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
 
     第一遍(落桶):桶号 = (算法号 − 1) × 每算法桶数 + 摘要首字节 //
     步长,gzip 追加写;第二遍:按桶号顺序逐桶整读、桶内稳定排序、
-    逐条产出,读完即释放。buckets 必须是 4 的倍数(每算法
-    buckets // 4 个桶);桶数给了非 4 倍数直接 ValueError——桶号映射
-    依赖它(review-2202 R1-2:buckets 真参与映射,不再是不生效的形参)。
-    非哈希行(非 dict / hash_prefix 抛任何异常)原样透传到末尾、
-    相对顺序不变。
+    逐条产出,读完即释放。buckets 必须是正的 4 的倍数且每算法桶数
+    整除 256(1/2/4/…/256),否则 ValueError——桶号映射依赖它
+    (review-2202 R1-2/R2-2:旧校验放过 0 → ZeroDivisionError、12/20 →
+    sha512 段 IndexError、负 4 倍数 → 负步长回绕落错桶)。每算法桶数
+    取 len(_layout._ALGO_NUM),不再手抄算法个数(算法表加项时不同步
+    会悄悄错位)。非哈希行(非 dict / hash_prefix 抛任何异常)原样
+    透传到末尾、相对顺序不变。
     """
     from ipdb._sources import _lmdb
 
-    if buckets % _ALGOS or buckets // _ALGOS > 256:
-        raise ValueError(f"buckets must be a multiple of {_ALGOS}"
-                         f" with at most 256 per algo: {buckets}")
-    per_algo = buckets // _ALGOS
+    per_algo, rem = divmod(buckets, len(_layout._ALGO_NUM))
+    if buckets <= 0 or rem or per_algo > 256 or 256 % per_algo:
+        raise ValueError(
+            "buckets must be a positive multiple of"
+            f" {len(_layout._ALGO_NUM)} whose per-algo share divides 256:"
+            f" {buckets}")
     step = 256 // per_algo
 
     spool_root = Path(spool_root)
@@ -103,14 +117,13 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
         shutil.rmtree(spool_root)          # 上一轮残目录,下一轮开头清
     spool_root.mkdir(parents=True)
     bucket_paths = [spool_root / f"{i:02x}.jsonl.gz" for i in range(buckets)]
-    handles = []
     try:
         # ── 第一遍:落桶 ──────────────────────────────────────
         tail = []                          # 非哈希行:最后原样透传
         n = 0
+        handles = [gzip.open(p, "ab", compresslevel=1)
+                   for p in bucket_paths]   # 列表推导在 try 外:失败时无句柄要关
         try:
-            handles = [gzip.open(p, "ab", compresslevel=1)
-                       for p in bucket_paths]
             for row in rows:
                 key = None
                 if isinstance(row, dict):
@@ -134,6 +147,10 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
         finally:
             for h in handles:
                 h.close()
+            # 关过的 GzipFile 仍被 handles 列表引用会留任缓冲(replay 实测:
+            # 不置空第二遍常驻 +15 MB,VmHWM 回放 88 → 103 MB 超 96 门),
+            # 第二遍开始前释放(review-2202 R2-3:外层 finally 的关句柄
+            # 循环是死代码已删,句柄开关只在内层 try/finally)。
             handles = []
         # ── 第二遍:按桶号顺序逐桶读回(单调映射,不再归并)────
         done = 0
@@ -146,6 +163,4 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
                                   interval_s=heartbeat_interval_s)
         yield from tail
     finally:
-        for h in handles:
-            h.close()
         shutil.rmtree(spool_root, ignore_errors=True)

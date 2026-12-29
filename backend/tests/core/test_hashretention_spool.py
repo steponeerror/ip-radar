@@ -79,9 +79,13 @@ def test_smaller_bucket_count_still_global_ascending(tmp_path):
     assert sorted(map(_canon, rows)) == sorted(map(_canon, out))
 
 
-def test_invalid_bucket_count_rejected(tmp_path):
+@pytest.mark.parametrize("bad", [0, 3, 12, 20, -4, 1028])
+def test_invalid_bucket_count_rejected(tmp_path, bad):
+    # review-2202 R2-2:校验 = 映射真正依赖的条件——正的 4 的倍数、
+    # 每算法桶数整除 256;0(ZeroDivisionError)、12/20(sha512 段
+    # IndexError)、-4(负步长回绕)、1028(每算法 257 > 256)都拒。
     with pytest.raises(ValueError):
-        list(_spool.sorted_rows(iter([]), tmp_path / "spool", buckets=3))
+        list(_spool.sorted_rows(iter([]), tmp_path / "spool", buckets=bad))
 
 
 # ── T2 透传 ────────────────────────────────────────────────────
@@ -134,8 +138,8 @@ def test_stale_spool_dir_cleared_at_start(tmp_path):
 
 
 def test_sibling_spool_dirs_cleared_at_start(tmp_path):
-    # review-2202 R1-7:别的源留下的暂存目录,轮首一并清(归档轮
-    # 都在 apply_round 的排他锁内串行,无并发窗口)。
+    # review-2202 R1-7:别的源留下的暂存目录,轮首一并清;meta 里
+    # 没有在途登记的都清(review-2202 R2-1)。
     root = tmp_path / "ret"
     sibling = _spool.spool_dir(root, "gone_source")
     sibling.mkdir(parents=True)
@@ -146,6 +150,67 @@ def test_sibling_spool_dirs_cleared_at_start(tmp_path):
     assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
     assert not sibling.exists()
     assert list((root / "spool").iterdir()) == []   # 只剩空父目录
+
+
+def _alive_round_rec() -> dict:
+    import os
+
+    import psutil
+    return {"pid": os.getpid(),
+            "pid_created": psutil.Process().create_time()}
+
+
+def _write_meta_in_progress(root: Path, source: str, rec: dict) -> None:
+    from ipdb._hashretention import _layout
+    meta = _layout.read_meta(root)
+    meta.setdefault("in_progress", {})[source] = rec
+    _layout.write_meta(root, meta)
+
+
+def test_sibling_with_live_in_progress_round_kept(tmp_path):
+    # review-2202 R2-1:apply_round 批间让渡窗口(#2170 yield_lock)
+    # 里别的进程可能开着在途轮,活属主的兄弟目录不能清——清了它
+    # 下一桶读回就 FileNotFoundError,整轮白跑。
+    root = tmp_path / "ret"
+    sibling = _spool.spool_dir(root, "in_flight")
+    sibling.mkdir(parents=True)
+    (sibling / "00.jsonl.gz").write_bytes(b"junk")
+    _write_meta_in_progress(root, "in_flight", _alive_round_rec())
+    rows = _random_rows(10)
+    out = list(_spool.sorted_rows(
+        iter(rows), _spool.spool_dir(root, "live_source")))
+    assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
+    assert sibling.exists()
+
+
+def test_sibling_with_dead_owner_in_progress_cleared(tmp_path):
+    # 登记在但属主已死(pid/启动时刻不匹配 = round_owner_alive False)
+    # → 崩溃残留,照清。
+    root = tmp_path / "ret"
+    sibling = _spool.spool_dir(root, "dead_round")
+    sibling.mkdir(parents=True)
+    rec = _alive_round_rec()
+    rec["pid_created"] += 1.0
+    _write_meta_in_progress(root, "dead_round", rec)
+    rows = _random_rows(10)
+    list(_spool.sorted_rows(
+        iter(rows), _spool.spool_dir(root, "live_source")))
+    assert not sibling.exists()
+
+
+def test_unreadable_meta_skips_sibling_clear(tmp_path):
+    # review-2202 R2-1:读 meta 抛异常这一轮什么都不清也不抛——
+    # 宁可留目录给下一轮,不能让清目录毁掉本轮。
+    from ipdb._hashretention import _layout
+    root = tmp_path / "ret"
+    sibling = _spool.spool_dir(root, "anyone")
+    sibling.mkdir(parents=True)
+    _layout.meta_path(root).write_text("not json", encoding="utf-8")
+    rows = _random_rows(10)
+    out = list(_spool.sorted_rows(
+        iter(rows), _spool.spool_dir(root, "live_source")))
+    assert sorted(map(_canon, out)) == sorted(map(_canon, rows))
+    assert sibling.exists()
 
 
 # ── T5 心跳 ──────────────────────────────────────────────────
@@ -298,13 +363,22 @@ def _decode_stats_key(raw: bytes) -> str:
 # ── T8 内存 ────────────────────────────────────────────────────
 
 def test_sorted_rows_memory_under_96mb(tmp_path):
+    # 每行塞一个约 8 KB 的字段(review-2202 R2-4):10,000 行约 80 MB
+    # 数据,归并版/整轮常驻版会多出 80 MB 以上而红;逐桶版单桶只有
+    # 几十行、几 MB,地板仍是 256 份 zlib 状态(下段注释)。行在
+    # tracemalloc.start() 之前建好,不计入;产出逐条消费不攒列表。
+    filler = "x" * 8192
     rows = _random_rows(10_000)
+    for row in rows:
+        row["e"]["note"] = filler
     tracemalloc.start()
     _base, _ = tracemalloc.get_traced_memory()
-    out = list(_spool.sorted_rows(iter(rows), tmp_path / "spool"))
+    n = 0
+    for _row in _spool.sorted_rows(iter(rows), tmp_path / "spool"):
+        n += 1
     _cur, peak = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    assert len(out) == len(rows)
+    assert n == len(rows)
     # 阈值 96 MB 而非原任务书的 32 MB:256 个 gzip 句柄各带一份 zlib
     # 压缩器状态,隔离测 256 个 zlib.compressobj = +65 MB、256 个普通
     # open 句柄只有 +1.2 MB,本测试实测约 79 MB,与任务书附录 B 的
