@@ -235,10 +235,14 @@ def test_c9_stop_seed_terminates_child(tmp_path, caplog):
     src = _stage(tmp_path, _hash_rows(1))
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     result: dict = {}
+    # OCR-2203-1:取消判据 = stop_event 置位。生产里 runner 把 _seed_stop
+    # 作为 stop_event 接进 archive_in_subprocess(_hook.py runner 闭包),
+    # stop_seed 先置它再 terminate;这里用公开 Event 复现同一接线。
+    stop_event = threading.Event()
 
     def _run():
         result["rep"] = _hook.archive_in_subprocess(
-            src, root=tmp_path / "rr", argv=argv)
+            src, root=tmp_path / "rr", argv=argv, stop_event=stop_event)
 
     with caplog.at_level(logging.INFO,
                          logger="ipdb._hashretention._hook"):
@@ -252,13 +256,14 @@ def test_c9_stop_seed_terminates_child(tmp_path, caplog):
                 _hook._archive_children_lock.acquire()
             pids = list(_hook._archive_children)
         assert pids
+        stop_event.set()
         _hook.stop_seed()
         t.join(timeout=30)
     assert not t.is_alive()
     assert result["rep"] is None
     assert all(not psutil.pid_exists(p) for p in pids)
-    # R2-1(#2203 评审):关停走取消终态 —— 不记「failed rc=」,只留
-    # 「stopped by signal」的信息行。
+    # R2-1(#2203 评审)+ OCR-2203-1:关停走取消终态(事件置位判取消)——
+    # 不记「failed rc=」,只留「stopped by signal」的信息行。
     assert not any("failed rc=" in r.getMessage() for r in caplog.records)
     assert any("stopped by signal" in r.getMessage() for r in caplog.records)
 
@@ -371,6 +376,24 @@ def test_r16_stop_event_eof_not_logged_failed(tmp_path, caplog):
             src, root=tmp_path / "rr", argv=argv, stop_event=stop_event)
     assert rep is None
     assert not any("failed rc=" in r.getMessage() for r in caplog.records)
+
+
+def test_r18_neg_rc_without_stop_event_logged_failed(tmp_path, caplog):
+    """OCR-2203-1:stop_event 未置位、子进程被 SIGKILL(-9)自终 →
+    负 rc 是没人发过的信号(OOM-kill / 外部 kill),按失败留尾记
+    「failed rc=」,不当「stopped by signal」INFO 降级 —— 取消判据 =
+    stop_event.is_set()(照 _rebuild_via_subprocess 父侧标记口径)。"""
+    src = _stage(tmp_path, _hash_rows(1))
+    argv = [sys.executable, "-c",
+            "import os, signal; os.kill(os.getpid(), signal.SIGKILL)"]
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._hashretention._hook"):
+        rep = _hook.archive_in_subprocess(
+            src, root=tmp_path / "rr", argv=argv)   # 不传 stop_event
+    assert rep is None
+    assert any("failed rc=" in r.getMessage() for r in caplog.records)
+    assert not any("stopped by signal" in r.getMessage()
+                   for r in caplog.records)
 
 
 def test_r17_archive_cli_wires_stage_sink(tmp_path, monkeypatch, capsys):
