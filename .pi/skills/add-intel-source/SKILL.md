@@ -727,7 +727,7 @@ bash scripts/materialize_source.sh <name>        # fetch→rebuild→sentinel;�
 15. **`ops/agent-v2/bench/add-domain/keyless-rules.json`**:带钥源只登记这一行(`name` / `env` / `reason`),一次即可、不重冻宇宙(所有者 2026-12-10 裁);带证据索引源的五处手工登记(publisher + `SAME_OPERATOR_META`、手册双语句、`backend/ipdb/_eval/keyed_control.json`、`backend/ipdb/_eval/key_verdicts.jsonl` 等)同见 Phase 4「合入后五处手工登记」☐ 块。
 18. **社交预览 PNG + GitHub About**:PNG 要专用 venv 重出再在 repo Settings → Social preview 手工上传;About 由 `scripts/merge_pr.py` 收尾经 `scripts/sync_github_about.py` 尽力同步——机器到不了 GitHub;细账见 Phase 4 命令块注释。
 23. **`auth.db` 里每个 API key 的源集合**:管理员按 key 勾选(私源保密设计的一部分),不自动扩;新源合入后到 Admin → API Keys 逐 key 补勾(Route A 第 4 步)。
-25. **名册节**(`backend/ipdb/sources.d/README.md` 的「存量源留代码名册」):数字由 `--fix` 写(#25 写面票交付后),行和理由仍人写;过渡说明见该节头注(堆一 #2180 加)。
+25. **名册节**(`backend/ipdb/sources.d/README.md` 的「存量源留代码名册」):数字由 `--fix` 写,行和理由仍人写;过渡说明见该节头注(堆一 #2180 加,写腿 #2190 交付)。
 26. **`scripts/test_check_source_counts.py` + 说法级例外表**:只有新增一种文档说法时才碰;通扫红句会自带指路提示。
 27. **记录句**(`doc/CHANGELOG.md` 条目、`doc/NEEDS.md` 记录行、`doc/GLOSSARY.md` 历史句):记录性文字本来就该人写;GLOSSARY 的活计数与 README 数字由 `--fix` 写,历史句是纪元冻结事实不跟现值改。
 28. **PR 正文四旋钮签核段**:合入 PR 的人裁记录,细账见 Route A 第 5 步的人写列。

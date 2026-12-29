@@ -197,7 +197,7 @@ def test_skill_code_references_resolve():
 
 def test_add_skill_closing_checklist_section():
     """#2187(#2150 堆三):SKILL.md 必须有「加/撤源收尾人写清单」节,与
-    设计稿堆三表(12 条)+ 名册节(堆一 #2180 过渡说明的下游,#25 写面票交付后
+    设计稿堆三表(12 条)+ 名册节(堆一 #2180 过渡说明的下游,#2190 起
     数字归 --fix)逐条对上(R1 补的 PR 正文签核段与 README keyed 表两条编号
     28/29 是清单自加,不回设计稿);doc/SOURCE-ADMISSION.md 恰好两处引用(§3.3 撤源
     视角、§1 准入流程尾加源视角)都指回这一节,不各抄一份(单一主人 =
@@ -207,7 +207,7 @@ def test_add_skill_closing_checklist_section():
     section = text.split("## 加/撤源收尾人写清单")[1].split("\n## ")[0]
     for anchor in (
         "源本体与声明",                                        # 设计 #1
-        "数字由 `--fix` 写(#25 写面票交付后),行和理由仍人写",  # 名册节(堆一 #25 前身)
+        "数字由 `--fix` 写,行和理由仍人写",                   # 名册节(堆一 #25 前身)
         "backend/tests/source_infra/test_registry_roster.py",  # 设计 #2
         "incident_replay.py",                                  # 设计 #7
         "_LICENSE_DISABLED",                                   # 设计 #8
