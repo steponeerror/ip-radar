@@ -391,8 +391,11 @@ def main(argv=None) -> int:
     # 两个合计(裁决 2026-12-30):①扁平勾选集合计(对预算线);②常驻
     # 合计 = 勾选集逐源 min(flat, lmdb) ——「每源取更小的形态」才是
     # Q13「八源全驻」要对的数(字典化源留 LMDB 形态算进常驻预算)。
+    # 评审 P2-5:resident_bytes 是算术下限——源选扁平形态时实际常驻还
+    # 要多出扁平字节本身(mmap 页仍在页缓存),min(flat,lmdb) 没算它。
     print(f"FLAT sources={n} bytes={total} budget={BUDGET_BYTES} ok={ok}"
-          f" resident_sources={resident_n} resident_bytes={resident}")
+          f" resident_sources={resident_n} resident_bytes={resident}"
+          " (resident_bytes=算术下限 Σmin(flat,lmdb),实际常驻另加所选扁平件的字节)")
     return 0
 
 
