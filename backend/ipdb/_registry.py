@@ -28,6 +28,7 @@ from . import _logodds as _lo
 from . import _paths
 from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
 from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
+from . import _segtable       # a2(#2188)查询接表;_segtable 顶部不回 import 本模块(其 _registry 引用都在函数内惰性)
 # 热门域判定(#1511 T4)不走顶部 import:ipdb.__init__ 先导 _registry,
 # 再导 ipdb._sources.__init__ 会经源模块回撞半初始化的 _registry
 # (circular import,首跑实测);打标惰性导入,照 _hashretention 先例。
@@ -1496,8 +1497,17 @@ class Registry:
         if addr is None:
             addr = ipaddress.ip_address(ip)
         inp = new_input(ip, addr, allowed_sources)
+        # a2(#2188):开关开时先在段表定位一次,只问成员源 + 待刷新源
+        # (stale 集)+ 不在表里的源;跳过必须等价于「问了也空」,逐字节
+        # 门兑住(设计 §7 步骤 2)。开关关时 segtable_enabled() 短路在
+        # 最前面,下面的循环与接线前逐字相同。
+        seg_skip = None
+        if _segtable.segtable_enabled():
+            seg_skip = _segtable.query_skip_names(addr)
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
+                continue
+            if seg_skip and source.name in seg_skip:
                 continue
             try:
                 raw = source.query(ip)

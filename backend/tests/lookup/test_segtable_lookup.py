@@ -1,0 +1,304 @@
+"""查询接段表(#2150 a2 / 工单 #2188):开关 IP_RADAR_SEGTABLE=1 时 collect
+先在段表定位一次,只问成员源 + 待刷新源(stale 集)+ 不在表里的源;
+开关关时执行路径与接线前逐字相同。
+
+夹具做法与 test_lookup_split.py 同款(真源类 + rebuild_lmdb 临时小库,
+install_sources 公开门换源表),段表用 build_family 在进程内建(读方句柄
+先收起再建,py-lmdb 同路径同进程单句柄)。逐字节门(设计 §7 步骤 2):
+500 个真实地址 lookup_with_input 开关两臂的结果与观察列表逐字节相同。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import ipaddress
+import logging
+import random
+
+import lmdb
+import orjson
+import pytest
+
+from ipdb import _registry
+from ipdb import _segtable as st
+from ipdb._sources import _lmdb
+
+
+# 与 test_lookup_split.py 同三源:两个威胁类 + 一个资产类
+SOURCES = ("abuseipdb", "blocklist_de", "danmeuk_tor")
+
+V4_RECORDS = {
+    "abuseipdb": [
+        ("9.9.9.9", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.9,
+                      "first_seen": "2026-03-01", "last_seen": "2026-03-02"}]),
+        ("5.6.7.8", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.9,
+                      "first_seen": "2026-04-01"}]),
+    ],
+    "blocklist_de": [
+        ("9.9.9.9", [{"classification_type": "blacklist",
+                      "verdict": "malicious", "reliability": 0.8,
+                      "first_seen": "2026-01-01", "last_seen": "2026-05-06"}]),
+    ],
+    "danmeuk_tor": [
+        ("9.9.9.9", [{"classification_type": "tor",
+                      "verdict": "suspicious", "reliability": 0.7,
+                      "first_seen": "2025-01-01"}]),
+    ],
+}
+
+BLOCKLIST_568_RECORDS = [
+    {"classification_type": "blacklist",
+     "verdict": "malicious", "reliability": 0.8},
+]
+
+
+def _new_cidr(net: str):
+    n = ipaddress.ip_network(net)
+    start = int(n.network_address)
+    return (start.to_bytes(4, "big") + bytes([n.prefixlen]),
+            f'["{int(n.broadcast_address)}",{{}}]'.encode())
+
+
+def _seg_snapshot(res, inp, groups):
+    """lookup_with_input 三元组 → 字节序列(逐字节门的对拍形状)。"""
+    # 记录载荷与结果 dict 里都有 bytes 字段,统一解码后对拍(确定性)
+    default = lambda o: o.decode("utf-8", "replace")
+    obs = [orjson.dumps(dataclasses.asdict(o), option=orjson.OPT_SORT_KEYS,
+                        default=default) for o in inp.observations]
+    return (orjson.dumps(res.to_dict(), option=orjson.OPT_SORT_KEYS,
+                         default=default),
+            orjson.dumps(obs, option=orjson.OPT_SORT_KEYS, default=default),
+            orjson.dumps([(c, list(ix)) for c, ix in (groups or [])],
+                         option=orjson.OPT_SORT_KEYS, default=default))
+
+
+def _query_spy(insts):
+    """给每个源实例挂 query 间谍,返回记录列表(直接 append 源名)。"""
+    calls: list[str] = []
+    for s in insts:
+        orig = s.query
+
+        def make(orig, name):
+            def q(ip):
+                calls.append(name)
+                return orig(ip)
+            return q
+        object.__setattr__(s, "query", make(orig, s.name))
+    return calls
+
+
+def _rebuild_source_records(inst, records):
+    """单源重建到新纪元并换上读方(查侧能看到新数据)。"""
+    _lmdb.rebuild_lmdb(records, inst._lmdb_base, lambda e, d: e.close())
+    inst.load()
+
+
+def _build_table(root, insts):
+    """进程内建 v4 表:先收起读方句柄(py-lmdb 同路径单句柄),建完换回。"""
+    for s in insts:
+        s._set_reader4(None, False)
+    try:
+        st.build_family("v4", root, sources=st.collect_sources("v4"))
+    finally:
+        for s in insts:
+            s.load()
+
+
+@pytest.fixture
+def seg_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    proto = {}
+    for s in _registry.sources():
+        proto.setdefault(s.name, type(s))
+    insts = [proto[name](tmp_path) for name in SOURCES]
+    by_name = dict(zip(SOURCES, insts))
+    envs = []
+    for name in SOURCES:
+        _lmdb.rebuild_lmdb(V4_RECORDS[name], by_name[name]._lmdb_base,
+                           lambda e, d: envs.append(e))
+    for e in envs:
+        e.close()   # py-lmdb 同进程同路径禁双开
+    _registry.install_sources(insts)
+    _reset_segtable_state()
+    _build_table(tmp_path, insts)
+    for s in insts:
+        s.load()
+    yield tmp_path, insts
+    st._timer_stop.set()
+    st._timer_wake.set()
+    t = st._timer_thread
+    if t is not None:
+        t.join(timeout=10)
+    st._timer_stop.clear()
+    st._timer_wake.clear()
+    _reset_segtable_state()
+
+
+def _reset_segtable_state():
+    st._views.clear()
+    with st._stale_lock:
+        st._stale.clear()
+    st._degraded.clear()
+    st._degrade_counts.clear()
+
+
+def _run_arm(arm, ip):
+    """单臂跑一次 lookup_with_input 对拍快照;arm="off" 先关开关清视图。"""
+    if arm == "off":
+        st._views.clear()
+    return _seg_snapshot(*_registry.lookup_with_input(ip))
+
+
+def _500_ips():
+    """确定性 500 地址(seed=2150,#2151 样本生成法同款):固定命中/脱靶
+    钉样本 + 随机公网 v4。"""
+    rng = random.Random(2150)
+    ips = ["9.9.9.9", "5.6.7.8", "8.8.8.8"]
+    while len(ips) < 500:
+        ip = f"{rng.randrange(1, 224)}.{rng.randrange(0, 256)}." \
+             f"{rng.randrange(0, 256)}.{rng.randrange(1, 255)}"
+        addr = ipaddress.ip_address(ip)
+        if addr.is_global and not addr.is_multicast:   # 跳过保留段(走守卫短路,不进 collect)
+            ips.append(ip)
+    return ips
+
+
+# ---------------------------------------------------------------- 门 ----
+
+
+def test_byte_identical_on_vs_off(seg_env, monkeypatch):
+    """逐字节门(#2188 硬门):同一批 500 地址,开关关/开两臂的
+    lookup_with_input(结果, 观察列表, 分组)逐字节相同。"""
+    root, insts = seg_env
+    monkeypatch.delenv("IP_RADAR_SEGTABLE")
+    off = [_run_arm("off", ip) for ip in _500_ips()]
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    st._views.clear()   # 两臂同进程,清掉关臂留下的缓存视图
+    on = [_run_arm("on", ip) for ip in _500_ips()]
+    assert off == on
+
+
+def test_switch_on_queries_members_only(seg_env, monkeypatch):
+    """开关开:非成员源不问(跳过等价于「问了也空」,任务书要点 1);
+    5.6.7.8 只有 abuseipdb 有区间,且两臂逐字节相同。"""
+    root, insts = seg_env
+    calls = _query_spy(insts)
+    on = _run_arm("on", "5.6.7.8")
+    assert calls == ["abuseipdb"]
+    monkeypatch.delenv("IP_RADAR_SEGTABLE")
+    off = _run_arm("off", "5.6.7.8")
+    assert on == off
+
+
+def test_switch_off_never_touches_segtable(seg_env, monkeypatch):
+    """开关关:collect 短路在最前面,连 get_view 都不许碰(任务书要点 5)。"""
+    root, insts = seg_env
+    monkeypatch.delenv("IP_RADAR_SEGTABLE")
+    monkeypatch.setattr(st, "get_view",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            AssertionError("switch off must not call get_view")))
+    res, inp, groups = _registry.lookup_with_input("9.9.9.9")
+    assert res.classifications  # 三源都有记录,正常取数
+
+
+def test_stale_source_asked_despite_nonmember(seg_env, monkeypatch):
+    """裁决 1a:源重建终态入 stale 集;表未换新之前该源照旧直问,
+    新纪元新增覆盖不被漏问(宁少算),两臂逐字节相同。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    # blocklist_de 加新覆盖 5.6.7.8(新纪元),段表仍是旧纪元
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    # 终态钩子:源任务 done → 入 stale 集(两族共用名字集)
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    assert "blocklist_de" in st._stale
+    calls = _query_spy(insts)
+    on = _run_arm("on", "5.6.7.8")
+    assert "blocklist_de" in calls      # 非成员但在集里 → 直问
+    monkeypatch.delenv("IP_RADAR_SEGTABLE")
+    off = _run_arm("off", "5.6.7.8")
+    assert on == off                    # 开臂不漏新覆盖
+
+
+def test_reconcile_after_table_swap_removes_stale(seg_env):
+    """裁决 1b:源纪元领先表纪元时在集里(非成员也直问);换表追平后
+    对账出集,非成员恢复跳过。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    st._views.clear()                    # 首取视图即对账:纪元落后 → 进集
+    calls = _query_spy(insts)
+    _registry.lookup_with_input("8.8.8.8")
+    assert calls == ["blocklist_de"]     # 表视它非成员,纪元落后 → 直问
+    with st._stale_lock:
+        assert "blocklist_de" in st._stale
+    # 换表(表纪元追平源纪元)→ get_view 换视图 → 对账 → 出集
+    _build_table(root, insts)
+    calls2 = _query_spy(insts)
+    _registry.lookup_with_input("8.8.8.8")   # 这次 get_view 才换视图并对账
+    with st._stale_lock:
+        assert "blocklist_de" not in st._stale
+    assert calls2 == []                  # 出集 → 非成员恢复跳过
+
+
+def test_startup_reconcile_puts_lagging_source_in_set(seg_env):
+    """裁决 1c:进程重启(_views 清空)后第一次拿到视图即对账,
+    纪元仍落后的源进集(直问),不被表漏掉。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
+    # 模拟重启:视图缓存与 stale 集全空;表 meta 纪元落后于源当前纪元
+    st._views.clear()
+    with st._stale_lock:
+        st._stale.clear()
+    calls = _query_spy(insts)
+    _registry.lookup_with_input("5.6.7.8")
+    with st._stale_lock:
+        assert "blocklist_de" in st._stale
+    assert "blocklist_de" in calls
+
+
+def test_bad_meta_degrades_warn_once_then_recovers(seg_env, caplog):
+    """裁决 2:load 抛错 → 该族降级全源直问,warning 每族每进程一次,
+    恢复时 info 一次;计数器只进一。"""
+    root, insts = seg_env
+    epoch_dir = root / f"segtable.v4.{_lmdb.read_ptr(root / 'segtable.v4')}"
+    meta = epoch_dir / "meta.json"
+    good = meta.read_text()
+    meta.write_text("{broken")
+    try:
+        with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")
+            assert sorted(calls) == sorted(SOURCES)   # 降级 = 全源直问
+            warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+            assert len(warnings) == 1
+            assert st._degrade_counts.get("v4") == 1
+            calls2 = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")
+            warnings2 = [r for r in caplog.records if r.levelno == logging.WARNING]
+            assert len(warnings2) == 1                # 不刷屏
+            assert st._degrade_counts.get("v4") == 2  # 计数照记,告警只一次
+    finally:
+        meta.write_text(good)
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        calls3 = _query_spy(insts)
+        _registry.lookup_with_input("5.6.7.8")
+        assert calls3 == ["abuseipdb"]                # 恢复成员跳过
+        assert any(r.levelno == logging.INFO for r in caplog.records)
+
+
+def test_v6_query_with_v4_table_only_asks_all(seg_env):
+    """v6 侧没建表(本夹具只建 v4)→ v6 查询全源直问,不受 v4 表影响。"""
+    root, insts = seg_env
+    calls = _query_spy(insts)
+    _registry.lookup_with_input("2a00:1450:4001::1")
+    assert sorted(calls) == sorted(SOURCES)

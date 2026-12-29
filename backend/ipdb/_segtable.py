@@ -646,7 +646,105 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
         return None
     with _view_lock:
         _views[family] = (epoch, t)
+    reconcile_view(t)   # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次
     return t
+
+
+# --- 查询接线的守卫状态(a2 / 工单 #2188)-------------------------------
+#
+# 新鲜度守卫(主会话裁决 2026-12-29 05:05,B 案):#2177 的 _pending 在建表
+# 开跑前就清空,建表窗口里旧段无标记;守卫 = 进程内「过期源」集合:
+# 源重建终态入集(1a)、视图换新/进程首取后全源对账(1b/1c)。查询路径
+# 只做集合成员判断,零额外 IO;集合读不出/落后一律留在集里(宁少算)。
+_stale_lock = threading.Lock()
+_stale: set[str] = set()
+
+# 按族降级状态(裁决 2):load 抛错退回全源直问,warning 每族每进程一次、
+# 恢复 info 一次;只读计数供运营轮与 bench 读(本票不进 /api/db-status)。
+_degrade_lock = threading.Lock()
+_degraded: set[str] = set()
+_degrade_counts: dict[str, int] = {}
+
+
+def mark_source_stale(name: str) -> None:
+    """源重建终态入集(裁决 1a;名字不分族,两族同名同进)。"""
+    with _stale_lock:
+        _stale.add(name)
+
+
+def reconcile_view(view: "SegTable") -> None:
+    """视图换新(含进程首取)后全源对账(裁决 1b/1c):表内名字逐一比
+    表侧纪元(meta["epochs"])与源当前纪元(read_ptr),追平的出集、
+    读不出或不等的进集。只在换视图时跑一次,查询热路径零 IO。"""
+    from ipdb import _registry
+    from ipdb._sources import _lmdb
+
+    attr = "_lmdb_base" if view.family == "v4" else "_lmdb6_base"
+    with _stale_lock:
+        for name, label in zip(view.names, view.meta["epochs"]):
+            src = _registry.default.find_source(name)
+            base = getattr(src, attr, None) if src is not None else None
+            cur = _lmdb.read_ptr(Path(base)) if base else None
+            if cur is not None and str(cur) == str(label):
+                _stale.discard(name)
+            else:
+                _stale.add(name)
+
+
+def _note_degrade(family: str, err: Exception) -> None:
+    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读。"""
+    with _degrade_lock:
+        _degrade_counts[family] = _degrade_counts.get(family, 0) + 1
+        first = family not in _degraded
+        _degraded.add(family)
+    if first:
+        logger.warning("segtable %s: load failed (%s: %s); family falls "
+                       "back to direct queries", family,
+                       type(err).__name__, err)
+
+
+def _note_recovered(family: str) -> None:
+    """恢复记账:info 一次(裁决 2)。"""
+    with _degrade_lock:
+        if family not in _degraded:
+            return
+        _degraded.discard(family)
+    logger.info("segtable %s: view recovered; member-skip path resumed",
+                family)
+
+
+def query_skip_names(addr) -> "frozenset[str] | None":
+    """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
+    源名集合(表收录 − 成员 − 过期源);None = 全源直问。
+
+    每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
+    逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
+    一律不跳。"""
+    if not segtable_enabled():
+        return None
+    family = "v4" if addr.version == 4 else "v6"
+    try:
+        view = get_view(family)
+    except (OSError, ValueError) as e:
+        # load() 的三种抛错(FileNotFoundError / JSONDecodeError /
+        # ValueError)都在这两类里;按族降级,坏 v4 不影响 v6(事实包 §5)。
+        _note_degrade(family, e)
+        return None
+    if view is None:
+        return None
+    _note_recovered(family)
+    try:
+        member = frozenset(view.members(int(addr)))
+    except ValueError:
+        # 保留地址早被 lookup_with_input 守卫拦走,不该到这里;按族降级
+        # 并留 bug 证据(任务书要点 3:不许吞)。
+        logger.exception("segtable %s: members() raised for %s; bug", family, addr)
+        _note_degrade(family, ValueError("members() on collect path"))
+        return None
+    with _stale_lock:
+        stale = frozenset(_stale)
+    return frozenset(n for n in view.names
+                     if n not in member and n not in stale)
 
 
 def _get_valve():
@@ -920,6 +1018,7 @@ def on_task_terminal(task: dict) -> None:
                 _pending_since = now
             _debounce_deadline = now + TUNING["debounce_s"]
             _pending.add(source)
+            mark_source_stale(source)   # a2 裁决 1a:终态入集,建表窗口直问
             _ensure_timer_locked()
         _timer_wake.set()
     except Exception:
