@@ -647,6 +647,9 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     with _view_lock:
         _views[family] = (epoch, t)
     reconcile_view(t)   # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次
+    # 恢复记账(OCR-2192-3):只在真正载入新视图的这里清降级;缓存命中
+    # 不算恢复——否则 members() 抛错路径每次查询先清再告警,warning 失守。
+    _note_recovered(family)
     return t
 
 
@@ -725,17 +728,18 @@ def query_skip_names(addr) -> "frozenset[str] | None":
     family = "v4" if addr.version == 4 else "v6"
     try:
         view = get_view(family)
-    except (OSError, ValueError) as e:
-        # load() 的三种抛错(FileNotFoundError / JSONDecodeError /
-        # ValueError)都在这两类里;按族降级,坏 v4 不影响 v6(事实包 §5)。
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
+        # load() 的抛错:FileNotFoundError / JSONDecodeError / ValueError,
+        # 外加合法 JSON 缺键 / 结构坏(KeyError / TypeError / IndexError,
+        # OCR-2192-1:SegTable.__init__ 直取 meta["names"]/"nseg"/"nb",
+        # reconcile_view 读 meta["epochs"]);按族降级,坏 v4 不影响 v6。
         _note_degrade(family, e)
         return None
     if view is None:
         return None
-    _note_recovered(family)
     try:
         member = frozenset(view.members(int(addr)))
-    except ValueError:
+    except (ValueError, KeyError, TypeError, IndexError):
         # 保留地址早被 lookup_with_input 守卫拦走,不该到这里;按族降级
         # 并留 bug 证据(任务书要点 3:不许吞)。
         logger.exception("segtable %s: members() raised for %s; bug", family, addr)

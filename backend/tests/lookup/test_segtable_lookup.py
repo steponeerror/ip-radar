@@ -301,3 +301,41 @@ def test_v6_query_with_v4_table_only_asks_all(seg_env):
     calls = _query_spy(insts)
     _registry.lookup_with_input("2a00:1450:4001::1")
     assert sorted(calls) == sorted(SOURCES)
+
+
+def test_valid_json_missing_keys_degrades_not_crashes(seg_env, caplog):
+    """OCR-2192-1/2:meta.json 合法 JSON 但缺键(nseg)→ 降级全源直问,
+    不许把整条 lookup 打挂(KeyError 穿透 = 接线新引入的崩法)。"""
+    import json
+    root, insts = seg_env
+    epoch_dir = root / f"segtable.v4.{_lmdb.read_ptr(root / 'segtable.v4')}"
+    meta = epoch_dir / "meta.json"
+    good = meta.read_text()
+    d = json.loads(good)
+    d.pop("nseg")
+    meta.write_text(json.dumps(d))
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        calls = _query_spy(insts)
+        res, inp, groups = _registry.lookup_with_input("5.6.7.8")   # 不抛
+        assert sorted(calls) == sorted(SOURCES)
+        assert len([r for r in caplog.records
+                    if r.levelno == logging.WARNING]) == 1
+    # 恢复表文件后查询路径照常;不验证跳过恢复语义(OCR-2192-3 另测)
+
+
+def test_members_bug_warns_once_across_queries(seg_env, caplog, monkeypatch):
+    """OCR-2192-3:members() 意外抛错的降级路径,连续多次查询 warning
+    仍只一次(恢复判定不许把 degraded 清掉再告警,日志无界增长)。"""
+    root, insts = seg_env
+    _registry.lookup_with_input("5.6.7.8")   # 先把视图装进缓存
+    monkeypatch.setattr(st.SegTable, "members",
+                        lambda self, ip: (_ for _ in ()).throw(
+                            ValueError("bug: members on collect path")))
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        for _ in range(3):
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")
+            assert sorted(calls) == sorted(SOURCES)
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert st._degrade_counts.get("v4") == 3
