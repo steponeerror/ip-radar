@@ -145,7 +145,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path) -> int:
     for rec in records:
         if rec["type"] in ("domain", "url", "hash"):
             # 键走 _stream 键行执行器的同一函数(#2196;不许重写逻辑)
-            result = registry.lookup_key(rec["key"], None,
+            result = registry.lookup_key(rec["key"],
                                          enforce_key_types=False)
         else:
             # IP 走批池 worker _dedup_lookup 的同一调用
