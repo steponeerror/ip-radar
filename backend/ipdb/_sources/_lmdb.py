@@ -1256,6 +1256,14 @@ def cleanup_stale(base: Path) -> None:
             epoch = int(parts[0])
             if live is not None and epoch != live:
                 shutil.rmtree(child, ignore_errors=True)
+            continue
+        if (len(parts) == 2 and parts[0] == "flat" and parts[1].isdigit()
+                and live is not None and int(parts[1]) != live):
+            # 扁平读派生件旧纪元(#2195 N2,评审 P0-1):与主库纪元分支同
+            # 判,并进本已存在的 children 扫描,不给未勾选源加任何额外
+            # 系统调用;扁平暂存 <base>.flat.<n>.new.<pid> 由上方
+            # .new.<pid> 探活分支同律处理(名字同前缀族),不再单扫一遍。
+            shutil.rmtree(child, ignore_errors=True)
     # #1939:_write_staged 在换名前进程被杀(SIGKILL/OOM,异常路径的
     # 自清管不到)会留下 `<sidecar>.new.<pid>` 文件。按同一形制补扫:
     # 只认普通文件、名字全匹配 `*.new.<纯数字>`(后缀必须整段纯数字,
@@ -1278,10 +1286,6 @@ def cleanup_stale(base: Path) -> None:
             except OSError:
                 logger.warning("cleanup_stale %s: failed to remove %s",
                                base.name, c.name)
-    # 扁平件旧纪元与暂存同律清扫(#2195 N2):只认 <base>.lmdb.flat. 前缀,
-    # 探活规则与上方同式;keep_epoch=None(无 ptr)不动纪元目录。
-    from . import _flatarray
-    _flatarray.prune_stale(base, live)
 
 
 def drop_staging(base: Path) -> int:
@@ -1321,10 +1325,6 @@ def drop_staging(base: Path) -> int:
             shutil.rmtree(child, ignore_errors=True)
             if not child.exists():
                 n += 1
-    # 扁平件暂存同律清扫(#2195 N2,不探活,前提同上):只认
-    # <base>.lmdb.flat.<纪元>.new.<pid> 形态,不动扁平纪元目录。
-    from . import _flatarray
-    n += _flatarray.drop_staging(base)
     return n
 
 

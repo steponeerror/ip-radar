@@ -116,7 +116,7 @@ def test_build_raises_on_count_mismatch(tmp_path):
         _flatarray.build(base, source_name="t")
 
 
-def test_prune_stale_and_drop_staging(tmp_path, monkeypatch):
+def test_prune_stale_and_drop_staging(tmp_path):
     """cleanup_stale 接线:旧纪元扁平目录删除、当前纪元保留、死 pid 暂存
     删除、活 pid 暂存跳过;drop_staging 不探活。"""
     s = _make_source(_DictSource, tmp_path)

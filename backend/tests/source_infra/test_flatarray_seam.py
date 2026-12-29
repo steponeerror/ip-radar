@@ -6,6 +6,7 @@ load() 后 query 逐字节同不勾选;删 .flat.ptr 重 load 行为不变;build
 """
 import importlib.util
 import mmap
+import os
 from pathlib import Path
 
 from ipdb._source_base import Source
@@ -76,6 +77,33 @@ def test_commit_build_failure_leaves_return_unchanged(tmp_path, monkeypatch):
     assert (tmp_path / "flat_t.txt.lmdb.ptr").exists()
     s.query("9.9.9.9")        # LMDB 路照常
     s._reader.close()
+
+
+def test_load_zero_extra_syscalls_when_flat_off(tmp_path, monkeypatch):
+    """评审 P0-1(#2195 N2):未勾选 flat_array 的源,load() 不得因扁平
+    读多出任何目录扫描——iterdir 次数 = cleanup_stale 自身每 base 两遍
+    (children 快照 + #1939 暂存件扫),v4/v6 共 4。旧 `.flat.<n>` 目录
+    的清理并入同一次扫描(评审 P0-1 最小修法)。"""
+    from pathlib import Path as _P
+    ps, _ = _make(_PlainSource, tmp_path)
+    ps._reader.close()
+    base = tmp_path / "plain_t.txt.lmdb"
+    old = tmp_path / f"plain_t.txt.lmdb.flat.{999999}"
+    old.mkdir()
+    live_stg = tmp_path / f"plain_t.txt.lmdb.flat.999999.new.{os.getpid()}"
+    live_stg.mkdir()
+    calls = {"iterdir": 0}
+    real_iterdir = _P.iterdir
+
+    def counting_iterdir(self):
+        calls["iterdir"] += 1
+        return real_iterdir(self)
+
+    monkeypatch.setattr(_P, "iterdir", counting_iterdir)
+    ps.load()
+    assert calls["iterdir"] == 4
+    assert not old.exists()                  # 旧扁平纪元顺带清掉
+    assert live_stg.exists()                 # 活 pid 暂存跳过(#2001 同律)
 
 
 # ── _warm.flat_files 接缝(常驻读数用 scripts/bench_query_speed 的

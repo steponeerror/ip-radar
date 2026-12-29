@@ -22,8 +22,9 @@ LMDB 纪元不动:本模块从已提交的 LMDB 纪元「派生」一份只读�
 生命周期:
 - 构建:commit_dual_family 提交尾(LMDB 纪元换 ptr 之后)对勾选
   `flat_array` 的源各跑一次 build;失败只告警不抛,LMDB 路不受影响。
-- 清理:cleanup_stale / drop_staging 顺带清旧纪元扁平目录与 `.new.<pid>`
-  暂存(探活规则与主库同式,照 #2001)。
+- 清理:cleanup_stale 已有的 children 扫描顺带清旧纪元扁平目录(`flat.<n>`
+  且非现役纪元)与 `.new.<pid>` 暂存(前缀同族,探活规则与主库同式,
+  照 #2001;评审 P0-1:不给未勾选源加任何额外扫描)。
 - 保温:ipdb._warm.flat_files 把四件文件整读进页缓存且读完不 DONTNEED
   (扁平读吃页缓存,与 LMDB 的 O_DIRECT 口径相反)。
 """
@@ -219,70 +220,6 @@ def _fsync_dir(d: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
-
-
-# ---------------------------------------------------------------------------
-# 清理(cleanup_stale / drop_staging 的扁平件一份)
-
-
-def prune_stale(base: Path, keep_epoch: int | None) -> None:
-    """清旧纪元扁平目录与崩溃残留暂存(探活规则照 cleanup_stale #2001:
-    os.kill(pid, 0) 只探活,活 pid 跳过并 WARNING,宁少删)。主 ptr 缺
-    (keep_epoch=None)时不动纪元目录,只清探活判死的暂存——与主库
-    「无 ptr 留纪元给下轮重建」同口径。只认自己的 `<base>.lmdb.flat.` 前缀。"""
-    prefix = flat_base(base).name + "."
-    parent = base.parent
-    if not parent.exists():
-        return
-    for child in parent.iterdir():
-        name = child.name
-        if not (child.is_dir() and name.startswith(prefix)):
-            continue
-        tail = name[len(prefix):]
-        parts = tail.split(".")
-        if parts[-1].isdigit() and len(parts) >= 3 and parts[-2] == "new":
-            pid = int(parts[-1])
-            dead = False
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                dead = True
-            except PermissionError:
-                pass                          # 进程存在,属主不同:归活
-            if dead:
-                shutil.rmtree(child, ignore_errors=True)
-                logger.info("flat prune %s: removed stale staging %s (pid %d dead)",
-                            base.name, name, pid)
-            else:
-                logger.warning(
-                    "flat prune %s: staging %s owned by live pid %d, skipping",
-                    base.name, name, pid)
-            continue
-        if keep_epoch is not None and len(parts) == 1 and parts[0].isdigit():
-            epoch = int(parts[0])
-            if epoch != keep_epoch:
-                shutil.rmtree(child, ignore_errors=True)
-
-
-def drop_staging(base: Path) -> int:
-    """定点暂存清扫(不探活,与 _lmdb.drop_staging 同前提:调用方已确认
-    属主结束)。返回删除的目录数。"""
-    prefix = flat_base(base).name + "."
-    parent = base.parent
-    if not parent.exists():
-        return 0
-    n = 0
-    for child in parent.iterdir():
-        name = child.name
-        if not (child.is_dir() and name.startswith(prefix)):
-            continue
-        tail = name[len(prefix):]
-        parts = tail.split(".")
-        if parts[-1].isdigit() and len(parts) >= 3 and parts[-2] == "new":
-            shutil.rmtree(child, ignore_errors=True)
-            if not child.exists():
-                n += 1
-    return n
 
 
 # ---------------------------------------------------------------------------
