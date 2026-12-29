@@ -701,7 +701,8 @@ def reconcile_view(view: "SegTable") -> None:
         raise ValueError(
             f"segtable {view.family}: meta['epochs'] shape mismatch "
             f"({type(epochs).__name__}, "
-            f"len={getattr(epochs, '__len__', '?')} vs {len(view.names)})")
+            f"len={len(epochs) if hasattr(epochs, '__len__') else '?'} "
+            f"vs {len(view.names)})")
     attr = "_lmdb_base" if view.family == "v4" else "_lmdb6_base"
     family = view.family
     with _stale_lock:
