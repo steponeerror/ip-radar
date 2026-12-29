@@ -33,7 +33,12 @@ export function IpInput({ onQuery, loading, progress, disabled }: IpInputProps) 
         rows={4}
         placeholder={"1.1.1.1\n2001:db8::1\n1.2.3.0/24"}
         className="w-full rounded-lg border border-zinc-800 bg-zinc-900 p-3 font-mono text-sm text-zinc-100 placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-y"
-        disabled={loading || disabled}
+        // #2195 P0:只跟 disabled(升温)走,不跟 loading。Chromium 给文本框内部每一行造
+        // 节点,10000 行时把 disabled 解除会对约一万个节点整场重算样式(演示站实测一条
+        // 757 ms 的样式重算,占查询结束后的全部卡顿);置禁用只要 13 ms。查询中文本框可编辑
+        // 不影响在跑的查询:提交时 IP 数组已存进 state。查询中发不出第二次查询:提交按钮
+        // 照旧禁用,文本框里按 Enter 只换行;万一有第二次提交,LookupView 的代次守卫兜底。
+        disabled={disabled}
       />
       <button
         type="submit"
