@@ -231,7 +231,7 @@ def test_c8_switch_default_off_uses_inprocess_runner(tmp_path, monkeypatch):
     assert calls == [src]
 
 
-def test_c9_stop_seed_terminates_child(tmp_path):
+def test_c9_stop_seed_terminates_child(tmp_path, caplog):
     src = _stage(tmp_path, _hash_rows(1))
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     result: dict = {}
@@ -240,21 +240,27 @@ def test_c9_stop_seed_terminates_child(tmp_path):
         result["rep"] = _hook.archive_in_subprocess(
             src, root=tmp_path / "rr", argv=argv)
 
-    t = threading.Thread(target=_run, daemon=True)
-    t.start()
-    deadline = time.monotonic() + 5
-    with _hook._archive_children_lock:
-        while not _hook._archive_children and time.monotonic() < deadline:
-            _hook._archive_children_lock.release()
-            time.sleep(0.05)
-            _hook._archive_children_lock.acquire()
-        pids = list(_hook._archive_children)
-    assert pids
-    _hook.stop_seed()
-    t.join(timeout=30)
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._hashretention._hook"):
+        t = threading.Thread(target=_run, daemon=True)
+        t.start()
+        deadline = time.monotonic() + 5
+        with _hook._archive_children_lock:
+            while not _hook._archive_children and time.monotonic() < deadline:
+                _hook._archive_children_lock.release()
+                time.sleep(0.05)
+                _hook._archive_children_lock.acquire()
+            pids = list(_hook._archive_children)
+        assert pids
+        _hook.stop_seed()
+        t.join(timeout=30)
     assert not t.is_alive()
     assert result["rep"] is None
     assert all(not psutil.pid_exists(p) for p in pids)
+    # R2-1(#2203 评审):关停走取消终态 —— 不记「failed rc=」,只留
+    # 「stopped by signal」的信息行。
+    assert not any("failed rc=" in r.getMessage() for r in caplog.records)
+    assert any("stopped by signal" in r.getMessage() for r in caplog.records)
 
 
 def test_r11_stderr_heartbeat_does_not_hit_quiet_line(tmp_path, monkeypatch,
@@ -343,5 +349,53 @@ def test_r15_spawn_failure_does_not_break_seed_loop(tmp_path, monkeypatch,
         seeded = _hook.seed_unarchived_sources([src_a, src_b],
                                                root=tmp_path / "rr")
     assert seeded == []
-    assert any(r.levelno == logging.ERROR and "spawn failed" in r.getMessage()
-               for r in caplog.records)
+    # R2-2 顺手条:数错误记录条数 = 源个数(每源一条 spawn failed)——
+    # 钉「循环继续」,分得清「每源都试过」与「第一个失败就停」。
+    assert sum(1 for r in caplog.records
+               if r.levelno == logging.ERROR
+               and "spawn failed" in r.getMessage()) == 2
+
+
+def test_r16_stop_event_eof_not_logged_failed(tmp_path, caplog):
+    """R2-1:stop_event 已置位时 EOF 先到(子进程 0.2 秒后以 1 自退)→
+    走取消终态,不记「archive child failed rc=」——正常关停不留失败证据
+    (照 _rebuild_via_subprocess 对取消不记 failed 的口径)。"""
+    src = _stage(tmp_path, _hash_rows(1))
+    argv = [sys.executable, "-c",
+            "import time, sys; time.sleep(0.2); sys.exit(1)"]
+    stop_event = threading.Event()
+    stop_event.set()                     # 预先置位:关停意图先于 EOF
+    with caplog.at_level(logging.ERROR,
+                         logger="ipdb._hashretention._hook"):
+        rep = _hook.archive_in_subprocess(
+            src, root=tmp_path / "rr", argv=argv, stop_event=stop_event)
+    assert rep is None
+    assert not any("failed rc=" in r.getMessage() for r in caplog.records)
+
+
+def test_r17_archive_cli_wires_stage_sink(tmp_path, monkeypatch, capsys):
+    """R2-2:_archive_cli 真的把 _child_sink 接进 set_stage_sink —— 心跳
+    经它落一行 STAGE 到 stdout(去掉 set_stage_sink(sink) 那行本测试红,
+    变异见工作日志)。"""
+    from ipdb._hashretention import __main__ as _cli
+    from ipdb._sources import _lmdb as _db
+
+    # r17 只钉 sink 接线:进程内调 _archive_cli 会真降 nice(+10,污染
+    # 本 pytest 进程后面的 ionice 用例)与换 SIGTERM handler,都封住。
+    import signal as _signal_mod
+    import ipdb._rebuild_child as _rc
+    monkeypatch.setattr(_rc, "_maybe_set_io_low_priority", lambda: None)
+    monkeypatch.setattr(_rc, "_maybe_set_cpu_low_priority", lambda: None)
+    monkeypatch.setattr(_signal_mod, "signal", lambda *a, **k: None)
+
+    src = _stage(tmp_path, _hash_rows(1))
+    root = tmp_path / "rr"
+
+    def _fake_archive(source_name, keys_base, *, root, round_at=None):
+        _db.heartbeat_stage("archive", 1, interval_s=0)
+        return None
+
+    monkeypatch.setattr(_hook, "archive_keys_base", _fake_archive)
+    rc = _cli._archive_cli(root, src.name, _strkeys.keys_base(src))
+    assert rc == 0
+    assert "STAGE archive 1" in capsys.readouterr().out

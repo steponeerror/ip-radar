@@ -344,6 +344,12 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
                            "failed: %s", item)
                 break
             if item is None:
+                # R2-1(#2203 评审):stop_seed 先置事件再 terminate,EOF
+                # 常先于空转轮询到达——事件已置位时按取消终态收尾(照
+                # _rebuild_via_subprocess 对取消不记 failed 的口径),否则
+                # 正常关停会被记成「archive child failed rc=…」。
+                if stop_event is not None and stop_event.is_set():
+                    reason = "stop"
                 break                        # stdout EOF:子进程退出中
             text = item.strip()
             if text:
@@ -379,10 +385,18 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
                                "JSON: %.200s", last_line)
                     return None
             if rc != 0:
-                tail = "\n".join(
-                    ln for ln in stderr_tail if ln is not None)[-2000:]
-                _log.error("hash-retention archive child failed rc=%s "
-                           "(source=%s): %s", rc, source_name, tail)
+                if rc < 0:
+                    # R2-1(#2203 评审):负 rc = 被信号终止。进程内只有
+                    # stop_seed(关停容器/换轮)会 SIGTERM 归档子进程,
+                    # 按取消终态不记 failed —— 正常关停不该留失败证据
+                    # (「无证据即无话」)。
+                    _log.info("hash-retention archive child stopped by "
+                              "signal rc=%s (source=%s)", rc, source_name)
+                else:
+                    tail = "\n".join(
+                        ln for ln in stderr_tail if ln is not None)[-2000:]
+                    _log.error("hash-retention archive child failed rc=%s "
+                               "(source=%s): %s", rc, source_name, tail)
             # rc == 0 且 DONE none / 没有协议行 → 返回 None(跳过语义)
             return None
     finally:
