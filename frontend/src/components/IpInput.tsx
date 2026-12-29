@@ -37,7 +37,7 @@ export function IpInput({ onQuery, loading, progress, disabled }: IpInputProps) 
         // 节点,10000 行时把 disabled 解除会对约一万个节点整场重算样式(演示站实测一条
         // 757 ms 的样式重算,占查询结束后的全部卡顿);置禁用只要 13 ms。查询中文本框可编辑
         // 不影响在跑的查询:提交时 IP 数组已存进 state。查询中发不出第二次查询:提交按钮
-        // 照旧禁用,文本框里按 Enter 只换行;万一有第二次提交,LookupView 的代次守卫兜底。
+        // 照旧禁用,文本框里按 Enter 只换行;万一有第二次提交,旧流的回包会被 LookupView 的代次守卫丢弃、不会串进新结果,但请求会真的发出去,所以按钮禁用才是正门。
         disabled={disabled}
       />
       <button

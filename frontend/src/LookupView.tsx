@@ -131,7 +131,7 @@ function LookupViewInner() {
 
   // U1:done.error / done.code 经 outcomeToBanner 映射为 i18n 主行;
   // fallbackKey = 调用方已本地化的 failMsg 键。
-  const applyOutcome = useCallback((r: StreamOutcome, fallbackKey: string) => {
+  const applyOutcome = useCallback((r: StreamOutcome, seq: number, fallbackKey: string) => {
     // #1372:done.key_type_disabled(>0 才有)进琥珀提示横幅第三行;文案不带
     // 类型名(done 事件只带计数)
     const ktd = r.keyTypeDisabledLines != null && r.keyTypeDisabledLines > 0 ? r.keyTypeDisabledLines : undefined;
@@ -141,9 +141,11 @@ function LookupViewInner() {
       // #991 评审 P2-a:没有无效行也要提示「有 N 行只取了第一列」
       setSkipped({ invalid: 0, truncated: r.csvTruncatedLines, keyTypeDisabled: ktd });
     }
+    // OCR-2209-1:seq 由调用方显式传入(与守卫判据同一个值),setResultsSeq 只写
+    // 一处,避免两个分支各写一次将来漏改一边。
+    setResultsSeq(seq);
     const banner = outcomeToBanner(r, fallbackKey);
     if (r.csvDownloaded) {
-      setResultsSeq(lookupSeqRef.current);
       setResults([]);
       setCsvModal({
         open: true,
@@ -152,7 +154,6 @@ function LookupViewInner() {
         truncated: r.csvTruncatedLines,
       });
     } else {
-      setResultsSeq(lookupSeqRef.current);
       setResults(r.results);
     }
     if (banner) setError(banner);
@@ -201,7 +202,7 @@ function LookupViewInner() {
         try {
           const outcome = await fetcher(onProgress, onRow);
           // S-1:旧流迟到的 outcome 也不许覆盖新流的结果视图。
-          if (seq === lookupSeqRef.current) applyOutcome(outcome, fallbackKey);
+          if (seq === lookupSeqRef.current) applyOutcome(outcome, seq, fallbackKey);
           break;
         } catch (e) {
           // AbortError 已在 api 层转 code=timeout(U1 判例);若加用户取消,

@@ -983,7 +983,7 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   // 新结果,失败查询还会把旧表页码清掉)。不传 querySeq 的调用方按数组 identity
   // 重置(直接渲染本组件的既有行为)。view config(filter/sort/分页大小)的复位在
   // 各自事件处理器里就地 setPage(0)。
-  const [prevResults, setPrevResults] = useState(results);
+  const [prevResults, setPrevResults] = useState(results); // 仅不传 querySeq 的调用方用;传了时是死状态,hook 不能条件调用故保留
   const [prevSeq, setPrevSeq] = useState(querySeq);
   if (querySeq !== undefined) {
     if (prevSeq !== querySeq) {
