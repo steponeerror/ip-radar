@@ -42,6 +42,10 @@ import ipaddress
 import lmdb
 
 from ipdb._registry import LookupResult, fuse_items
+# 扫描接段表(#2193 a3):开关开时取证阶段按「表纪元 == 钉住纪元」跳过
+# 非成员源;红线 = 每一条跳过都等价于「问了也空」。开关关不设键,
+# .get() 落空,执行路径与旧逐字一致。
+from ipdb import _segtable
 from ipdb._sources._lmdb import (
     PAYLOADS_NAME,
     key_start,
@@ -309,7 +313,12 @@ class UnitScanner:
     传入值。
     """
 
-    def __init__(self, *, sources=None, asof=None, spill_dir=None):
+    def __init__(self, *, sources=None, asof=None, spill_dir=None,
+                 probe_counter=None):
+        # probe_counter:#2193 a3 的测试缝(缺省 None = 生产行为不变)。
+        # 传 callable(name, fam) 时,_gather_items 对每个「未被段表跳过、
+        # 真正进入问证」的源调一次;生产路径从不传。
+        self._probe_counter = probe_counter
         if sources is None:
             from ipdb import _registry
             sources = [s for s in _registry.enabled_sources()
@@ -358,6 +367,28 @@ class UnitScanner:
         self._fam_sources: dict[int, list] = {4: [], 6: []}
         try:
             self._open_envs()
+            # #2193 a3:开关开时,开扫取一次视图整场持有(裁决 1:视图内部
+            # mmap 旧文件删除后仍可读,无需钩子/周期对账);逐源比对表侧纪元
+            # 与本扫描器 read_ptr 钉住的纪元,相等才进可跳集合(宁少算)。
+            # 开关关:两本字典留空,_gather_items 的 .get() 落空即旧行为。
+            # 在清理守卫 try 体内(OCR-2194-1:取视图逃逸异常也要走同一套
+            # close() 收尾,不靠垃圾回收)。
+            self._seg_views: "dict[int, object | None]" = {}
+            self._seg_skippable: "dict[int, frozenset[str]]" = {}
+            if _segtable.segtable_enabled():
+                for fam in (4, 6):
+                    view = _segtable.scan_view(f"v{fam}")
+                    self._seg_views[fam] = view
+                    if view is None:
+                        self._seg_skippable[fam] = frozenset()
+                        continue
+                    pinned = {s.name: fs.epoch
+                              for s, fs in self._fam_sources[fam]}
+                    self._seg_skippable[fam] = frozenset(
+                        name for name in view.names
+                        if (ep := _segtable.view_epoch_of(view, name))
+                        is not None
+                        and str(pinned.get(name)) == ep)
         except BaseException:
             # 开到一半失败(例如纪元目录刚被清掉):已开的 env 和临时
             # sqlite 先收干净再抛,不靠垃圾回收(#444 评审 P3-6)
@@ -629,7 +660,30 @@ class UnitScanner:
         by_src_cidr = {t[2].name: t for t in cidr_group or []}
         encode = encode_key6 if fam == 6 else encode_key
         bits = 128 if fam == 6 else 32
+        # #2193 a3:段表成员裁「该不该问」(红线 = 问了也空):不在成员集
+        # 且组内没有本源记录的源,点查与覆盖探测必为空,直接跳过。members()
+        # 抛错按族降级:本族退回全问,换下次扫描器才可能恢复。
+        seg_names = self._seg_skippable.get(fam)
+        seg_members: "frozenset[str] | None" = None
+        if seg_names:
+            try:
+                seg_members = frozenset(
+                    self._seg_views[fam].members(start))
+            except (ValueError, KeyError, TypeError, IndexError) as e:
+                _segtable.scan_degrade(f"v{fam}", e)
+                self._seg_views[fam] = None
+                self._seg_skippable[fam] = frozenset()
+                seg_names = None
         for s, st in self._fam_sources[fam]:
+            if (seg_names is not None
+                    and s.name in seg_names
+                    and s.name not in by_src_single
+                    and s.name not in by_src_cidr
+                    and (seg_members is not None
+                         and s.name not in seg_members)):
+                continue
+            if self._probe_counter is not None:
+                self._probe_counter(s.name, fam)
             # rows = [(行值原文, 库键)](#1866 PR-3:键随行走,可推导字段
             # 还原要拿键算规范网段串;单地址记录的键按键宽现算)
             rows: "list[tuple[bytes, bytes]]" = []
@@ -768,7 +822,9 @@ class UnitScanner:
 
 
 def open_unit_scanner(*, sources=None, asof=None,
-                      spill_dir=None) -> UnitScanner:
+                      spill_dir=None,
+                      probe_counter=None) -> UnitScanner:
     """打开按键序扫描器(#444,规格 §4.2)。参数见 UnitScanner.__init__
-    (asof=None 缺省自钉墙钟一次,#1519)。"""
-    return UnitScanner(sources=sources, asof=asof, spill_dir=spill_dir)
+    (asof=None 缺省自钉墙钟一次,#1519;probe_counter 是 #2193 的测试缝)。"""
+    return UnitScanner(sources=sources, asof=asof, spill_dir=spill_dir,
+                       probe_counter=probe_counter)

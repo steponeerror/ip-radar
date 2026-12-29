@@ -34,7 +34,11 @@ TS_EPOCH = datetime(2020, 1, 1, tzinfo=timezone.utc)
 UNKNOWN_DAY = 0xFFFF          # 统计值里「源没给过 / 解析不了」的日期哨兵
 
 MAP_SIZE_START = 256 * 1024 * 1024      # 起始映射(文件稀疏,但月轮镜像按实际大小占盘)
-MAP_SIZE_MAX = 8 * 1024 * 1024 * 1024   # 写满翻倍的上限;到顶还满 = RetentionError
+# 32 GiB = 所有者裁决 Q8(2026-12-29 23:50,docs/reports/2026-12-29-hash-
+# retention-scale/rulings-2026-12-29-2350.md;原 8 GiB 出自 #2158 设计稿):
+# 不改会在约 3-6 个月后 apply_round 翻倍到顶抛 RetentionError 整轮失败;
+# 稀疏文件上限,不占真实盘。设计稿早稿写的 64 GiB 作废。
+MAP_SIZE_MAX = 32 * 1024 * 1024 * 1024  # 写满翻倍的上限;到顶还满 = RetentionError
 
 # R4 阈值(裁决 docs/reports/2026-12-20-batch-1200/rulings-20261223-
 # delegated.md 2026-12-25 04:45 条):按时间不按纪元数——纪元数不是时间
