@@ -267,3 +267,16 @@ def test_sorted_rows_memory_under_96mb(tmp_path):
     # 「匿名内存 +80 MB」一致;任务书内两处要求互斥,按所有者裁定 A
     # 收(2026-12-29 23:49)。
     assert peak - _base < 96 * 1024 * 1024
+
+
+def test_map_size_max_is_32gib():
+    """#2158 裁决 Q8(2026-12-29 23:50):留档库映射上限 8→32 GiB。
+
+    32 GiB 是所有者裁的值(设计稿早稿的 64 GiB 作废);不改会在约
+    3-6 个月后 apply_round 翻倍到顶抛 RetentionError 整轮失败。钉死
+    常量,有人改回去这条就红。
+    """
+    from ipdb._hashretention import _layout
+
+    assert _layout.MAP_SIZE_MAX == 32 * 1024 * 1024 * 1024
+    assert _layout.MAP_SIZE_START < _layout.MAP_SIZE_MAX
