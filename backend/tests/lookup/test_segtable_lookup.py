@@ -212,7 +212,7 @@ def test_stale_source_asked_despite_nonmember(seg_env, monkeypatch):
     _rebuild_source_records(
         by_name["blocklist_de"],
         V4_RECORDS["blocklist_de"] + [("5.6.7.8", BLOCKLIST_568_RECORDS)])
-    # 终态钩子:源任务 done → 入 stale 集(两族共用名字集)
+    # 终态钩子:源任务 done → 入 stale 集(两族各记一条 (族, 源名))
     st.on_task_terminal({"source": "blocklist_de", "state": "done"})
     assert ("v4", "blocklist_de") in st._stale
     calls = _query_spy(insts)
@@ -346,8 +346,8 @@ def test_members_bug_warns_once_across_queries(seg_env, caplog, monkeypatch):
 def test_stale_keys_are_family_scoped(seg_env):
     """R1 双族洗白堵口:r2 前置红文(扁平集)——
     assert ("v4", "blocklist_de") in st._stale → Failed: set 内只有 "blocklist_de"。
-    集合元素 = (族, 源名);v4 对账追平只出 v4 键,v6 键留在集里(v6 表还旧
-    时该源仍直问),v4 不得洗白 v6。"""
+    集合元素 = (族, 源名);v4 对账追平只出 v4 键,v6 键留在集里(本用例夹具只建
+    v4 表,只断言集合成员:v6 键不会被 v4 对账摘掉),v4 不得洗白 v6。"""
     root, insts = seg_env
     _registry.lookup_with_input("8.8.8.8")   # v4 首取:对账一次,集空
     assert st._stale == set()
@@ -371,7 +371,7 @@ def test_stale_keys_are_family_scoped(seg_env):
 def test_batch_pool_worker_reconcile_on_fingerprint_change(seg_env):
     """R2 worker 漏问堵口:worker spawn 不跑 UpdateManager、终态钩子不触发;
     r2 前置红文——_ensure_fresh_registry 只 load_db,重建过的源不入集:
-    assert "blocklist_de" in calls → Failed: calls == []。
+    assert ('v4', 'blocklist_de') in st._stale → AssertionError: assert ... in set()。
     指纹变化分支里 load_db 后同分支全源对账,该源被直问。"""
     from ipdb import _batch_pool
     root, insts = seg_env
