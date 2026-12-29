@@ -9,7 +9,8 @@
   docker:根 Dockerfile/compose、start:启动脚本、ops:ops/、backend:backend/、
   frontend:frontend/、doc:doc/ 与根部 README/MANUAL/AGENTS、docs-agents:docs/agents/、
   pi-skills:.pi/、scripts:scripts/ 内部互引);零活引用写「零活引用」;
-- tests:归属测试文件列表(相对 scripts/),或非空字符串 = 显式登记无测试及理由;
+- tests:归属测试文件列表(相对 scripts/),或归属测试在仓内别处时写仓内路径
+  (相对仓根;#2207 评审),或非空字符串 = 显式登记无测试及理由;
   空列表 [] = 测试文件自己,不需要归属测试。
   「登记但不拦」(第一版只拦名单与目录一致、README 索引漂移,见任务书 §5.2)。
 表只有这一份(README 只放指路):解析 markdown 表格式一漂就红,机器直读字典更稳(同 #2118)。
@@ -68,6 +69,7 @@ MANIFEST = {
     "test_copy_sync_roster.py": {"cat": "test", "use": "文案同步门名单数据文件的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_daily_digest.mjs": {"cat": "test", "use": "daily-digest 的测试(node --test 点名)", "callers": ["ci:dist_gates job"], "tests": []},
     "test_dev_scratch.py": {"cat": "test", "use": "dev_scratch 回收脚本的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_diag_cold_faults.py": {"cat": "test", "use": "diag_cold_faults 的行为钉子测试(keep 过滤与输出标记)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_dockerfile_needs_copy.mjs": {"cat": "test", "use": "Dockerfile 文案同步测试(node --test 点名)", "callers": ["ci:dist_gates job", "ops", "docs-agents"], "tests": []},
     "test_e2e_stage_screenshot.py": {"cat": "test", "use": "e2e_stage_screenshot 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_epoch_diff.py": {"cat": "test", "use": "epoch_diff 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
@@ -112,6 +114,7 @@ MANIFEST = {
     "bench_query_speed.py": {"cat": "tool", "use": "查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)", "callers": ["scripts", "doc"], "tests": ["test_bench_query_speed.py", "test_bench_query_speed_ext.py"]},
     "bench_equiv.py": {"cat": "tool", "use": "固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)", "callers": ["scripts"], "tests": ["test_bench_equiv.py"]},
     "bench_resulttable_sort.mts": {"cat": "tool", "use": "ResultTable 排序基准(vitest)", "callers": ["frontend", "scripts"], "tests": "无归属测试:基准脚本,前端测试面引用"},
+    "proto_flatarray.py": {"cat": "tool", "use": "扁平有序数组原型测量(只量不改,#2195 N1;build/verify/bench/report)", "callers": ["backend", "doc"], "tests": "backend/tests/core/test_proto_flatarray.py:归属测试在 backend,按仓内路径登记(#2195)"},
     "bootstrap-rrsi.sh": {"cat": "tool", "use": "RRSI 引导脚本", "callers": ["ops", "scripts"], "tests": "无归属测试:服务器引导脚本,ops 侧使用"},
     "caddy_template_diff.py": {"cat": "tool", "use": "Caddyfile 模板差异对账", "callers": ["deploy", "scripts"], "tests": ["test_caddyfile_template.py"]},
     "cdn_edge_share.py": {"cat": "tool", "use": "CDN 边缘证据分享", "callers": ["pi-skills", "scripts"], "tests": ["test_cdn_edge_share.py"]},
@@ -123,6 +126,7 @@ MANIFEST = {
     "ci_step_duration_report.py": {"cat": "tool", "use": "CI 步级时长报告", "callers": ["scripts"], "tests": ["test_ci_step_duration_report.py"]},
     "daily-digest.mjs": {"cat": "tool", "use": "每日工单摘要(ops cron 链)", "callers": ["ops", "backend", "doc"], "tests": ["test_daily_digest.mjs"]},
     "dev_scratch.py": {"cat": "tool", "use": "dev/ 一次性数据回收:plan / check / apply", "callers": ["doc", "docs-agents", "scripts"], "tests": ["test_dev_scratch.py"]},
+    "diag_cold_faults.py": {"cat": "tool", "use": "冷缺页分解诊断(#2195 P1 原型):per-store / attribute / pin 三子命令量缺页落库", "callers": ["scripts", "doc"], "tests": ["test_diag_cold_faults.py"]},
     "dismiss-stale-items.py": {"cat": "tool", "use": "清理过期 GitHub 项", "callers": ["backend", "scripts"], "tests": "无归属测试:运营辅助,backend 链调用"},
     "docs_push.sh": {"cat": "tool", "use": "文档仓提交后推送", "callers": ["docs-agents"], "tests": "无归属测试:包装脚本,docs-agents 流程点名"},
     "epoch_diff.py": {"cat": "tool", "use": "LMDB 纪元差异对账", "callers": ["backend", "pi-skills", "scripts"], "tests": ["test_epoch_diff.py"]},
