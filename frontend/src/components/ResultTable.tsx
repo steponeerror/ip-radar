@@ -1,4 +1,4 @@
-import { useState, useMemo, Fragment, memo } from "react";
+import { useState, useMemo, Fragment, memo, useCallback } from "react";
 import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, isObservableResult,
   type ObservableResult, type ResultEvidence, type RowResult } from "../api";
@@ -785,6 +785,172 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
   );
 }
 
+// P1 行记忆化原型(#2195):IP 视图的行(含展开面板那行)从 ResultTable 的
+// pageRows.map 原样搬出;行对象在流式期间 identity 不变,props 稳定时整行
+// 跳过渲染。JSX 除 expanded.has(rowId)→isExpanded、toggleRow/exportRowStix
+// 改走 props 外无改动。
+const IpRow = memo(function IpRow({ r, indexInPage, hasTypeColumn, colCount, isExpanded, onToggle, onExportStix, onRelatedKeyQuery }: {
+  r: RowResult;
+  indexInPage: number;
+  hasTypeColumn: boolean;
+  colCount: number;
+  isExpanded: boolean;
+  onToggle: (rowId: string) => void;
+  onExportStix: (row: RowResult) => void;
+  onRelatedKeyQuery?: (key: string) => void;
+}) {
+  const { t } = useI18n();
+  const summary = threatSummary(r);
+  const badges = assetChips(r, t);
+  const obs = isObservableResult(r);
+  // #678 F1a:非 IP 行以规范键为行标识/展开键(canonical key 全批唯一)
+  const rowId = obs ? r.key : r.ip;
+  return (
+                <Fragment>
+                  <tr
+                    // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
+                    // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
+                    // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
+                    className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
+                      isExpanded ? "bg-zinc-800/40" : ""
+                    }`}
+                    style={{ animationDelay: `${Math.min(indexInPage * 0.02, 0.4)}s` }}
+                    onClick={() => onToggle(rowId)}
+                    onKeyDown={(e) => activateOnKey(e, () => onToggle(rowId))}
+                    tabIndex={0}
+                    aria-expanded={isExpanded}
+                  >
+                    {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步;
+                        P1-1:冻结类带 sm:(<640px = master 无底无冻结),
+                        悬停底也带 sm: 同步;S-5:IP 格补右侧分隔线;
+                        #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):
+                        行聚焦(group-focus-visible)时三块冻结格各画与 tr
+                        同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
+                        ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
+                    {obs ? (
+                      // #678 F1a(契约 §2):非 IP 行首列显规范键。评审 F1a P2:
+                      // 中间省略(保留头尾——域名/URL/哈希的区分部分常在末尾),
+                      // 不用 CSS truncate 的尾部省略;title = 用户原串完整回看
+                      // (证据不灭失)。max = 32 字:md5 全长、sha256 头 16+尾 15。
+                      <td className="px-3 py-2 font-semibold text-zinc-100 sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
+                        {/* F1b:whitespace-nowrap 钉住首列不换行(评审 F1a:目视验收
+                            truncateMiddle + max-w 是否会折行;键里无空格,双保险) */}
+                        <span title={r.raw} className="inline-block max-w-[16rem] whitespace-nowrap align-middle">{truncateMiddle(r.key, 32)}</span>
+                      </td>
+                    ) : (
+                      <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
+                    )}
+                    {hasTypeColumn && (obs ? (
+                      // 类型徽章:借鉴 OpenCTI dataTableUtils.tsx entity_type 列
+                      // (ItemEntityType 行首类型徽章)的呈现;视觉走本项目芯片样式
+                      <td className="px-3 py-2">
+                        <span className="inline-flex min-h-6 items-center whitespace-nowrap rounded bg-zinc-700/40 px-1.5 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-600/40">
+                          {t(KEY_TYPE_LABEL_KEYS[r.key_type])}
+                        </span>
+                      </td>
+                    ) : (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ))}
+                    {obs ? (
+                      // #678 F1a:IP 专属列(ASN/国家/城市/运营方/网段)留空
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
+                    )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.country.value} confidence={r.country.confidence} />
+                    )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
+                      <ScoredCell value={r.city.value} confidence={r.city.confidence} maxClass="max-w-[12rem] sm:max-lg:max-w-[8rem]" />
+                    ) : (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    )}
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                    <td className="px-3 py-2">
+                      <div className="whitespace-nowrap">
+                        {/* #887 C2:冻结带(640–1023)运营商文本收到 8rem,
+                            省略号不再滑进判定冻结面下方(评审 768 硬切证据);
+                            其余宽度维持 16rem 原样。修批 P2-2:(置信度) 后缀
+                            收进同一个截断单元,长名整体出省略号、后缀保持完整 */}
+                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle sm:max-lg:max-w-[8rem]">
+                          <span className="text-zinc-300">{r.as_name.value}</span>
+                          <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
+                        </span>
+                        {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
+                        {r.attributes?.as_domain?.[0]?.value && (
+                          <span title={String(r.attributes.as_domain[0].value)}
+                            className="block max-w-[16rem] truncate text-xs text-muted-foreground sm:max-lg:max-w-[8rem]">
+                            {String(r.attributes.as_domain[0].value)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    )}
+                    {/* #887 C2:判定冻结面左缘加向左渐隐阴影,横滚内容被盖时
+                        给「右边还有内容」的提示(评审 C2 后半)。修批 P2-1:
+                        生效带从 sm–lg 放宽到 sm–xl(<1280)——lg–xl 段表仍会
+                        溢出(实测 1440 自然宽约 1216px,与正文残留②的 1226
+                        阈值吻合),旧带子在这段不提示;代价是 1226–1279 表已
+                        不溢出的 53px 多出一条提示,只盖运营商格右内边距,与
+                        滚到底同形,无害。修批 S-4:before:pointer-events-none
+                        ——渐变条向左伸 12px,不吃相邻运营商表头的点击。
+                        Tailwind preflight 对表格置 border-collapse:collapse,
+                        Chrome 下折叠边框模式的 td 盒阴影不渲染(#887 实测),
+                        故用 td(::before 渐变条,sticky td 自带定位锚)实现。
+                        黑色渐变不改文本 computed color,对比度门不受影响 */}
+                    <td className={`px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring sm:max-xl:before:absolute sm:max-xl:before:inset-y-0 sm:max-xl:before:-left-3 sm:max-xl:before:w-3 sm:max-xl:before:content-[''] sm:max-xl:before:bg-gradient-to-l sm:max-xl:before:from-black/45 sm:max-xl:before:to-transparent sm:max-xl:before:pointer-events-none`}>
+                      {r.error ? (
+                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
+                          {t("verdict.invalid")}
+                        </span>
+                      ) : (
+                        <VerdictCell summary={summary} />
+                      )}
+                    </td>
+                    <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
+                      <ThreatTags r={r} summary={summary} badges={badges} />
+                    </td>
+                    {obs ? (
+                      <td className="px-3 py-2 text-muted-foreground">-</td>
+                    ) : (
+                      <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
+                    )}
+                  </tr>
+                  {isExpanded && (
+                    <tr className="fade-in">
+                      <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
+                        {obs ? (
+                          // #678 F1b:非 IP 行详情面板(键信息 + 情报证据 + 解析记录
+                          // 空态 + 相关键;STIX 导出按钮在面板顶部,导的是本行)
+                          // #1019:两处展开面板各包一层行级错误边界(见上方
+                          // rowPanelFallback 注释)——一行出错不拖垮整张表。
+                          <ErrorBoundary fallback={rowPanelFallback}>
+                            <ObservableDetailPanel
+                              r={r}
+                              onExportStix={() => { void onExportStix(r); }}
+                              onRelatedKeyQuery={onRelatedKeyQuery}
+                            />
+                          </ErrorBoundary>
+                        ) : r.is_reserved ? (
+                          <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
+                        ) : (
+                          <ErrorBoundary fallback={rowPanelFallback}>
+                            <IpDetailPanel r={r} onRelatedKeyQuery={onRelatedKeyQuery} />
+                          </ErrorBoundary>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+  );
+});
+
 // P1 行记忆化原型(#2195):整个表包 memo——只来 progress 事件、行数组引用没变时
 // 整个跳过渲染(handleStreamProgress 在数组够长时返回同一个 prev)。
 export const ResultTable = memo(function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
@@ -991,14 +1157,15 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
     return rows;
   }, [view, ipDisplayRows, obsDisplayRows, pageStart, pageSize, domUrlGroups]);
 
-  const toggleRow = (ip: string) => {
+  // #2195 P1:包 useCallback([])(只用 setter),传给 memo(IpRow) 的引用才稳定
+  const toggleRow = useCallback((ip: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(ip)) next.delete(ip);
       else next.add(ip);
       return next;
     });
-  };
+  }, []);
 
   const disagreementIps = useMemo(
     () => filtered
@@ -1036,12 +1203,12 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   // GET /api/stix/bundle?q=<键>(IP 行导出的 bundle 也要带团伙对象和署名链接),
   // 文件名 IP 行维持 stix-<ip>.json、非 IP 行用 stixKeyFilename;顶栏按钮导
   // 首行,详情面板按钮导所在行(同一下口)。
-  const exportRowStix = async (row: RowResult) => {
+  const exportRowStix = useCallback(async (row: RowResult) => {
     const r = isObservableResult(row)
       ? await exportStixKey(row.key)
       : await exportStixKey(row.ip, `stix-${row.ip}.json`);
     setStixFailed(r.ok ? null : { status: r.status });
-  };
+  }, []);
   const handleExportStix = () => {
     const first = real[0];
     if (first) void exportRowStix(first);
@@ -1301,151 +1468,19 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
                 const obs = isObservableResult(r);
                 // #678 F1a:非 IP 行以规范键为行标识/展开键(canonical key 全批唯一)
                 const rowId = obs ? r.key : r.ip;
-                const summary = threatSummary(r);
-                const badges = assetChips(r, t);
                 return (
-                <Fragment key={rowId + i}>
-                  <tr
-                    // #843:行可聚焦(tabIndex=0)却无焦点样式,键盘用户看不到
-                    // 焦点在哪——同本文件 th 的 overflow-auto 内画轮廓解法
-                    // (#817 S-8),色走语义令牌 outline-ring(D-13 统一词汇)
-                    className={`row-in group cursor-pointer border-b border-zinc-800/40 font-mono text-xs transition-colors hover:bg-zinc-800/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring ${
-                      expanded.has(rowId) ? "bg-zinc-800/40" : ""
-                    }`}
-                    style={{ animationDelay: `${Math.min(i * 0.02, 0.4)}s` }}
-                    onClick={() => toggleRow(rowId)}
-                    onKeyDown={(e) => activateOnKey(e, () => toggleRow(rowId))}
-                    tabIndex={0}
-                    aria-expanded={expanded.has(rowId)}
-                  >
-                    {/* #844:三处粘住单元格,不透明底 + group-hover 悬停同步;
-                        P1-1:冻结类带 sm:(<640px = master 无底无冻结),
-                        悬停底也带 sm: 同步;S-5:IP 格补右侧分隔线;
-                        #853b 追加修批(S-8 裁决「冻结格自己画焦点态」):
-                        行聚焦(group-focus-visible)时三块冻结格各画与 tr
-                        同款内画轮廓,把被不透明底盖住的行环补完整;带 sm:
-                        ——<640px 不冻结时 tr 环本来可见,td 再画会双线 */}
-                    {obs ? (
-                      // #678 F1a(契约 §2):非 IP 行首列显规范键。评审 F1a P2:
-                      // 中间省略(保留头尾——域名/URL/哈希的区分部分常在末尾),
-                      // 不用 CSS truncate 的尾部省略;title = 用户原串完整回看
-                      // (证据不灭失)。max = 32 字:md5 全长、sha256 头 16+尾 15。
-                      <td className="px-3 py-2 font-semibold text-zinc-100 sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
-                        {/* F1b:whitespace-nowrap 钉住首列不换行(评审 F1a:目视验收
-                            truncateMiddle + max-w 是否会折行;键里无空格,双保险) */}
-                        <span title={r.raw} className="inline-block max-w-[16rem] whitespace-nowrap align-middle">{truncateMiddle(r.key, 32)}</span>
-                      </td>
-                    ) : (
-                      <td className={`px-3 py-2 font-semibold sm:sticky sm:left-0 sm:bg-zinc-950 sm:border-r sm:border-zinc-800 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring ${r.is_reserved ? "text-muted-foreground" : "text-zinc-100"}`}>{r.ip}</td>
-                    )}
-                    {hasTypeColumn && (obs ? (
-                      // 类型徽章:借鉴 OpenCTI dataTableUtils.tsx entity_type 列
-                      // (ItemEntityType 行首类型徽章)的呈现;视觉走本项目芯片样式
-                      <td className="px-3 py-2">
-                        <span className="inline-flex min-h-6 items-center whitespace-nowrap rounded bg-zinc-700/40 px-1.5 py-0.5 text-xs font-medium text-zinc-400 ring-1 ring-zinc-600/40">
-                          {t(KEY_TYPE_LABEL_KEYS[r.key_type])}
-                        </span>
-                      </td>
-                    ) : (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ))}
-                    {obs ? (
-                      // #678 F1a:IP 专属列(ASN/国家/城市/运营方/网段)留空
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ) : (
-                      <ScoredCell value={r.asn.value} confidence={r.asn.confidence} />
-                    )}
-                    {obs ? (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ) : (
-                      <ScoredCell value={r.country.value} confidence={r.country.confidence} />
-                    )}
-                    {obs ? (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ) : r.city && r.city.value !== null && r.city.value !== "" && r.city.value !== "N/A" ? (
-                      <ScoredCell value={r.city.value} confidence={r.city.confidence} maxClass="max-w-[12rem] sm:max-lg:max-w-[8rem]" />
-                    ) : (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    )}
-                    {obs ? (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ) : (
-                    <td className="px-3 py-2">
-                      <div className="whitespace-nowrap">
-                        {/* #887 C2:冻结带(640–1023)运营商文本收到 8rem,
-                            省略号不再滑进判定冻结面下方(评审 768 硬切证据);
-                            其余宽度维持 16rem 原样。修批 P2-2:(置信度) 后缀
-                            收进同一个截断单元,长名整体出省略号、后缀保持完整 */}
-                        <span title={r.as_name.value} className="inline-block max-w-[16rem] truncate align-middle sm:max-lg:max-w-[8rem]">
-                          <span className="text-zinc-300">{r.as_name.value}</span>
-                          <span className={`ml-1 text-xs ${confTextColor(r.as_name.confidence)}`}>({r.as_name.confidence})</span>
-                        </span>
-                        {r.is_isp && <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-xs text-emerald-400 ring-1 ring-emerald-500/25">ISP</span>}
-                        {r.attributes?.as_domain?.[0]?.value && (
-                          <span title={String(r.attributes.as_domain[0].value)}
-                            className="block max-w-[16rem] truncate text-xs text-muted-foreground sm:max-lg:max-w-[8rem]">
-                            {String(r.attributes.as_domain[0].value)}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    )}
-                    {/* #887 C2:判定冻结面左缘加向左渐隐阴影,横滚内容被盖时
-                        给「右边还有内容」的提示(评审 C2 后半)。修批 P2-1:
-                        生效带从 sm–lg 放宽到 sm–xl(<1280)——lg–xl 段表仍会
-                        溢出(实测 1440 自然宽约 1216px,与正文残留②的 1226
-                        阈值吻合),旧带子在这段不提示;代价是 1226–1279 表已
-                        不溢出的 53px 多出一条提示,只盖运营商格右内边距,与
-                        滚到底同形,无害。修批 S-4:before:pointer-events-none
-                        ——渐变条向左伸 12px,不吃相邻运营商表头的点击。
-                        Tailwind preflight 对表格置 border-collapse:collapse,
-                        Chrome 下折叠边框模式的 td 盒阴影不渲染(#887 实测),
-                        故用 td(::before 渐变条,sticky td 自带定位锚)实现。
-                        黑色渐变不改文本 computed color,对比度门不受影响 */}
-                    <td className={`px-3 py-2 text-center sm:sticky sm:right-(--frozen-tag) sm:border-l sm:border-zinc-800 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring sm:max-xl:before:absolute sm:max-xl:before:inset-y-0 sm:max-xl:before:-left-3 sm:max-xl:before:w-3 sm:max-xl:before:content-[''] sm:max-xl:before:bg-gradient-to-l sm:max-xl:before:from-black/45 sm:max-xl:before:to-transparent sm:max-xl:before:pointer-events-none`}>
-                      {r.error ? (
-                        <span title={r.error} className="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-semibold bg-zinc-700/40 text-muted-foreground ring-1 ring-zinc-600/40">
-                          {t("verdict.invalid")}
-                        </span>
-                      ) : (
-                        <VerdictCell summary={summary} />
-                      )}
-                    </td>
-                    <td className="px-3 py-2 w-(--frozen-tag) max-w-(--frozen-tag) whitespace-normal sm:sticky sm:right-0 sm:bg-zinc-950 sm:group-hover:bg-zinc-900 sm:group-focus-visible:outline-2 sm:group-focus-visible:-outline-offset-2 sm:group-focus-visible:outline-ring">
-                      <ThreatTags r={r} summary={summary} badges={badges} />
-                    </td>
-                    {obs ? (
-                      <td className="px-3 py-2 text-muted-foreground">-</td>
-                    ) : (
-                      <ScoredCell value={r.ip_range.value} confidence={r.ip_range.confidence} valueClass="text-muted-foreground" />
-                    )}
-                  </tr>
-                  {expanded.has(rowId) && (
-                    <tr className="fade-in">
-                      <td colSpan={colCount} className="px-5 py-3 bg-zinc-900/60 border-b border-zinc-800/40">
-                        {obs ? (
-                          // #678 F1b:非 IP 行详情面板(键信息 + 情报证据 + 解析记录
-                          // 空态 + 相关键;STIX 导出按钮在面板顶部,导的是本行)
-                          // #1019:两处展开面板各包一层行级错误边界(见上方
-                          // rowPanelFallback 注释)——一行出错不拖垮整张表。
-                          <ErrorBoundary fallback={rowPanelFallback}>
-                            <ObservableDetailPanel
-                              r={r}
-                              onExportStix={() => { void exportRowStix(r); }}
-                              onRelatedKeyQuery={onRelatedKeyQuery}
-                            />
-                          </ErrorBoundary>
-                        ) : r.is_reserved ? (
-                          <div className="text-xs text-muted-foreground">{t("reserved.notice")}</div>
-                        ) : (
-                          <ErrorBoundary fallback={rowPanelFallback}>
-                            <IpDetailPanel r={r} onRelatedKeyQuery={onRelatedKeyQuery} />
-                          </ErrorBoundary>
-                        )}
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
+                // P1 行记忆化原型(#2195):IP 行抽成 memo 组件;key 保持 rowId + i
+                <IpRow
+                  key={rowId + i}
+                  r={r}
+                  indexInPage={i}
+                  hasTypeColumn={hasTypeColumn}
+                  colCount={colCount}
+                  isExpanded={expanded.has(rowId)}
+                  onToggle={toggleRow}
+                  onExportStix={exportRowStix}
+                  onRelatedKeyQuery={onRelatedKeyQuery}
+                />
                 );
               })}
               {/* #827 修批 S-4:按含占位的全表判空——筛选词只匹配占位 label 时,
