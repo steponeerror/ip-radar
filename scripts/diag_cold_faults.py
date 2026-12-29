@@ -184,6 +184,22 @@ def _normalize_store(name: str) -> str:
     return name
 
 
+def _resolve_names(names, known: dict | set) -> list[str]:
+    """源名归一 + 校验(review-old-protos-r2 #2201 P2):剥扩展名后必须
+    在已知集合里,否则报错退出并列出已知名——不校验会无声退化成全冷,
+    JSON 的 keep 还原样写着,读者会当成钉住后的归因。"""
+    known_set = set(known)
+    out = []
+    for n in names:
+        canon = _normalize_store(n.strip())
+        if canon not in known_set:
+            raise SystemExit(
+                f"未知源名 {n!r}(归一为 {canon!r});已知名: "
+                + ", ".join(sorted(known_set)))
+        out.append(canon)
+    return out
+
+
 def cmd_per_store(args) -> int:
     reg = _load_registry(args.data)
     by_name = {s.name: s for s in _enabled_sources(reg)}
@@ -314,6 +330,8 @@ def run_attribute(reg, rng: random.Random, n: int,
                   keep: list[str] | None = None) -> dict:
     mdbs = _all_v4_mdbs(reg)
     paths = list(mdbs.values())
+    if keep:
+        keep = _resolve_names(keep, mdbs)
     ips = bqs.sample_random_ips(rng, n)
     res = _attribute_once(reg, ips, _drop_for(mdbs, keep), paths)
     per_source = _attribute_summary(res["per_ip"])
@@ -373,12 +391,12 @@ def cmd_pin(args) -> int:
     pin_set: list[str] = []
     pin_mb = 0.0
     if args.pin_stores:
-        # --pin-stores 显式指定,按给名顺序逐个加(超 cap 的源跳过,继续加后面的)
-        candidates = [(n, 0.0) for n in args.pin_stores]  # 占位 share,顺序即给定顺序
+        # --pin-stores 显式指定,按给名顺序逐个加(归一 + 校验,不在读集
+        # 直接退非 0;自动候选仍可能含非 LMDB 源,循环里 continue 跳过)
+        candidates = _resolve_names(args.pin_stores, mdbs)
     else:
-        candidates = [(row["source"], row["majflt_total"])
-                      for row in attr["per_source"]]  # 已按主缺页总和降序
-    for name, _share in candidates:
+        candidates = [row["source"] for row in attr["per_source"]]  # 已按主缺页总和降序
+    for name in candidates:
         if name not in sizes:
             continue  # 非 LMDB 源(没有 v4 data.mdb),没东西可常驻
         mb = sizes[name] / (1024 * 1024)

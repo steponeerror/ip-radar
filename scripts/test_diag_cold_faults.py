@@ -54,3 +54,16 @@ def test_run_attribute_wires_keep(monkeypatch):
     assert set(seen["all"]) == set(MDBS.values())
     assert doc["keep"] == ["b_src"]
     assert "acc" not in doc
+
+
+def test_keep_normalized_and_unknown_rejected():
+    """keep 名剥扩展名归一;不在读集里的名报错退出,不许无声全冷
+    (review-old-protos-r2 #2201 P2)。"""
+    assert diag._resolve_names(["b_src.csv.gz"], MDBS) == ["b_src"]
+    try:
+        diag._resolve_names(["no_such_store"], MDBS)
+    except SystemExit as e:
+        assert "no_such_store" in str(e)
+        assert "已知名" in str(e)
+    else:
+        raise AssertionError("unknown store must exit non-zero")
