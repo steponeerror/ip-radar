@@ -1463,3 +1463,25 @@ def test_dispatched_discarded_even_when_valve_on_finish_raises():
     assert reason is None and task is not None, (
         f"阀门异常跳过 _dispatched.discard,轮次被永久拒({reason!r})——V6 靶")
     m.finish_ops_round(task.id, "done")
+
+
+def test_notify_valve_changed_wakes_waiting_worker():
+    """notify_valve_changed(2026-12-29 主会话批,第一轮评审 F6):持 _queue_cv
+    notify_all——等在队列条件变量上的线程被唤醒。"""
+    m, _ = _make_manager([])
+    woke = threading.Event()
+    holder = threading.Event()
+
+    def _holder():
+        with m._queue_cv:
+            holder.set()
+            m._queue_cv.wait(timeout=10)
+            woke.set()
+
+    th = threading.Thread(target=_holder, daemon=True)
+    th.start()
+    assert holder.wait(5)
+    time.sleep(0.05)   # 确保对方已入 wait
+    m.notify_valve_changed()
+    assert woke.wait(5), "notify_valve_changed 没唤醒等在 _queue_cv 的线程"
+    th.join(timeout=5)

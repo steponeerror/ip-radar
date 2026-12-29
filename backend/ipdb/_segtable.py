@@ -27,9 +27,13 @@ from __future__ import annotations
 import argparse
 import bisect
 import json
+import logging
 import mmap
 import os
 import shutil
+import subprocess
+import sys
+import threading
 import time
 from array import array
 from dataclasses import dataclass
@@ -550,15 +554,402 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
     return SegTable(family, meta, d)
 
 
-def main(argv: list[str] | None = None) -> int:
+# ---------------------------------------------------------------------------
+# 终态触发重建(#2175 / 父票 #2150 a1b;设计 §5/§7 步 1 的触发半边;
+# 第二轮按评审 F1–F8 重排:钩子只登记 → 计时线程 → 到点串行建表 →
+# 等阀门 → 起子进程)
+#
+# 链路:源任务终态 done(startup._ensure_segtable 注册的终态钩子)→ 登记
+# 进待刷新集合并起/顺延去抖计时(10 分钟去抖、自首个待刷新起最长 30 分钟,
+# 所有者裁决 R2=a,见 checkpoint-2150.md)→ 计时线程到点串行建两族
+# (建表走现成 CLI python -m ipdb._segtable 子进程,纪律 2:独立进程才开
+# 得了 LMDB 句柄;起跑前过内存阀门,容量不足就等,不丢弃)→
+# build_family 两段提交(.ptr 最后写 = 原子换表;失败时 ptr 从未动,旧表
+# 原样)→ 进程内视图原子换新 → 保温收尾 → 释放阀门槽并唤醒源 worker。
+# 本票不接查询读面(接线属 a2 票);批池经 _epoch_fingerprint 纳入本表
+# .ptr 感知换表。
+# ---------------------------------------------------------------------------
+
+logger = logging.getLogger(__name__)
+
+# 去抖与最长等待(秒),所有者裁决 R2=a(checkpoint-2150.md): 10 分钟内
+# 又有源完成就顺延,自首个待刷新起最长不超过 30 分钟。失败重试也限到这个
+# 节奏(通常持续失败最多每 10 分钟一次;若单次建表超过 20 分钟且期间又有
+# 新终态把窗口起点定得更早,重试间隔会被压到 10 分钟以内,最坏约 1 分钟
+# ——OCR-2177-2,不动语义只如实措辞)。进程重启计时全丢(集合与计时都在
+# 内存):重启前完成、未建进表的源要等下一次终态重新计时,可接受。
+_REBUILD_DEBOUNCE_S = 600.0
+_REBUILD_MAX_WAIT_S = 1800.0
+# 轮询步长(计时等待、阀门等待、子进程轮询共用)。
+_POLL_S = 1.0
+# 关停感知步长(等阀门 + 建表子进程轮询):startup.lifespan 的关停总时限
+# 5 秒按条均分给 _background 每一条,检测延迟必须远小于单条预算,1 秒的
+# _POLL_S 会让建表中关停大概率报「没停下」(评审 R5),收窄到 0.1 秒。
+_SHUTDOWN_STEP_S = 0.1
+
+# 公开测试缝(#2131 同口径:私名补丁基线闸禁 monkeypatch 私名,测试换
+# 计时参数 / 建表桩 / 阀门一律 setattr 到这几个公开名;生产路径只读,
+# 模块加载后不再写,零额外开销)。
+TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
+          "max_wait_s": _REBUILD_MAX_WAIT_S,
+          "poll_s": _POLL_S}
+
+# 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
+# 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
+_pending_lock = threading.Lock()
+_pending: set[str] = set()
+_pending_since: float | None = None
+_debounce_deadline: float = 0.0
+_timer_wake = threading.Event()
+_timer_stop = threading.Event()
+_timer_thread: threading.Thread | None = None
+
+# family -> 视图缓存 (epoch, SegTable);换表 = 换字典槽(原子),读方拿到的
+# 旧表继续可用。旧表不 close:close 会 release memoryview / mmap,并发
+# members() 会炸;旧纪元目录已被 build_family 提交尾清掉,Linux 上删文件
+# 不影响已开 mmap(inode 活到最后一关),重建频率低(去抖 10 分钟 + 源批
+# 间隔),留几个旧 mmap 的代价可忽略。
+_view_lock = threading.Lock()
+_views: dict[str, tuple] = {}
+
+def ptrs(root: Path | None = None) -> dict:
+    """两族段表当前 .ptr 纪元(没建过 → None);批池指纹与保温用。"""
+    from ipdb import _paths
+    from ipdb._sources import _lmdb
+
+    root = Path(root) if root else _paths.data_dir()
+    return {fam: _lmdb.read_ptr(table_base(fam, root)) for fam in _FAMILIES}
+
+
+def get_view(family: str, root: Path | None = None) -> "SegTable | None":
+    """进程内缓存视图:开关关 / 无表 → None;.ptr 换纪元后首次访问原子换新。
+
+    同一纪元反复取不重复 mmap;换表把新表换进缓存槽(旧表见 _views 注释:
+    不 close,交由读方自然放手)。本票只供装配与保温收尾,查询读面 a2 票
+    接线时经这里取表,保证全进程同一纪元只有一份视图。
+    """
+    if not segtable_enabled():
+        return None
+    from ipdb import _paths
+    from ipdb._sources import _lmdb
+
+    root = Path(root) if root else _paths.data_dir()
+    epoch = _lmdb.read_ptr(table_base(family, root))
+    if epoch is None:
+        return None
+    with _view_lock:
+        hit = _views.get(family)
+        if hit is not None and hit[0] == epoch:
+            return hit[1]
+    t = load(family, root)
+    if t is None:
+        return None
+    with _view_lock:
+        _views[family] = (epoch, t)
+    return t
+
+
+def _get_valve():
+    """内存阀门(与源重建同一套读数,设计 §8「建表走内存阀门的同一套读数」):
+    取注册表的全局 valve;取不到(异常)返回 None = 不设防,建表照起
+    (阀门故障不该把派生件更新挂死,与重建侧「阀门只压并发不判死」同精神)。"""
+    try:
+        from ipdb import _registry
+        return _registry.valve
+    except Exception:
+        return None
+
+
+def _get_manager():
+    """任务登记处的 manager(F6:释放阀门槽后唤醒源 worker 用);
+    取不到(异常)返回 None = 不唤醒(与 _get_valve 同精神)。"""
+    try:
+        from ipdb import _registry
+        return _registry.manager
+    except Exception:
+        return None
+
+
+# 公开测试缝:阀门获取器从这里换(见 TUNING 注释)。
+GET_VALVE = _get_valve
+
+
+def _spawn_build(family: str, root: Path):
+    """起建表子进程:现成 CLI ``python -m ipdb._segtable``(#2156 交付,本票
+    不重写建表)。不带 preexec_fn(评审 F3:后端是多线程进程,fork 后 exec
+    前跑 Python 代码要真 import + 加载 ctypes,撞 import / dlopen 锁会死锁
+    在子进程里,握着 stdout 管道写端把 communicate 永等;优先级改在子进程
+    入口 _segtable.main 设,与源重建 _rebuild_child 同口径)。
+    stdout/stderr 收进来,失败时取尾部入日志。"""
+    return subprocess.Popen(
+        [sys.executable, "-m", "ipdb._segtable",
+         "--family", family, "--out", str(root)],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+# 公开测试缝:建表桩从这个名字换(见 TUNING 注释)。
+SPAWN_BUILD = _spawn_build
+
+
+def _requeue_retry(family: str) -> None:
+    """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏
+    (通常持续失败最多每 10 分钟一次;建表超 20 分钟且期间有新终态时可被
+    压到 10 分钟以内,最坏约 1 分钟——OCR-2177-2,如实措辞不改语义);
+    _pending_since 已在则不动,30 分钟上限照旧(窗口不因失败重置)。"""
+    now = time.monotonic()
+    global _pending_since, _debounce_deadline
+    with _pending_lock:
+        _pending.add("__retry__:" + family)
+        _debounce_deadline = now + TUNING["debounce_s"]
+        if _pending_since is None:
+            _pending_since = now
+    _timer_wake.set()
+
+
+def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
+                      *, _spawn=None, _valve=None, manager=None) -> bool:
+    """到点建一个族(评审 F1 改法 6 / F2 / F4):先等内存阀门(容量不足就
+    stop_ev 轮询等待,不丢弃——生产机阀门容量 1,钩子时点本任务还占着槽,
+    永远不放行,所以等必须发生在这里而不是登记时点),再起子进程并轮询
+    (可中断、有墙钟上限;循环用 communicate(timeout=步长) 持续排空管道,
+    评审 R2 / OCR-2177-1:只 poll 不读会让子进程撞满 64 KiB 管道缓冲后卡
+    在 write,被超时 terminate 再 requeue 再撞)。rc = 0 → 换视图、保温
+    收尾、清重试标记;rc ≠ 0 / 被停 / 超时 → 旧表原样(ptr 未动),族放回
+    待刷新按去抖节奏重试。finally 里 on_finish 之后 notify_valve_changed
+    (F6:释放的槽要让被压住的源 worker 重新评估,不等下一次入队或
+    30 分钟扫描)。返回是否成功。_spawn / _valve / manager 仅供测试注入
+    (缺省走生产路径)。"""
+    if manager is None:
+        manager = _get_manager()
+    acquired = False
+    try:
+        valve = _valve if _valve is not None else GET_VALVE()
+        step_s = _SHUTDOWN_STEP_S
+        max_wait_s = TUNING["max_wait_s"]
+        if valve is not None:
+            waited = False
+            while not valve.try_acquire():
+                if not waited:
+                    logger.info("segtable %s: waiting for memory valve", family)
+                    waited = True
+                if stop_ev.wait(step_s):
+                    logger.info("segtable %s: build cancelled at shutdown (valve wait)",
+                                family)
+                    return False
+            acquired = True
+        proc = (_spawn or SPAWN_BUILD)(family, root)
+        deadline = time.monotonic() + max_wait_s
+        interrupted = False
+        timed_out = False
+        out = b""
+        while True:
+            try:
+                # communicate 持续排空管道(评审 R2);步长用关停感知步长。
+                res = proc.communicate(timeout=step_s)
+                out = (res[0] if isinstance(res, tuple) else res) or b""
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if stop_ev.is_set():
+                interrupted = True
+                logger.info("segtable %s: build interrupted at shutdown", family)
+                break
+            if time.monotonic() > deadline:
+                interrupted = True
+                timed_out = True
+                break
+        if interrupted:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except Exception:
+                proc.kill()
+            try:
+                # 补一次 communicate 取日志尾(评审 R2:超时 / 打断也要有尾)。
+                res = proc.communicate(timeout=10)
+                extra = (res[0] if isinstance(res, tuple) else res) or b""
+                if extra:
+                    out = extra
+            except Exception:
+                pass
+            tail = (out or b"")[-400:].decode(errors="replace").strip()
+            if timed_out:
+                logger.warning("segtable %s: build timed out after %.0f s; old table kept: %s",
+                               family, max_wait_s, tail)
+            _requeue_retry(family)
+            return False
+        if proc.returncode == 0:
+            try:
+                get_view(family, root)   # 原子换视图;开关关 / 读失败只日志
+            except Exception:
+                logger.exception("segtable %s: view swap after build failed", family)
+            # 保温收尾(设计 §7 步 1 判据「建表读库后表的页在 10 秒内重新读热」):
+            # 建表后同步整读一次新表文件(保温总开关开着才做);失败只记
+            # debug 不挡建表。
+            try:
+                from ipdb import _warm
+                if _warm.enabled():
+                    _warm.warm_files(_warm.segtable_files())
+            except Exception:
+                logger.debug("segtable %s: post-build warm skipped", family,
+                             exc_info=True)
+            with _pending_lock:
+                _pending.discard("__retry__:" + family)
+            logger.info("segtable %s: rebuilt and committed", family)
+            return True
+        tail = (out or b"")[-400:].decode(errors="replace")
+        # build_family 两段提交:ptr 只在成功后写,失败即旧表原样(门 4)。
+        logger.warning("segtable %s: build failed rc=%s; old table kept: %s",
+                       family, proc.returncode, tail.strip())
+        _requeue_retry(family)
+        return False
+    except Exception:
+        logger.exception("segtable %s: rebuild error; old table kept", family)
+        _requeue_retry(family)
+        return False
+    finally:
+        if acquired and valve is not None:
+            valve.on_finish()
+        if acquired and manager is not None:
+            try:
+                manager.notify_valve_changed()
+            except Exception:
+                logger.debug("segtable %s: notify_valve_changed failed", family,
+                             exc_info=True)
+
+
+def _ensure_timer_locked() -> None:
+    """保证计时线程在跑(调用方持 _pending_lock;评审 F1 改法 5):先建线程
+    对象、登记(stop = 置 _timer_stop、wait = join 该线程对象)再 start;
+    start 抛异常就注销登记并上抛(评审 F5:不泄名字;不泄登记)。"""
+    global _timer_thread
+    from ipdb import _background
+    t = _timer_thread
+    if t is not None and t.is_alive():
+        return
+    _timer_stop.clear()
+    name = _background.unique_name("segtable-timer")
+    t = threading.Thread(target=_timer_loop, args=(_timer_stop, name),
+                         name="segtable-timer", daemon=True)
+    _timer_thread = t
+    _background.register(name, _timer_stop.set,
+                         lambda limit: _background.join_thread(t, limit))
+    try:
+        t.start()
+    except BaseException:
+        _background.unregister(name)
+        _timer_thread = None
+        logger.exception("segtable: timer thread failed to start")
+        raise
+
+
+def _timer_loop(stop_ev: threading.Event,
+                reg_name: str | None = None) -> None:
+    """计时线程(评审 F1 改法 4):每 _POLL_S 醒一次,待刷新窗到点
+    (min(去抖截止, 首个待刷新 + 最长等待))就串行建两族。到点先锁内
+    快照并清空集合;此后新登记重开一窗,不丢。清旗放在读截止之后:期间的
+    登记会重新 set,最多多等一个 _POLL_S。"""
+    try:
+        from ipdb import _paths
+        root = _paths.data_dir()
+        manager = _get_manager()
+        global _pending_since, _debounce_deadline
+        while not stop_ev.is_set():
+            debounce_s = TUNING["debounce_s"]
+            max_wait_s = TUNING["max_wait_s"]
+            poll_s = TUNING["poll_s"]
+            with _pending_lock:
+                has = bool(_pending) and _pending_since is not None
+                fire_at = (min(_debounce_deadline,
+                               _pending_since + max_wait_s)
+                           if has else None)
+            if not has:
+                _timer_wake.wait(poll_s)
+                continue
+            _timer_wake.clear()
+            wait_s = fire_at - time.monotonic()
+            if wait_s > 0:
+                _timer_wake.wait(min(wait_s, poll_s))
+                continue
+            with _pending_lock:
+                _pending.clear()
+                _pending_since = None
+                _debounce_deadline = 0.0
+            for family in _FAMILIES:
+                if stop_ev.is_set():
+                    return
+                try:
+                    _build_family_now(family, root, stop_ev, manager=manager)
+                except Exception:
+                    logger.exception("segtable %s: build attempt error", family)
+    finally:
+        global _timer_thread
+        _timer_thread = None
+        # 注销登记(评审 R4,照 MemoryValve.start_sampler 的 finally 写法):
+        # 不注销的话再起时 unique_name 给新名,旧条留着到关停才清。
+        if reg_name is not None:
+            try:
+                from ipdb import _background
+                _background.unregister(reg_name)
+            except Exception:
+                pass
+
+
+def on_task_terminal(task: dict) -> None:
+    """终态钩子(吃 Task.to_dict() 快照,形状同 _warm.on_task_terminal):
+    源任务 done 只登记进待刷新集合并起/顺延去抖计时(评审 F1:钩子不取
+    阀门、不起子进程;阀门在计时线程到点建表时等)。failed / cancelled /
+    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;开关关时
+    整个不做事(钩子根本不注册,这里再判一道防直调)。异常不出钩子
+    (终态钩子契约:单钩异常被 _settle 隔离,这里自己的错自己吞)。进程
+    重启计时全丢(集合与计时都在内存):重启前完成、未建进表的源要等
+    下一次终态重新计时,可接受(见模块头注释)。"""
+    try:
+        if not segtable_enabled():
+            return
+        source = task.get("source")
+        if task.get("state") != "done" or not source:
+            return
+        from ipdb._task_state import OPS_ROUND_SOURCE
+        if source == OPS_ROUND_SOURCE:
+            return
+        now = time.monotonic()
+        global _pending_since, _debounce_deadline
+        with _pending_lock:
+            if _pending_since is None:
+                _pending_since = now
+            _debounce_deadline = now + TUNING["debounce_s"]
+            _pending.add(source)
+            _ensure_timer_locked()
+        _timer_wake.set()
+    except Exception:
+        logger.exception("segtable terminal hook error")
+
+
+def main(argv: list[str] | None = None, *, _set_io_priority=None,
+         _set_cpu_priority=None) -> int:
     """CLI:``python -m ipdb._segtable --family v4 --out <data_dir>``。
 
-    独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。
-    """
+    独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。IO / CPU 优先级
+    在这里(子进程入口)设,与源重建 _rebuild_child 同口径(评审 F3:
+    不用 preexec_fn,多线程父进程 fork 后跑 Python 代码不安全;两项都受
+    IP_RADAR_REBUILD_NICE / IP_RADAR_REBUILD_IONICE 门控)。"""
     p = argparse.ArgumentParser(prog="python -m ipdb._segtable", description=__doc__.splitlines()[0])
     p.add_argument("--family", choices=_FAMILIES, required=True)
     p.add_argument("--out", required=True, help="数据根目录(与 IP_RADAR_DATA_DIR 同义)")
     args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)  # 失败日志进管道尾,父进程取尾 400 字节
+    # 公开参数缝(#2131 同口径):测试传桩验顺序;生产缺省从 _rebuild_child
+    # 取真函数(IO → CPU,与源重建同口径)。
+    if _set_io_priority is None or _set_cpu_priority is None:
+        from ipdb._rebuild_child import (
+            _maybe_set_cpu_low_priority,
+            _maybe_set_io_low_priority,
+        )
+        _set_io_priority = (_set_io_priority or _maybe_set_io_low_priority)
+        _set_cpu_priority = (_set_cpu_priority or _maybe_set_cpu_low_priority)
+    _set_io_priority()
+    _set_cpu_priority()
     build_family(args.family, Path(args.out))
     return 0
 

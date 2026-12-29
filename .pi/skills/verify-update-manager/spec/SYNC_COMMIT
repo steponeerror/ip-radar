@@ -42,7 +42,21 @@
 # 不改锁边界,自己 try/except 不抛);② _append_rebuild_failed_row 多一个
 # phase 可选参数 + 一处调用带 phase,纯日志面。check.sh --sync IN SYNC +
 # --all 9 不变量 PASS 后推进。
-253ec1ada6d9b60c128787af253fee3551ba4646
-backend/ipdb/_tasks.py 27acb72197cb44c84dea035acddce1958dc46cd0
+# Advance note 253ec1ada → 本文件当前 HEAD(#2175 第二轮评审 F2/F6):
+# 两处都是 unmodeled code,模型不用改:① _tasks.py 新增公开方法
+# UpdateManager.notify_valve_changed()(拿 _queue_cv 后 notify_all,与
+# finish_ops_round / resume 的锁外补 notify 同款;模型动作不调它,不改
+# 任何已建模动作的锁边界/步序/前置);② _memory_valve.py 新增
+# MemoryValve.try_acquire()(锁内单步取槽,additive;can_run/on_start/
+# on_finish 建模不变,spec 头部对阀门「nondeterministic gate bounded by
+# ValveCeiling」的抽象本就覆盖任意真实调用方)。调用方是段表建表
+# (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
+# PASS 后推进。
+edeeb338ba55ec3c0983dfbbf8949c118d91671c
+backend/ipdb/_tasks.py 62d4fa31a1cd1a65c0de0b5d09da024711b884bd
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
-backend/ipdb/_memory_valve.py 9a0150fd2168025580ab6f88160572a26e72e6b7
+backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
+# Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
+# 只改本 spec 的 Promise 6 头注(补一句「开关开时 Promise 6 只对 worker 侧
+# 成立:段表建表是模型之外的外部持槽方」)与本说明;三个覆盖文件零变化,
+# 建模动作与锁边界零变化。
