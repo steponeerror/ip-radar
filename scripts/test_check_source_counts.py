@@ -2452,3 +2452,113 @@ def test_fix_prints_fixed_hand_checklist_after_dynamic_list(tmp_path, capsys):
     assert f"[人写] {csc._HAND_CHECKLIST[0]}" in out
     assert out.count("[人手]") > 0, "夹具没造出动态 [人手] 行,顺序断言空转"
     assert out.rfind("[人手]") < out.find("[人写]"), out
+
+
+# ---- 名册节写面(#2190,Refs #2150)----
+
+_ROSTER_REL = "backend/ipdb/sources.d/README.md"
+
+
+def _roster_body_flip(root, old, new):
+    p = root / _ROSTER_REL
+    t = p.read_text(encoding="utf-8")
+    assert old in t
+    p.write_text(t.replace(old, new), encoding="utf-8")
+
+
+def test_roster_report_clean_green(tmp_path, capsys):
+    """#2190 用例 1:干净夹具上报告模式零 error(GREEN,名册节核 1 份)。"""
+    root = _fixture_root(tmp_path)
+    assert csc.main(["--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "GREEN" in out and "名册节 核 1 份" in out
+
+
+def test_roster_body_drift_red_fix_restores(tmp_path, capsys):
+    """#2190 用例 2:正文句 19 改 18 → 无参红;--fix 写回 19 → 文件恢复、无参绿。"""
+    root = _fixture_root(tmp_path)
+    p = root / _ROSTER_REL
+    before = p.read_text(encoding="utf-8")
+    _roster_body_flip(root, "还剩 19 个:", "还剩 18 个:")
+    assert csc.main(["--root", str(root)]) == 1
+    red = capsys.readouterr().out
+    assert "RED" in red and "名册节" in red
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    assert "名册节 正文还剩 → 19" in capsys.readouterr().out   # FIX 行留痕(具体行,不再是恒真的「名册节」)
+    assert p.read_text(encoding="utf-8") == before
+
+
+def test_roster_fix_then_report_green(tmp_path):
+    """#2190 用例 3:--fix 之后无参跑绿(写腿与比对腿同一定位)。"""
+    root = _fixture_root(tmp_path)
+    _roster_body_flip(root, "还剩 19 个:", "还剩 18 个:")
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    assert csc.main(["--root", str(root)]) == 0
+
+
+def test_roster_section_missing_manual_only(tmp_path, capsys):
+    """#2190 用例 4:整节删掉 → --fix 报人手含「名册节」、零写入、不建节;
+    报告模式静默。"""
+    root = _fixture_root(tmp_path)
+    p = root / _ROSTER_REL
+    t = p.read_text(encoding="utf-8")
+    cut = t[:t.index("## 存量源留代码名册")] + t[t.index("## 词汇表 v1"):]
+    p.write_text(cut, encoding="utf-8")
+    frozen = p.read_text(encoding="utf-8")
+    assert csc.main(["--fix", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "[人手]" in out and "名册节整节不存在(若为有意整节删除可忽略)" in out
+    assert p.read_text(encoding="utf-8") == frozen
+    assert csc.main(["--root", str(root)]) == 0
+
+
+def test_roster_migrated_or_retired_name_red_no_write(tmp_path, capsys):
+    """#2190 用例 5(review-2191 R2 可证明版):换名同时把「还剩 19 个:」改 18
+    → --fix 报红、漂掉的数字不被写回(名字核对不过 → 整节不写);
+    名字不在登记表(已退役/拼错)→ 红行含「不在登记表」。"""
+    root = _fixture_root(tmp_path)
+    p = root / _ROSTER_REL
+    before = p.read_text(encoding="utf-8")
+    # danmeuk_tor 还在名册表里;换成已声明源(greensnow)名字 = 已迁移形状
+    _roster_body_flip(root, "| danmeuk_tor |", "| greensnow |")
+    _roster_body_flip(root, "还剩 19 个:", "还剩 18 个:")
+    assert csc.main(["--root", str(root)]) == 1
+    red = capsys.readouterr().out
+    assert "RED" in red and "greensnow" in red
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    after = p.read_text(encoding="utf-8")
+    assert "还剩 18 个:" in after, "数字被改写:名字核对不过时守卫失效"
+    assert after == before.replace("| danmeuk_tor |", "| greensnow |").replace(
+        "还剩 19 个:", "还剩 18 个:")
+    # 已退役/拼错分支(registered 之外,review-2191 R2)
+    _roster_body_flip(root, "| greensnow |", "| no_such_source |")
+    assert csc.main(["--root", str(root)]) == 1
+    assert "不在登记表" in capsys.readouterr().out
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    assert "不在登记表" in capsys.readouterr().out
+
+
+def test_roster_unparseable_row_section_not_written(tmp_path, capsys):
+    """review-2191 R1:名字格带括注(认不出的表行)→ 整节判锚认不出,
+    --fix 零写入 + 人手,不许把偏小的数字静默写下去。"""
+    root = _fixture_root(tmp_path)
+    p = root / _ROSTER_REL
+    before = p.read_text(encoding="utf-8")
+    _roster_body_flip(root, "| tor_exits |", "| tor_exits(见 #x) |")
+    assert csc.main(["--root", str(root)]) == 1
+    red = capsys.readouterr().out
+    assert "RED" in red and "或表行认不出" in red
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "锚认不出" in out and "或表行认不出" in out and "[人手]" in out
+    assert p.read_text(encoding="utf-8") == before.replace(
+        "| tor_exits |", "| tor_exits(见 #x) |")
+    # 缩进行(名字格合法):守卫与计数口径必须同拒(OCR-2191-1 增量)
+    _roster_body_flip(root, "| tor_exits(见 #x) |", "  | temp_indent_row |")
+    assert csc.main(["--root", str(root)]) == 1
+    assert "或表行认不出" in capsys.readouterr().out
+    assert csc.main(["--fix", "--root", str(root)]) == 1
+    out2 = capsys.readouterr().out
+    assert "锚认不出" in out2 and "[人手]" in out2
+    assert p.read_text(encoding="utf-8") == before.replace(
+        "| tor_exits |", "  | temp_indent_row |")
