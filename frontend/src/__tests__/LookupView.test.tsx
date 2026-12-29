@@ -4,7 +4,7 @@ import LookupView from "../LookupView";
 import { resetLookupKeyCache } from "../components/lookupKeyCache";
 import { resetRelatedCache } from "../components/relatedCache";
 import { renderWithI18n } from "../test/i18nTestUtils";
-import { getDbStatus, lookupKey, lookupRelated, queryIpsStream, type DbStatus, type ObservableResult } from "../api";
+import { getDbStatus, lookupKey, lookupRelated, queryIpsStream, type DbStatus, type ObservableResult, type LookupResult, type RowResult, type StreamOutcome } from "../api";
 
 // Task 9:公开查询页不再包 TaskProvider(任务上下文收敛到 /admin)
 vi.mock("../api", async () => {
@@ -679,5 +679,62 @@ describe("LookupView related-key wiring (#678 F1b)", () => {
     // tab 回到文本、输入框被回填成新键(文本 tab 下 #ips 才在 DOM)
     expect(screen.getByRole("tab", { name: "Text Input" })).toHaveAttribute("aria-selected", "true");
     expect((container.querySelector("textarea") as HTMLTextAreaElement).value).toBe("example.com");
+  });
+});
+
+describe("LookupView pagination reset across queries (#2195 P3, 评审 R1-1/R1-2)", () => {
+  const mf = <T,>(value: T, confidence = 95) => ({
+    value, confidence, algorithm: "cascade", sources: [],
+  });
+  const mk = (ip: string): RowResult & LookupResult => ({
+    ip,
+    country: mf("US"), city: mf("N/A", 0), asn: mf(64500, 90),
+    as_name: mf("Example", 90), ip_range: mf(`${ip}/24`, 90),
+    is_isp: false, classifications: {},
+  });
+  const firstIp = () => document.querySelector("tbody tr td")?.textContent;
+  const fillTextareaAndQuery = (ips: string[]) => {
+    fireEvent.change(screen.getByPlaceholderText(/1\.1\.1\.1/i), { target: { value: ips.join("\n") } });
+    fireEvent.click(screen.getByRole("button", { name: "Query" }));
+  };
+
+  it("第二次查询起手旧表可翻页且保留页码,新结果第一批上屏回第 1 页;后续新数组页码保持", async () => {
+    vi.mocked(getDbStatus).mockResolvedValue({ warming_up: false, total_records: 100 } as DbStatus);
+    const rows120 = Array.from({ length: 120 }, (_, i) => mk(`10.0.0.${i + 1}`));
+    let calls = 0;
+    // 第二次查询:流保持未完成,由测试逐批驱动 row 事件(definite assignment
+    // 断言:赋值发生在 mock 回调里,TS 控制流分析不到,会被窄化成 null)
+    let secondOnRow!: ((idx: number, r: RowResult) => void) | null;
+    vi.mocked(queryIpsStream).mockImplementation(async (_ips, _onProgress, onRow) => {
+      calls++;
+      if (calls === 1) {
+        rows120.forEach((r, i) => onRow?.(i, r));
+        return { results: rows120, csvDownloaded: false, invalidLines: 0, total: 120 } as StreamOutcome;
+      }
+      secondOnRow = onRow ?? null;
+      return new Promise<StreamOutcome>(() => {});
+    });
+
+    renderLookup();
+    fillTextareaAndQuery(rows120.map((r) => r.ip));
+    // 页面只渲染当前页切片(50 行),首行到位即第一批已上屏
+    await waitFor(() => expect(firstIp()).toBe("10.0.0.1"));
+
+    // 第二次查询起手(lastQuerySeq 换代次、旧表仍在屏):在旧表上翻到第 2 页
+    fillTextareaAndQuery(["10.9.9.1", "10.9.9.2", "10.9.9.3"]);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.0.0.51");
+
+    // 第一批新结果上屏(60 行,两个流式 flush 之外的一次上屏也回第 1 页)
+    for (let i = 0; i < 60; i++) secondOnRow?.(i, mk(`10.9.9.${i + 1}`));
+    await waitFor(() => expect(firstIp()).toBe("10.9.9.1"));
+
+    // 流式期间用户翻到第 2 页,再上几行新数组:页码保持(不回第 1 页)
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("10.9.9.51");
+    for (let i = 60; i < 65; i++) secondOnRow?.(i, mk(`10.9.9.${i + 1}`));
+    await waitFor(() => expect(screen.getByText("10.9.9.65")).toBeInTheDocument());
+    expect(firstIp()).toBe("10.9.9.51");
+    expect(queryIpsStream).toHaveBeenCalledTimes(2);
   });
 });

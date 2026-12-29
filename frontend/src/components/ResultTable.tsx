@@ -39,6 +39,10 @@ interface ResultTableProps {
   // #678 切法一 F1b:点相关键 = 把该键填进输入框并发起查询(现有查询流程,
   // LookupView 接线;缺省时相关键行只展示不可点)。
   onRelatedKeyQuery?: (key: string) => void;
+  // 查询代次(LookupView 的 lastQuerySeq):新代次的第一批新结果上屏时页码
+  // 回第 1 页;流式期间同代次换新数组不重置(#2195 P3)。缺省时退回按数组
+  // identity 重置(直接渲染本组件的测试/调用方行为不变)。
+  querySeq?: number;
 }
 
 // 行渲染的内部形状:null 占位展开成带输入序号的占位行(排序/筛选只作用于真实行,
@@ -955,7 +959,7 @@ const IpRow = memo(function IpRow({ r, indexInPage, hasTypeColumn, colCount, isE
 
 // P1 行记忆化原型(#2195):整个表包 memo——只来 progress 事件、行数组引用没变时
 // 整个跳过渲染(handleStreamProgress 在数组够长时返回同一个 prev)。
-export const ResultTable = memo(function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
+export const ResultTable = memo(function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery, querySeq }: ResultTableProps) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -973,8 +977,23 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   // React 官方「prop 变化时调 state」模式,替代 reset effect——后者触发
   // react-hooks/set-state-in-effect)。view config(filter/sort/分页大小)
   // 的复位在各自事件处理器里就地 setPage(0)。
+  // #2195 P3:有 querySeq 时,归零时机 = 新代次的第一批新数组上屏(评审
+  // R1-1 + 裁决 2026-12-30:代次变化当场归零会让「新查询起手到第一批结果
+  // 上屏之间」在旧表上翻的页原样带进新结果,失败查询还会把旧表页码清掉)。
+  // 数组变且这份代次还没归零过才归零;同代次后续新数组不重置,等待期旧表
+  // 保留自己的页码。无 querySeq 保持按数组 identity 比较(直接渲染本组件
+  // 的既有行为不变)。状态变量仍两个(prevResults / resetSeq)。
   const [prevResults, setPrevResults] = useState(results);
-  if (prevResults !== results) {
+  const [resetSeq, setResetSeq] = useState(querySeq);
+  if (querySeq !== undefined) {
+    if (prevResults !== results) {
+      setPrevResults(results);
+      if (resetSeq !== querySeq) {
+        setResetSeq(querySeq);
+        setPage(0);
+      }
+    }
+  } else if (prevResults !== results) {
     setPrevResults(results);
     setPage(0);
   }
@@ -1133,6 +1152,14 @@ export const ResultTable = memo(function ResultTable({ results, placeholderIps, 
   const pagerTotal = view === "ip" ? ipDisplayRows.length : obsDisplayRows.length;
   const pageCount = Math.max(1, Math.ceil(pagerTotal / pageSize));
   const safePage = Math.min(page, pageCount - 1);
+  // #2195 P3 / OCR-2204-1:代次模式下页码状态跨 flush 保留,行数缩水(流被截
+  // 断或还有地址没回来时 done 把占位槽退役)时状态页会停在末页之后——上屏后
+  // 夹回末页。函数式更新:与归零 setPage(0) 同一次渲染入队时,函数算在已归零
+  // 的值上仍是 0,归零不被覆盖(评审 R2-1);筛选/排序在各自事件处理器里已就
+  // 就地归零,不经过这里。
+  if (querySeq !== undefined && page !== safePage) {
+    setPage((p) => Math.min(p, pageCount - 1));
+  }
   const pageStart = safePage * pageSize;
   // 页内行:非 IP 视图先切数据行,再在页内插组标题(两组都有行才插;标题
   // 出现在该组首行所在页,计数 = 该组在当前视图的总行数)
