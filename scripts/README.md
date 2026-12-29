@@ -35,6 +35,8 @@
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
+- `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
+- `test_bench_equiv.py` — bench_equiv 的行为钉子测试(#2196)
 - `test_bench_serializer.py` — 序列化基准的测试
 - `test_browser_shim.py` — _browser.py 垫层的测试
 - `test_caddyfile_headers.py` — Caddyfile 头配置的测试
@@ -98,7 +100,8 @@
 - `backup_rehearsal.py` — 备份演练
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
-- `bench_query_speed.py` — 查询速度基准(measure/compare,#2150 前后对比)
+- `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
+- `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
 - `caddy_template_diff.py` — Caddyfile 模板差异对账
