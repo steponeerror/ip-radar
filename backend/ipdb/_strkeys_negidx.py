@@ -112,7 +112,10 @@ def _lib_anchor(base: Path, epoch: int) -> tuple | None:
 
 def load(base: Path) -> memoryview | None:
     """现役纪元的边车数组;不知道(没 ptr / 库读不到 / 文件缺 / 长度
-    不对 / 头锚不等)→ None。内容绑定(review-old-protos-r3 #2200
+    不对 / 头锚不等)→ None。以 (st_mtime_ns, st_size) 为代理的内容绑定
+    (review-old-protos-r4 #2200 P2:LMDB data.mdb 按 map_size 定长,
+    st_size 基本恒定,实际区分靠 st_mtime_ns;与建表时恰好相同的同刻
+    还原仍挡不住,面极窄,开关缺省关。)(review-old-protos-r3 #2200
     P1):边车只按 (库名, 纪元号) 绑不够,纪元号可回卷(卷重灌 / 备份
     还原,包括保留 mtime 的还原),mtime 比较法也挡不住后者;边车文件
     头记建表时 data.mdb 的 (st_mtime_ns, st_size),与现役库不等即作
