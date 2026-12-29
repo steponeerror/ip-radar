@@ -89,7 +89,6 @@ from ipdb._hashretention import _spool
 from ipdb._hashretention._raw import (
     RawStream,
     RawWriter,
-    read_raw,
     scan_raw,
     truncate_partial_tail,
 )
@@ -1774,7 +1773,7 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
 
                 # 第二遍:消费排序后的行(同哈希相邻、组内保持第一遍顺序),
                 # 按 _g 成组回放。暂存目录在相邻 progress 调用之间可以存在,
-                # 整个 rebuild_from_raw 的 finally 里删(spoil_base)。
+                # 整个 rebuild_from_raw 的 finally 里删(spool_base)。
                 replayed = 0
                 cur_g = None
                 cur_hv = None
