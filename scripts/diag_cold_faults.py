@@ -446,6 +446,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("attribute", help="一次冷查询的缺页按源分解")
     common(p)
     p.add_argument("--n", type=int, default=60)
+    p.add_argument("--keep", nargs="+", default=None,
+                   help="这些源的库不做查前 DONTNEED(钉住常驻时用,缺省全清)")
     p.set_defaults(fn=cmd_attribute)
 
     p = sub.add_parser("pin", help="常驻最缺页的库后再量冷查")
