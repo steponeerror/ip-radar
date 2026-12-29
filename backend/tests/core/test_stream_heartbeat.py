@@ -88,7 +88,7 @@ def _heartbeat_progresses(events, done):
 # ── 路 1:键行(_finish_key_rows,缺省线程执行器)──────────────────
 
 @pytest.mark.parametrize("sleep_s", [0.2, 0.0])
-def test_key_rows_heartbeats_then_identical_tail(monkeypatch, sleep_s):
+def test_key_rows_heartbeats_then_identical_tail(sleep_s):
     chunk_fn = lambda keys, allowed: (time.sleep(sleep_s),
                                       [(idx, {"v": k.value}) for idx, k in keys])[1]
     exp = _KeyExpansion(["k%d.example" % i for i in range(3)])
@@ -115,7 +115,7 @@ def test_key_rows_heartbeats_then_identical_tail(monkeypatch, sleep_s):
 # ── 路 2:IP 行线程路(_emit_chunks 的 asyncio.to_thread)─────────
 
 @pytest.mark.parametrize("sleep_s", [0.2, 0.0])
-def test_emit_chunks_heartbeats_then_identical_tail(monkeypatch, sleep_s):
+def test_emit_chunks_heartbeats_then_identical_tail(sleep_s):
     def _work(ips, allowed):
         time.sleep(sleep_s)
         return [{"ip": ip} for ip in ips]
@@ -172,42 +172,70 @@ def test_pooled_path_heartbeats_then_identical_tail(monkeypatch, sleep_s):
 
 # ── 混合批(OCR-2206-1):键行阶段的心跳/进度以 IP 路已发数续数 ──
 
-def test_mixed_batch_key_heartbeats_continue_ip_count(monkeypatch):
+@pytest.mark.parametrize("pooled", [True, False], ids=["pooled", "inline"])
+def test_mixed_batch_key_heartbeats_continue_ip_count(monkeypatch, pooled):
     """混合批(IP + 键行)经 _stream_lookup 全链:IP 路已发
     progress{done: total − recognized} 之后,键行阶段的心跳与进度必须以
-    该数为基数续数,不得回跳到 0(前端进度单调)。"""
+    该数为基数续数,不得回跳到 0(前端进度单调)。
 
-    def _work(ips, allowed):
-        return [{"ip": ip} for ip in ips]
+    参数化两路(R1-1):pooled = 201 IP > INLINE_THRESHOLD 走池路拿
+    work_chunk 缝;inline = 10 IP + 无池(公开名 bp.get_pool → None,
+    照 test_stream_inline_chunks_streaming),IP 行由真 _work_chunk 算
+    (_registry.load_db() 后用 TEST-NET-3 保留段),两条路的键行都经
+    key_chunk_fn 慢片缝出心跳。两路断言同一套:进度单调 + 心跳以
+    IP 路基数(total − recognized)续数。inline 变体看着
+    _stream_lookup inline 分支调用点的 done_start 实参。"""
 
     def _fake_chunk(keys, allowed):
         time.sleep(0.2)
         return [(idx, {"v": k.value}) for idx, k in keys]
 
-    # 池路(公开名 bp.get_pool 换线程池,免真起子进程)拿 work_chunk 缝;
-    # 键行经 key_chunk_fn 缝,#557 patch 基线不涨。
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        monkeypatch.setattr(bp, "get_pool", lambda: pool)
-        pairs = [(i, "203.0.113.%d" % (i % 256)) for i in range(201)]
-        keys = [(201 + i, SimpleNamespace(type="domain",
-                                          value="k%d.example" % i,
-                                          raw="k%d.example" % i))
+    if pooled:
+        def _work(ips, allowed):
+            return [{"ip": ip} for ip in ips]
+
+        # 池路(公开名 bp.get_pool 换线程池,免真起子进程)拿 work_chunk 缝;
+        # 键行经 key_chunk_fn 缝,#557 patch 基线不涨。
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            monkeypatch.setattr(bp, "get_pool", lambda: pool)
+            pairs = [(i, "203.0.113.%d" % (i % 256)) for i in range(201)]
+            keys = [(201 + i, SimpleNamespace(type="domain",
+                                              value="k%d.example" % i,
+                                              raw="k%d.example" % i))
+                    for i in range(2)]
+            exp = _MixedExpansion(pairs, keys)
+            events = asyncio.run(_collect(
+                stream_mod._stream_lookup(exp, None, work_chunk=_work,
+                                          key_chunk_fn=_fake_chunk)))
+    else:
+        # inline 路:无池(pool=None)走 _emit_chunks + _finish_key_rows;
+        # IP 行不传 work_chunk 缝,真 _work_chunk 查真注册表(load_db 一
+        # 次,TEST-NET-3 保留段不与真实源撞);键行仍走 key_chunk_fn。
+        from ipdb import _registry
+        _registry.load_db()
+        monkeypatch.setattr(bp, "get_pool", lambda: None)
+        pairs = [(i, "203.0.113.%d" % i) for i in range(10)]
+        keys = [(10 + i, SimpleNamespace(type="domain",
+                                         value="k%d.example" % i,
+                                         raw="k%d.example" % i))
                 for i in range(2)]
         exp = _MixedExpansion(pairs, keys)
         events = asyncio.run(_collect(
-            stream_mod._stream_lookup(exp, None, work_chunk=_work,
+            stream_mod._stream_lookup(exp, None,
                                       key_chunk_fn=_fake_chunk)))
+    ip_count = len(pairs)
     dones = [e["done"] for e in events if e["type"] == "progress"]
     # 进度单调不回跳
     assert dones == sorted(dones)
-    # 键行阶段的心跳从 IP 路基数(total − recognized = 201)续数
-    hbs = [e for e in events if e["type"] == "progress" and e["done"] == 201]
+    # 键行阶段的心跳从 IP 路基数(total − recognized = ip_count)续数
+    hbs = [e for e in events
+           if e["type"] == "progress" and e["done"] == ip_count]
     assert len(hbs) >= 2
     first_key_row = next(i for i, e in enumerate(events)
-                         if e["type"] == "row" and e["idx"] >= 201)
+                         if e["type"] == "row" and e["idx"] >= ip_count)
     assert all(events.index(h) < first_key_row for h in hbs)
     rows = [e for e in events if e["type"] == "row"]
-    assert sorted(r["idx"] for r in rows) == list(range(203))
+    assert sorted(r["idx"] for r in rows) == list(range(ip_count + 2))
     assert events[-1]["type"] == "done" and events[-1]["recognized"] == 2
 
 

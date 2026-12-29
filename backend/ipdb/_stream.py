@@ -70,8 +70,8 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
 # 一个事件重置),Cloudflare 到源站的响应空闲上限 100 秒(超时报 524)——
 # 冷态下一片算得比 120 秒久时,流上长时间无字节,批量查询被前端掐成 0 行
 # (事实包 facts-frontend-trace.md「失败格与守卫触发」节有 2 格冷态
-# 域名/哈希批量 125 s、122 s 0 行)。三处等计算的 await 各自每过该间隔发一条 done 不变的
-# progress 心跳。出处:前端设计稿 design-frontend-stream.md ⑤ R1(所有者裁 (a))。
+# 域名/哈希批量 125 s、122 s 0 行)。三处等计算的 await 各自每过该间隔
+# 发一条 done 不变的 progress 心跳。出处:前端设计稿 design-frontend-stream.md ⑤ R1(所有者裁 (a))。
 STREAM_HEARTBEAT_SECONDS = 20.0
 
 
@@ -83,7 +83,7 @@ async def _wait_step_with_heartbeat(fut):
     等待期间逐条到流上才重置前端 120 秒空闲守卫(判据 1:流上每间隔
     出一条),结果到齐时补发只是终点的一串、空闲间隔原封不动;而调用方
     都是异步生成器,yield 交不进 helper 的 await,所以把等待拆成步、
-    心跳由调用方在自己 的 yield 点发。片在间隔内算完时调用方一次都不
+    心跳由调用方在自己的 yield 点发。片在间隔内算完时调用方一次都不
     进循环体,流上一个字节不多发(逐字节一致门)。生成器被取消/关闭时
     由调用方的 finally 取消未完成的 future(fut.cancel()),不留悬空任务。"""
     done, _pending = await asyncio.wait(
@@ -160,7 +160,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
     total}(IP 路径进度计数不动,这里补齐到满格)→ done(recognized)。
     done_start(OCR-2206-1):混合批里 IP 路已发 done = total − recognized,
     键行阶段的心跳与逐片进度以该数为基数续数,前端进度单调不回跳;
-    纯键批 total − recognized = 0,缺省 0 字节不变。三处正常收尾共用。csv_truncated_lines(#991)按原样透传给 done 事件:
+    纯键批 total − recognized = 0,缺省 0 字节不变。三处正常收尾共用。
+    csv_truncated_lines(#991)按原样透传给 done 事件:
     CSV 上传首列之外被忽略的行数,仅 CSV 上传且有余列被忽略的行时非 None,
     纯键批恒 None。"""
     if chunk_size is None:
