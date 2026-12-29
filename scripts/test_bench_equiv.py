@@ -186,7 +186,8 @@ def test_compare_env_binding_mismatch_exit_2(tmp_path):
         rc, out = _run_compare(a, b)
         assert rc == 2, field
         assert field in out
-        # 复原,下一字段继续
+        # 复原,下一字段不被上一字段的残留绊倒(compare 按固定顺序取
+        # 第一个不同项,上轮改过的字段必须归零)
         sa[field] = sb[field] = None
         a.write_text("\n".join(a.read_text().splitlines()[:-1]
                                + [bench_equiv._canonical(sa)]) + "\n")
