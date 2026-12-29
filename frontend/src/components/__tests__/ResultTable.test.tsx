@@ -1929,6 +1929,8 @@ describe("ResultTable observable row asset chips (#1447)", () => {
 // 用例二(#2195 P1 R2-1):mount 后 rerender 传 streaming,props 变了表体
 // 必重渲染(translate 上涨,当活性证明);results 数组与行对象引用没变,
 // memo(IpRow) 应拦住行体 → threatSummary 计数不动;去掉 memo(IpRow) 应红。
+// 用例三(R3-5):同用例二但走非 IP 视图(域名行 → ObservableRow),
+// memo(ObservableRow) 也得有自己的红路;去掉 memo(ObservableRow) 应红。
 describe("P1 行记忆化 (#2195):重渲染不重渲染表与行", () => {
   afterEach(() => vi.restoreAllMocks());
 
@@ -1954,6 +1956,8 @@ describe("P1 行记忆化 (#2195):重渲染不重渲染表与行", () => {
     const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
     const results = [ipA, lowConf];
     const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫(R3-2):mount 时 spy 确实调到了,0→0 的假绿先排除
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
     const translateAfterMount = translateSpy.mock.calls.length;
     const summaryAfterMount = summarySpy.mock.calls.length;
     view.rerender(<ResultTable results={results} streaming />);
@@ -1962,5 +1966,27 @@ describe("P1 行记忆化 (#2195):重渲染不重渲染表与行", () => {
     // 行对象引用没变,memo(IpRow) 应拦住行体,threatSummary 不再被调
     expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
     expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
+  });
+
+  it("rerender with streaming re-renders the table but not memoized observable rows (red without memo(ObservableRow))", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    // 域名行走 ObservableRow(R3-5):非 IP 视图的行 memo 是本 PR 引入的,
+    // 它自己的红路要单独证,不能靠 IP 视图的用例代劳。
+    const results: ObservableResult[] = [{
+      key: "example.com", key_type: "domain", raw: "example.com",
+      classifications: {}, attributes: {}, error: null,
+    }];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫:mount 时 ObservableRow 体调到了 threatSummary
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} streaming />);
+    // 活性证明:props 变了,表体确实重新渲染了
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(translateAfterMount);
+    // 行对象引用没变,memo(ObservableRow) 应拦住行体,threatSummary 不再被调
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    expect(screen.getByText("example.com")).toBeInTheDocument();
   });
 });
