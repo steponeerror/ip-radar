@@ -238,9 +238,14 @@ class FlatReader:
         return int.from_bytes(self.m_rec[o:o + 4], "big")
 
     def record(self, i: int):
-        """第 i 条记录的 (start, end, pid);keys 族 end 为 None。"""
+        """第 i 条记录的 (start, end, pid),一律 int;keys 族 end 为 None。"""
         if self.family == "keys":
             return self._start(i), None, self._pid(i)
+        if self.family == "v6":
+            o = i * self.recw
+            start = int.from_bytes(self.m_rec[o:o + 16], "big")
+            end = int.from_bytes(self.m_rec[o + 16:o + 32], "big")
+            return start, end, self._pid(i)
         return self._start(i), self._end_int(i), self._pid(i)
 
     def _sparse_start(self, e: int):
