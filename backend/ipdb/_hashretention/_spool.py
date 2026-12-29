@@ -84,7 +84,7 @@ def _clear_spool_siblings(own_dir: Path) -> None:
     毁掉本轮。只在父目录名恰好是 spool 时才动手,别的调用形状不动。
     """
     parent = own_dir.parent
-    if parent.name != "spool" or not parent.exists():
+    if parent.name != "spool":
         return
     try:
         ip = _layout.read_meta(parent.parent).get("in_progress")
@@ -141,9 +141,11 @@ def sorted_rows(rows, spool_root, *, buckets: int = 256,
     # (标准库)建 <源名>~<token>,名字带轮分量,互不相撞。
     spool_root = Path(tempfile.mkdtemp(
         prefix=f"{spool_root.name}{_ROUND_SEP}", dir=parent))
-    _clear_spool_siblings(spool_root)
     bucket_paths = [spool_root / f"{i:02x}.jsonl.gz" for i in range(buckets)]
     try:
+        # 清兄弟挪进 try 首行(review-2202-r4 N2):它抛 OSError 时 finally
+        # 兜住自己刚建的目录,不留空目录。
+        _clear_spool_siblings(spool_root)
         # ── 第一遍:落桶 ──────────────────────────────────────
         tail = []                          # 非哈希行:最后原样透传
         n = 0

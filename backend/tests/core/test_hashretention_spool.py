@@ -374,14 +374,16 @@ def _decode_stats_key(raw: bytes) -> str:
 
 def test_sorted_rows_memory_under_96mb(tmp_path):
     # 每行塞一个约 12.5 KB 的字段(review-2202 R2-4/R3-2):整轮常驻的
-    # 变异(第二遍把各桶 keyed 全攒住)实测峰值 156 MB(攬的是解码后的
-    # payload 切片,10,000 行 × 约 14 KB)而红;逐桶版实测峰值 75 MB,
-    # 余量 21 MB。评审原提的 filler 32768 实测不成立:好路径自己就 165
-    # MB 红——_read_bucket 整桶读回(data + payload 切片各一份,桶 00
-    # 有 2500 行 × 约 34 KB ≈ 165 MB 瞬时),好路径峰值 ≈ 2 × 最大桶、
-    # 变异峰值 ≈ 4 × 最大桶,故 filler 取两界间最远的 12800(2026-12-30
-    # 实测,阈值 96 MB 不动)。行在 tracemalloc.start() 之前建好,不
-    # 计入;产出逐条消费不攒列表。第一遍多压,CI 多一两秒。
+    # 变异(第二遍把各桶 keyed 全攒住)实测峰值 156 MB(攒的是解压后、
+    # 未 JSON 解码的 payload 切片,10,000 行 × 约 12.9 KB ≈ 123 MiB
+    # 四桶 payload + 当前桶瞬时 data ≈ 31 MiB)而红;逐桶版实测峰值
+    # 75 MB,余量 21 MB。评审原提的 filler 32768 实测不成立:好路径
+    # 自己就 165 MB 红——_read_bucket 整桶读回(data + payload 切片各
+    # 一份,桶 00 有 2500 行 × 约 34 KB ≈ 165 MB 瞬时),好路径峰值
+    # ≈ 2 × 最大桶、变异峰值 ≈ 4 × 最大桶(4 是这份夹具的非空桶数:
+    # 四算法各一桶,非通用常数),故 filler 取两界间最远的 12800
+    # (2026-12-30 实测,阈值 96 MB 不动)。行在 tracemalloc.start()
+    # 之前建好,不计入;产出逐条消费不攒列表。第一遍多压,CI 多一两秒。
     filler = "x" * 12800
     rows = _random_rows(10_000)
     for row in rows:
