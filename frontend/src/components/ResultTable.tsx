@@ -1,4 +1,4 @@
-import { useState, useMemo, Fragment } from "react";
+import { useState, useMemo, Fragment, memo } from "react";
 import { CircleHelp } from "lucide-react";
 import { apiFetch, isUnauthorized, isObservableResult,
   type ObservableResult, type ResultEvidence, type RowResult } from "../api";
@@ -785,7 +785,9 @@ function ObservableRow({ r, view, isExpanded, colCount, onToggle, onExportStix, 
   );
 }
 
-export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
+// P1 行记忆化原型(#2195):整个表包 memo——只来 progress 事件、行数组引用没变时
+// 整个跳过渲染(handleStreamProgress 在数组够长时返回同一个 prev)。
+export const ResultTable = memo(function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQuery }: ResultTableProps) {
   const { t } = useI18n();
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
   const [sortAsc, setSortAsc] = useState(true);
@@ -1477,4 +1479,4 @@ export function ResultTable({ results, placeholderIps, streaming, onRelatedKeyQu
       </div>
     </TooltipProvider>
   );
-}
+});
