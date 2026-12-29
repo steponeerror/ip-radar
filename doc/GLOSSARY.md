@@ -85,7 +85,7 @@
 
 ## 查询(#1013,2026-12-09)
 
-- **查询对象**:一次查询要认的东西——IP、域名、URL、文件哈希都算;批量里每行先按 IP 认,认不出再按域名 / URL / 文件哈希认。分型规则(`_keys.recognize` 及它用的归一化规则)的任何改动等于键库格式改动,必须同时升 `KEYS_FORMAT_REV` 让存量键库重建(#2195 裁决第 9 条,2026-12-29)。出处:backend/ipdb/_keys.py(recognize)、backend/ipdb/_strkeys.py(KEYS_FORMAT_REV)
+- **查询对象**:一次查询要认的东西——IP、域名、URL、文件哈希都算;批量里每行先按 IP 认,认不出再按域名 / URL / 文件哈希认。分型规则(`_keys.recognize` 及它用的归一化规则)的任何改动等于证据索引格式改动,必须同时升 `KEYS_FORMAT_REV` 让存量证据索引重建(#2195 裁决第 9 条,2026-12-29)。出处:backend/ipdb/_keys.py(recognize)、backend/ipdb/_strkeys.py(KEYS_FORMAT_REV)
 - **标准写法**:一个查询对象整理成统一写法后的样子——域名小写去尾点(非 ASCII 标签转 xn--)、URL 只收 http/https 并去掉缺省端口与用户名密码、文件哈希去掉算法前缀、按长度定算法(带前缀时前缀要与长度对得上,对不上不收),写成「算法:小写十六进制」;证据索引与查询都用这份形态。出处:backend/ipdb/_keys.py(normalize_domain / normalize_url / normalize_hash)
 - **证据索引**:每个源一个小库,存「域名 / URL / 文件哈希 → 证据行」;源声明 `has_keys` 后在重建时顺带写入,查询靠它给非 IP 的输入找证据。出处:backend/ipdb/_strkeys.py
 - **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
