@@ -6,6 +6,8 @@ import { ensureOpenCC } from "../../i18n/opencc";
 import { ResultTable } from "../ResultTable";
 import { resetLookupKeyCache } from "../lookupKeyCache";
 import { resetRelatedCache } from "../relatedCache";
+import * as translateModule from "../../i18n/translate";
+import * as threatDisplayModule from "../threatDisplay";
 import type { ClassificationAssessment, LookupKeyResponse, LookupResult, ObservableResult, RelatedLookupResponse, RelatedObjectRef } from "../../api";
 
 const mf = <T,>(value: T, confidence = 95) => ({
@@ -563,6 +565,63 @@ describe("pagination a11y (U3)", () => {
   it("page-size select is labelled", () => {
     renderWithI18n(<ResultTable results={many} />);
     expect(screen.getByRole("combobox", { name: "Per page" })).toBeInTheDocument();
+  });
+});
+
+describe("ResultTable pagination reset (#2195 P3)", () => {
+  const many: LookupResult[] = Array.from({ length: 60 }, (_, i) => ({
+    ...baseResult, ip: `203.0.113.${i + 1}`,
+  }));
+  const firstIp = () => document.querySelector("tbody tr td")?.textContent;
+
+  it("新代次的第一批新数组上屏才回第 1 页;代次变、数组未变(等待期)不重置", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    // 新查询起手(runLookup 换代次、旧结果仍在屏):旧表保留自己的页码
+    rerender(<ResultTable results={many} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.51");
+    // 同代次第一批新数组上屏:回第 1 页
+    rerender(<ResultTable results={[...many]} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+    // 同代次再换新数组:页码保持
+    rerender(<ResultTable results={[...many]} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("代次分支:页码状态超过末页时夹回末页(状态守卫;可达缩水 = 流被截断或 done 时占位槽退役)——行数再涨回,页码保持被夹位置", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    // 同代次行数缩水:状态页 1 超过末页 0,夹回末页,状态与显示一致
+    // (真实流程里 done 之后同代次行数不会涨回,下面这段是状态守卫,不是可达路径)
+    rerender(<ResultTable results={many.slice(0, 10)} querySeq={1} />);
+    expect(firstIp()).toBe("203.0.113.1");
+    // 行数涨回来(同代次新数组):不许跳回原高页码
+    rerender(<ResultTable results={[...many]} querySeq={1} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("新代次第一批新数组上屏:归零不被同渲染的夹页覆盖(150 行第 3 页 → 60 行落第 1 页)", () => {
+    const big: LookupResult[] = Array.from({ length: 150 }, (_, i) => ({
+      ...baseResult, ip: `203.0.113.${i + 1}`,
+    }));
+    const { rerender } = renderWithI18n(<ResultTable results={big} querySeq={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.101");
+    // 新查询 60 行(2 页)第一批新数组上屏:归零 setPage(0) 与夹页同一次渲染
+    // 入队时,归零必须胜出——落第 1 页,不是旧页码夹出来的第 2 页
+    rerender(<ResultTable results={many} querySeq={2} />);
+    expect(firstIp()).toBe("203.0.113.1");
+  });
+
+  it("不传 querySeq 时按数组变化重置页码(缺省口径不变)", () => {
+    const { rerender } = renderWithI18n(<ResultTable results={many} />);
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    expect(firstIp()).toBe("203.0.113.51");
+    rerender(<ResultTable results={[...many]} />);
+    expect(firstIp()).toBe("203.0.113.1");
   });
 });
 
@@ -1859,5 +1918,75 @@ describe("ResultTable observable row asset chips (#1447)", () => {
     expect(screen.getByText("2026-12-19")).toBeInTheDocument();
     // 悬停来源名:AssetChip 渲染成带 title 的元素(detail = 来源)
     expect(chip.closest("[title]")).toHaveAttribute("title", "smet_nrd");
+  });
+});
+
+// --- #2195 P1 行记忆化回归(评审 R1-3 / R2-1):探针 = translate 调用计数
+// (任何组件体渲染都会经 t 触发 translate;ResultTable 表头在函数体里直接调 t)
+// + threatSummary 调用计数(IpRow / ObservableRow 每次行体渲染各调一次)。
+// 用例一:同 props 重渲染,ResultTable 的 memo 整个跳过,两个计数都不动;
+// 去掉 ResultTable 的 memo 后表体重走 → translate 计数上涨(证红)。
+// 用例二(#2195 P1 R2-1):mount 后 rerender 传 streaming,props 变了表体
+// 必重渲染(translate 上涨,当活性证明);results 数组与行对象引用没变,
+// memo(IpRow) 应拦住行体 → threatSummary 计数不动;去掉 memo(IpRow) 应红。
+// 用例三(R3-5):同用例二但走非 IP 视图(域名行 → ObservableRow),
+// memo(ObservableRow) 也得有自己的红路;去掉 memo(ObservableRow) 应红。
+describe("P1 行记忆化 (#2195):重渲染不重渲染表与行", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("rerender with identical props leaves table and row render counts unchanged", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    const results = [ipA, lowConf];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫(R2-1):探针确实挂上了,0→0 的假绿先排除
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(0);
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} />);
+    expect(translateSpy.mock.calls.length).toBe(translateAfterMount);
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    // 表仍在:行没被卸载,重渲染只是被 memo 拦住
+    expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
+  });
+
+  it("rerender with streaming re-renders the table but not memoized rows (red without memo(IpRow))", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    const results = [ipA, lowConf];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫(R3-2):mount 时 spy 确实调到了,0→0 的假绿先排除
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} streaming />);
+    // 活性证明:props 变了,表体确实重新渲染了
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(translateAfterMount);
+    // 行对象引用没变,memo(IpRow) 应拦住行体,threatSummary 不再被调
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    expect(screen.getByText("8.8.8.8")).toBeInTheDocument();
+  });
+
+  it("rerender with streaming re-renders the table but not memoized observable rows (red without memo(ObservableRow))", () => {
+    const translateSpy = vi.spyOn(translateModule, "translate");
+    const summarySpy = vi.spyOn(threatDisplayModule, "threatSummary");
+    // 域名行走 ObservableRow(R3-5):非 IP 视图的行 memo 是本 PR 引入的,
+    // 它自己的红路要单独证,不能靠 IP 视图的用例代劳。
+    const results: ObservableResult[] = [{
+      key: "example.com", key_type: "domain", raw: "example.com",
+      classifications: {}, attributes: {}, error: null,
+    }];
+    const view = renderWithI18n(<ResultTable results={results} />);
+    // 活性守卫:mount 时 ObservableRow 体调到了 threatSummary
+    expect(summarySpy.mock.calls.length).toBeGreaterThan(0);
+    const translateAfterMount = translateSpy.mock.calls.length;
+    const summaryAfterMount = summarySpy.mock.calls.length;
+    view.rerender(<ResultTable results={results} streaming />);
+    // 活性证明:props 变了,表体确实重新渲染了
+    expect(translateSpy.mock.calls.length).toBeGreaterThan(translateAfterMount);
+    // 行对象引用没变,memo(ObservableRow) 应拦住行体,threatSummary 不再被调
+    expect(summarySpy.mock.calls.length).toBe(summaryAfterMount);
+    expect(screen.getByText("example.com")).toBeInTheDocument();
   });
 });
