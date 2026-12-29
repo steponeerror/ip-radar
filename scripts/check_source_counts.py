@@ -1850,6 +1850,178 @@ def fix_frontend_fixture(root: Path, counts: dict) -> tuple[list[str], list[str]
     return fixed, []
 
 
+# ---- 名册节写面(#2190,Refs #2150)----
+# 「存量源留代码名册」节(#1798 收尾,堆一 #2180 加)的 8 处手写数字:登记表
+# 分不出谁可迁(留代码 84 个里的人判子集),唯一现算来源 = 节内三张小表的源名
+# 个数(「永远留代码」表的合并行按顿号拆名);登记表只做名字核对(∈ registered
+# 且 ∉ declared,发现已迁/已退 → 报人手、数字不写,行仍由人手摘,设计 R5:
+# 命令不删行)。认锚与写盘同一定位(fix_pins 先例),锚认不出整节不写。
+_ROSTER_REL = "backend/ipdb/sources.d/README.md"
+_ROSTER_HEADING = "## 存量源留代码名册"
+_ROSTER_SUBTITLES = (
+    ("no_word", re.compile(r"^\*\*不缺词汇,等所有者一句话\((\d+)\)\*\*", re.M)),
+    ("wait_word", re.compile(r"^\*\*等词汇加一项\((\d+)\)\*\*", re.M)),
+    ("forever", re.compile(r"^\*\*永远留代码\((\d+)\)\*\*", re.M)),
+)
+_ROSTER_HEADER_NOTE_RE = re.compile(
+    r"^> (\d+) 个存量源全部迁移/退役那天整节删掉", re.M)
+_ROSTER_BODY_RE = re.compile(
+    r"还剩 (\d+) 个:(\d+) 个永远留代码,(\d+) 个等声明词汇加一项,"
+    r"\s*(\d+) 个不缺词汇")
+_ROSTER_ROW_RE = re.compile(r"^\| ([a-z0-9_,、 ]+?) \|", re.M)
+
+
+def _roster_section_span(text: str):
+    """名册节切片定位(写面与比对面共用):节标题起至下一个行首 `## `。
+    节不存在 → None。"""
+    i = text.find(_ROSTER_HEADING)
+    if i < 0:
+        return None
+    j = text.find("\n## ", i)
+    if j < 0:
+        j = len(text)
+    return i, j
+
+
+def _parse_roster(section: str):
+    """认锚:三个小节标题(各恰 1 处)+ 各自表行源名(合并行按顿号拆;
+    `| 源 |` 表头与 `|---|` 分隔行不匹配行正则)。表行落在小节标题之前、
+    源名全节重复(同源重复计违反「宁少算」)→ None,调用方整节不写。
+    返回 {key: [源名...]}。
+    (标题写的数字不在这里取——写面与比对面都用 _roster_number_spans 的
+    同一段定位重新取,标题当前值只在写位区间里读。)
+    """
+    spans = []
+    for key, rx in _ROSTER_SUBTITLES:
+        ms = list(rx.finditer(section))
+        if len(ms) != 1:
+            return None
+        spans.append((ms[0].start(), key))
+    spans.sort()
+    parsed = {key: [] for _s, key in spans}
+    for m in _ROSTER_ROW_RE.finditer(section):
+        owner = None
+        for start, key in spans:
+            if m.start() > start:
+                owner = key
+        if owner is None:
+            return None
+        parsed[owner].extend(
+            n.strip() for n in m.group(1).split("、") if n.strip())
+    all_names = [n for names in parsed.values() for n in names]
+    if len(all_names) != len(set(all_names)):
+        return None
+    return parsed
+
+
+def _roster_problems(root: Path, counts: dict, parsed: dict) -> list[str]:
+    """表内名字对登记表核对(只核对,不出数):同名声明出现 = 已迁移,
+    不在 registered = 已退役或拼错。返回人手可读的问题行。"""
+    declared = set(derive_declarations(root / "backend/ipdb/sources.d", set()))
+    registered = set(counts["registered"])
+    problems = []
+    for names in parsed.values():
+        for n in names:
+            if n in declared:
+                problems.append(f"名册节表内源名 {n} 已有同名声明(已迁移),行该由人手摘")
+            elif n not in registered:
+                problems.append(f"名册节表内源名 {n} 不在登记表(已退役或拼错),行该由人手摘")
+    return problems
+
+
+def _roster_number_spans(section: str, parsed: dict):
+    """8 处写位(写面与比对面同一定位):头注 1 + 正文句 4 + 三小节标题 3。
+    每项 (start, end, 期望值, 标签);锚缺 → None。期望值 = 小表源名个数,
+    总数 = 三者之和。"""
+    want = {key: len(names) for key, names in parsed.items()}
+    total = sum(want.values())
+    specs = []
+    m = _ROSTER_HEADER_NOTE_RE.search(section)
+    if not m:
+        return None
+    specs.append((m.start(1), m.end(1), total, "头注总数"))
+    m = _ROSTER_BODY_RE.search(section)
+    if not m:
+        return None
+    specs += [
+        (m.start(1), m.end(1), total, "正文还剩"),
+        (m.start(2), m.end(2), want["forever"], "正文永远留代码"),
+        (m.start(3), m.end(3), want["wait_word"], "正文等词汇加一项"),
+        (m.start(4), m.end(4), want["no_word"], "正文不缺词汇"),
+    ]
+    for key, rx in _ROSTER_SUBTITLES:
+        ms = rx.search(section)
+        specs.append((ms.start(1), ms.end(1), want[key], f"标题 {key}"))
+    return specs
+
+
+def check_roster(root: Path, counts: dict) -> tuple[list[str], int]:
+    """名册节比对面(#2190):八处数字对三张小表现算值,表名对登记表。
+    节缺失 = 静默(整节删除是合法终态,--fix 侧才报人手提醒);锚认不出 = 红
+    (节在场却变形,闸不松)。返回(错误, 核了几份)。"""
+    path = root / _ROSTER_REL
+    if not path.is_file():
+        return [], 0
+    text = path.read_text(encoding="utf-8")
+    span = _roster_section_span(text)
+    if span is None:
+        return [], 0
+    parsed = _parse_roster(text[span[0]:span[1]])
+    if parsed is None:
+        return [f"{_ROSTER_REL}: 名册节锚认不出(标题/表格形状变了或源名重复),"
+                "数字没核"], 1
+    section = text[span[0]:span[1]]
+    errors = [f"{_ROSTER_REL}: {p}" for p in _roster_problems(root, counts, parsed)]
+    specs = _roster_number_spans(section, parsed)
+    if specs is None:
+        errors.append(f"{_ROSTER_REL}: 名册节锚认不出(头注/正文句形状变了),数字没核")
+        return errors, 1
+    for s, e, want, label in specs:
+        cur = section[s:e]
+        if cur != str(want):
+            errors.append(f"{_ROSTER_REL}: 名册节 {label} 写 {cur},"
+                          f"小表现算 {want}")
+    return errors, 1
+
+
+def fix_roster_section(root: Path, counts: dict) -> tuple[list[str], list[str]]:
+    """名册节写腿(#2190,照 fix_frontend_fixture 的二元形状):--fix 按名册
+    三张小表的源名个数把节内 8 处数字写回(写位与 check_roster 同一定位)。
+    锚认不出 → 整节不写 + 人手;节缺失 → 人手提醒(整节删除是合法终态,
+    「可忽略」措辞)、不建节、零写入;表内名字已迁/已退 → 数字不被改写
+    (设计 R5:行由人手摘)。返回(FIX 行, 人手行)。"""
+    path = root / _ROSTER_REL
+    if not path.is_file():
+        return [], [f"{_ROSTER_REL}: 名册节整节不存在(若为有意整节删除可忽略)"]
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    span = _roster_section_span(text)
+    if span is None:
+        return [], [f"{_ROSTER_REL}: 名册节整节不存在(若为有意整节删除可忽略)"]
+    i, j = span
+    section = text[i:j]
+    parsed = _parse_roster(section)
+    if parsed is None:
+        return [], [f"{_ROSTER_REL}: 名册节锚认不出,数字没写"]
+    problems = _roster_problems(root, counts, parsed)
+    if problems:
+        return [], [f"{_ROSTER_REL}: 名册节名字核对不过,数字没写"] + \
+            [f"{_ROSTER_REL}: {p}" for p in problems]
+    specs = _roster_number_spans(section, parsed)
+    if specs is None:
+        return [], [f"{_ROSTER_REL}: 名册节锚认不出,数字没写"]
+    reps = [(s, e, str(w), label) for s, e, w, label in specs
+            if section[s:e] != str(w)]
+    if not reps:
+        return [], []
+    for s, e, new, _label in sorted(reps, reverse=True):
+        section = section[:s] + new + section[e:]
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text[:i] + section + text[j:])
+    return [f"{_ROSTER_REL}: 名册节 {label} → {new}"
+            for _s, _e, new, label in reps], []
+
+
 def _render_readme_diagrams(root: Path, counts: dict) -> list[str]:
     """--fix 收尾重出 README 两张管线图(#2181 #17):README 数字腿被 fix_doc
     改写后,assets/diagrams/*.svg 是 render_readme_diagrams.mjs 的生成物
@@ -1931,6 +2103,9 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     # U3 起 infra_noise_filter 申报名单同比、--fix 插名。
     pin_reds, pins_compared = check_pins(root, counts, attrs, read_pins(root))
     errors += pin_reds
+    # 名册节比对面(#2190):八处数字对三张小表现算值;节缺失静默。
+    roster_errors, roster_checked = check_roster(root, counts)
+    errors += roster_errors
     # 文档仓受管面可见性(review-2184 R5):GREEN 行要留痕核了几份。
     doc_repo_checked = sum(1 for rel in DOCS_REPO_FILES if (root / rel).is_file())
     hygiene = exception_table_problems()
@@ -1954,7 +2129,7 @@ def _report(root: Path, counts: dict, pub_total: int, *, attrs: dict,
           f"(_FEEDS);eval_excluded"
           f" {counts['eval_excluded']};已核 {len(DOC_FILES)} 份文档、手册附录源表"
           f" {len(SOURCE_TABLE_SECTIONS)} 份、钉 {pins_compared} 份、文档仓受管面"
-          f" 核 {doc_repo_checked} 份;通扫"
+          f" 核 {doc_repo_checked} 份、名册节 核 {roster_checked} 份;通扫"
           f" {scan_stats['scanned']} 份文本文件(整档例外 {scan_stats['excepted_files']}"
           f" / 超大跳过 {scan_stats['skipped_big']} / 非文本跳过"
           f" {scan_stats['skipped_binary']} / 读不了 {scan_stats['unreadable']}),"
@@ -1990,8 +2165,7 @@ _HAND_CHECKLIST = (
     "仓外对象:GitHub 社交预览 PNG 重出 + Settings 手工上传;GitHub About "
     "由 scripts/merge_pr.py 收尾尽力同步",
     "auth.db 各 API key 的源集合(管理员按 key 勾选,不自动扩)",
-    "名册节 backend/ipdb/sources.d/README.md 的行和理由(数字由 --fix 写,"
-    "#25 写面票交付后)",
+    "名册节 backend/ipdb/sources.d/README.md 的行和理由(数字由 --fix 写)",
     "doc/CHANGELOG.md 条目与 doc/NEEDS.md 记录行(记录性文字;GLOSSARY "
     "活计数归本闸,历史句是纪元冻结事实)",
 )
@@ -2037,6 +2211,9 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     # 前端夹具第四写形状(#2181 #21):DbStatusBar 派生集数字,FIX/人手同汇总。
     fixed_ff, manual_ff = fix_frontend_fixture(root, counts)
     fixed += fixed_ff
+    # 名册节写腿(#2190):三张小表源名个数 → 8 处数字写回;行和理由仍人写。
+    fixed_roster, manual_roster = fix_roster_section(root, counts)
+    fixed += fixed_roster
     # SVG 重出(#2181 #17):README 数字改写后调生成器重出管线图;失败/无 node
     # 进人手行,SVG 数字腿漂了由收尾复检红,闸不松。
     manual_svg = _render_readme_diagrams(root, counts)
@@ -2049,6 +2226,7 @@ def _run_fix(root: Path, counts: dict, pub_total: int, *, attrs: dict,
     manual: list[str] = list(decl_manual)
     manual += manual_pins  # 钉面人手项算进汇总「人手待办 N 处」
     manual += manual_ff    # 前端夹具人手项(#2181 #21)
+    manual += manual_roster   # 名册节人手项(#2190:节缺失/锚认不出/名字对不上)
     manual += manual_svg   # SVG 重出失败/无 node(#2181 #17)
     for rel in DOC_FILES:
         p = root / rel
