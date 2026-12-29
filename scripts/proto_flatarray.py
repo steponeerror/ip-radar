@@ -591,6 +591,9 @@ def cmd_bench(args) -> int:
         "rows": reader.n,
         "hot_p50_us": hot,
         "cold": {m: _cold_stat(c) for m, c in cold.items()},
+        # 逐出/计数的文件集合单源在 bench 侧落 JSON([OCR-2207-2]):report 只渲染,
+        # 不再按 family/mode 手写复述同一集合。
+        "cold_files": {m: _cold_files_desc(args.family, m) for m in _MODES},
     }
     reader.close()
     out_json = Path(args.out) / f"{args.base}.{args.family}.bench.json"
@@ -625,7 +628,8 @@ def cmd_report(args) -> int:
              if d.is_dir() and (d / "meta.json").exists()]
     benches = [json.loads(p.read_text())
                for p in sorted(out.glob("*.bench.json"))]
-    lines = ["# 扁平有序数组原型读数(dev/2195-nolmdb-flatarray)\n",
+    # 标题写实际产物目录名(N3:写死旧路径会让 report 复现不出文档仓的表头)。
+    lines = [f"# 扁平有序数组原型读数({out.name})\n",
              "来源:scripts/proto_flatarray.py(build/verify/bench);"
              "数据 = 开发机副本,LMDB 纪元号在各 meta.json。"]
     lines += ["", "## 字节", "",
@@ -661,7 +665,9 @@ def cmd_report(args) -> int:
                 f"| {b['base']} {b['family']} | {mode} "
                 f"| {b['cold_rounds']} "
                 f"| {c['cold_majflt_per_lookup']} | {c['cold_p50_ms']} "
-                f"| {c['invalid_rounds']} | {_cold_files_desc(b['family'], mode)} |")
+                f"| {c['invalid_rounds']} "
+                # 旧 bench.json 无 cold_files 键时回退同一函数(兼容旧产物,不重跑 bench)。
+                f"| {b.get('cold_files', {}).get(mode) or _cold_files_desc(b['family'], mode)} |")
     lines += ["", "## 热查", "",
               "| 数据 | LMDB p50 µs | 扁平二分 p50 µs | 扁平稀疏 p50 µs |",
               "|---|---|---|---|"]
@@ -677,7 +683,10 @@ def cmd_report(args) -> int:
               "之前,扁平 mmap 重开不触页),IP 族 LMDB 偏少记,对扁平结论是"
               "保守方向;键库族两边都把开 env 算在里面,两个族的 LMDB 口径"
               "不同,不能横着比。键库扁平读法借 _decode_key_rows 重开 LMDB"
-              " env 解模板,其缺页有一部分来自这里,不是扁平格式自身的成本。", ""]
+              " env 解模板,其缺页有一部分来自这里,不是扁平格式自身的成本。", "",
+              "本批读数只量格式 1 库;格式 2(templates 子库)未量。热查的"
+              "扁平二分是 Python 手写循环(_find_le),不是 C 层 bisect,"
+              "拿这张表做架构决策时对扁平要按低估方向读。", ""]
     (out / "table.md").write_text("\n".join(lines))
     print(f"report -> {out / 'table.md'}")
     return 0
