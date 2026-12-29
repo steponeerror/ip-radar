@@ -139,16 +139,20 @@ def main(argv=None) -> int:
     addrs = _sample_addrs(src._lmdb_base, args.n, args.seed,
                           flat_dir=args.flat_dir)
     modes = args.modes.split(",")
+    from ipdb._sources import _flatarray   # P1-2(r3):提出循环,不每轮重 import
     results = {}
     for mode in modes:
         # 模式前置(评审 P0-4,r2):lmdb 轮必须量 LMDB——先摘扁平槽;
         # 扁平轮再接回(外部目录建 FlatReader,否则 open_reader)。
         if mode == "lmdb":
             src._flat4 = None
-            assert src._flat4 is None          # 自证:lmdb 轮量的是 LMDB
-            print("SETUP lmdb: _flat4=None (self-check ok)")
+            # P1-2(r3,OCR-2208-5):自证改成真断言——量前读槽必须是
+            # LMDB(_pair4[0] 非 None,否则 query() 直接返空、量的是
+            # 空路),量后扁平槽仍为 None(lmdb 轮量的确实是 LMDB)。
+            assert src._pair4[0] is not None, \
+                "lmdb 臂前置不成立:_pair4[0] is None,query 会直接返空"
+            print("SETUP lmdb: _flat4=None path=lmdb (pair4 reader ok)")
         else:
-            from ipdb._sources import _flatarray
             src._flat4 = (_flatarray.FlatReader(Path(args.flat_dir))
                           if args.flat_dir
                           else _flatarray.open_reader(src._lmdb_base))
@@ -163,7 +167,6 @@ def main(argv=None) -> int:
             if mode == "flat-cold":
                 if args.flat_dir:
                     src._flat4.close()
-                    from ipdb._sources import _flatarray
                     src._flat4 = _flatarray.FlatReader(Path(args.flat_dir))
                 else:
                     _close_source_handles(src)
@@ -188,6 +191,8 @@ def main(argv=None) -> int:
                 invalid += 1
                 continue
             ms.append(round(dt, 3))
+        if mode == "lmdb":
+            assert src._flat4 is None          # 量后仍摘着:lmdb 臂全程走 LMDB
         ms.sort()
         p50 = ms[len(ms) // 2] if ms else None
         p95 = ms[min(len(ms) - 1, int(len(ms) * 0.95))] if ms else None
@@ -195,7 +200,8 @@ def main(argv=None) -> int:
                          "rounds_ok": len(ms), "invalid": invalid,
                          "read_bytes": read_bytes}
         print(f"MODE {mode}: p50_ms={p50} p95_ms={p95} ok={len(ms)} "
-              f"invalid={invalid} read_bytes={read_bytes}")
+              f"invalid={invalid} read_bytes={read_bytes} "
+              f"path={'lmdb' if mode == 'lmdb' else 'flat'}")
     if args.out:
         Path(args.out).write_text(json.dumps(
             {"source": args.source, "n": args.n, "seed": args.seed,

@@ -134,14 +134,21 @@ def build(base: Path, *, source_name: str | None = None,
         logger.warning("flat build %s: 嵌套库不构建(disjoint 标志非 1)",
                        source_name or base.name)
         return None
-    # 评审 P2-1:同纪元且四件齐(上次 build 已完成或中断在换名后)直接
+    # 评审 P2-1:同纪元且五件齐(上次 build 已完成或中断在换名后)直接
     # 跳过重派生——提交尾钩子同纪元重入时零成本。
     if out is None and read_flat_ptr(base) == epoch:
         final = flat_epoch_dir(base, epoch)
-        # OCR-2208-6(评审 P2,r2):META 也在判据里——meta 坏/缺时不能
-        # 永远提前返回、永远退 LMDB,要照常重派生。
-        if all((final / n).exists() for n in _FILES + (META,)):
-            return final
+        # OCR-2208-2(评审 P2-1,r3):META 不只查存在,还要解析得动——
+        # 断电后目录项已落、meta 内容为空(0 字节)的残局下,只查存在
+        # 会永远提前返回,整个纪元都读不到扁平件(open_reader 对坏 meta
+        # 返 None 退 LMDB)。坏/缺就不跳,照常重派生。
+        try:
+            json.loads((final / META).read_text())
+        except (OSError, ValueError):
+            pass
+        else:
+            if all((final / n).exists() for n in _FILES):
+                return final
     env_dir = lm.env_dir(base, epoch)
     env = lm.open_env_read(env_dir)
     final = out if out is not None else flat_epoch_dir(base, epoch)
@@ -195,7 +202,12 @@ def build(base: Path, *, source_name: str | None = None,
         meta = {"base": base.name, "rows": n_rows, "payloads": n_payloads,
                 "epoch": epoch, "source": source_name,
                 "bytes": {n: (staging / n).stat().st_size for n in _FILES}}
-        (staging / META).write_text(json.dumps(meta, ensure_ascii=False))
+        # META 与四件数据同口径:flush + fsync 落盘(评审 P2-1,r3;
+        # write_text 不保证落盘,断电后残局见上面跳过判据的注释)。
+        with open(staging / META, "w") as f_meta:
+            f_meta.write(json.dumps(meta, ensure_ascii=False))
+            f_meta.flush()
+            os.fsync(f_meta.fileno())
         _fsync_dir(staging)
         if final.exists():
             # 同纪元重建(前次 build 中断在换名后、写 ptr 前):逐文件换名,

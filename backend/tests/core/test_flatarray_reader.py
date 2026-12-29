@@ -50,8 +50,9 @@ def _make_source(cls, data_dir: Path):
 
 
 def _hit_cases():
-    return (("9.9.9.9", "9.9.9.255"), ("10.1.2.3", "10.1.2.255"),
-            ("11.0.0.7", "11.0.0.255"))
+    # 纯命中 IP 元组(P1-2,评审 r3:旧版每项带区间末址 last、循环从不读,
+    # 注释辩解同删);区间外 miss 用例见测试体里的 8.8.8.8。
+    return ("9.9.9.9", "10.1.2.3", "11.0.0.7")
 
 
 @pytest.mark.parametrize("cls", [_DictSource, _InlineSource],
@@ -68,13 +69,12 @@ def test_flat_lookup_equals_query_per_key(tmp_path, cls):
     assert _flatarray.read_flat_ptr(base) == epoch
     r = _flatarray.FlatReader(d)
     try:
-        for ip, last in _hit_cases():
+        for ip in _hit_cases():
             ev = r.lookup(ip_to_int(ip))
             assert ev is not None
             assert ev == s.query(ip)            # LMDB 路同值
-        # (评审 P1-7:end 端点不再随 lookup 返回;范围判定由上面的
-        # 「区间内命中 / 区间外 miss」用例间接覆盖。last 仍留在 _hit_cases
-        # 作为区间上界的注释性事实。)
+        # 评审 P1-7:end 端点不随 lookup 返回;区间内命中(上面三例)
+        # 与区间外 miss(下面 8.8.8.8)各一档,合盖范围判定。
         assert r.lookup(ip_to_int("8.8.8.8")) is None
         assert s.query("8.8.8.8") == {}
     finally:
@@ -194,3 +194,23 @@ def test_flat_meta_size_mismatch_raises(tmp_path):
     with pytest.raises(KeyError):
         _flatarray.FlatReader(d)
     assert _flatarray.open_reader(base, source_name=_DictSource.name) is None
+
+
+def test_build_empty_meta_rederives(tmp_path):
+    """评审 P2-1(r3,OCR-2208-2):META 截成 0 字节(断电残局:目录项已
+    落、内容空)再 build → 不提前返回,重派生(行数与载荷数应与首建
+    meta 一致),修好的 META 可被 FlatReader 读。"""
+    s = _make_source(_DictSource, tmp_path)
+    base = tmp_path / (_DictSource.filename + ".lmdb")
+    d1 = _flatarray.build(base, source_name=_DictSource.name)
+    meta1 = json.loads((d1 / _flatarray.META).read_text())
+    (d1 / _flatarray.META).write_text("")      # 截断残局
+    d2 = _flatarray.build(base, source_name=_DictSource.name)
+    assert d2 == d1
+    meta2 = json.loads((d2 / _flatarray.META).read_text())
+    assert meta2["rows"] == meta1["rows"]
+    assert meta2["payloads"] == meta1["payloads"]
+    r = _flatarray.open_reader(base, source_name=_DictSource.name)
+    assert r is not None
+    r.close()
+    s._reader.close()

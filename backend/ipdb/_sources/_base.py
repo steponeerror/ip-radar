@@ -578,8 +578,10 @@ class SourceBase:
         # 面);旧名字 _reader/_reader6 是只读兼容属性(#645),内存里
         # 不再存在「半对」状态。
         self._pair4: tuple[object, bool] = (None, False)
-        # 扁平读槽(#2195 N2):FlatReader 或 None;写点 = _load_body 与
-        # query() 重试路径,与 _pair4 同步刷新(ptr 同纪元才非 None)。
+        # 扁平读槽(#2195 N2):FlatReader 或 None;写点 = _load_body(载
+        # 入与重开)、commit_dual_family 的 v4 提交回调(先清后接)、
+        # query() 的读失败丢弃与纪元亡/重开分支——与 _pair4 同步刷新
+        # (ptr 同纪元才非 None)。
         self._flat4: object | None = None
         self._count: int = 0
         self._covered_ips: int = 0
