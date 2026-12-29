@@ -1764,6 +1764,16 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                             row["_d"] = daynum
                             row["_n"] = idx
                             row["_g"] = g
+                            # P0-1(review-2210):k 归一为校验后的标准写法 hv。
+                            # _hash_value 宽(剥 algo:/algo=、strip、按长度定算法),
+                            # _spool 分桶用的 _layout.hash_prefix 严(算法名必须
+                            # 小写键,否则 ValueError 掉 tail)——不归一,同一哈希
+                            # 的非标准写法行排到 tail 与标准行不相邻:valid_distinct
+                            # 多计(raw pairs 虚高 → RetentionError)、组被拆成两段
+                            # (rounds 虚高、证据被后段覆盖)。改动前全内存路径按
+                            # 标准 hv 分组/去重,这里归一后同口径。组键 this_gk 与
+                            # invalid_pairs 已按原值算完,不受影响。
+                            row["k"] = hv
                             yield row
                         if rs.tail is not None:
                             lines.append(f"note: {sname}/{f.name} tail {rs.tail} "
@@ -1808,8 +1818,10 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                         group.append((hv, row["e"]))
                     replayed += 1
                     if progress is not None and replayed % 200_000 == 0:
-                        progress(f"replay {sname} rows={replayed} "
-                                 f"pairs={valid_distinct}")
+                        # P2-6(review-2210):rows 按本源计、pairs 全源累计,同行里
+                        # 标明口径,免得两个数字当成同一口径误读
+                        progress(f"replay {sname} rows={replayed}(本源) "
+                                 f"pairs={valid_distinct}(全源累计)")
                 if group:
                     _replay_group(w, sid, cur_hv, group, cur_round,
                                   g_daynum, g_first, last_round, sname)
@@ -1817,11 +1829,13 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
                     if w.pending >= w.batch_rows:
                         w.commit()
                 if progress is not None:
-                    progress(f"replay {sname} rows={replayed} "
-                             f"pairs={valid_distinct}")
-                w.commit()
-                n_stats = w.entries(w.sdb)
-                new_counts = _count_stats_by_source_env(w.env, w.sdb)
+                    progress(f"replay {sname} rows={replayed}(本源) "
+                             f"pairs={valid_distinct}(全源累计)")
+            # OCR-2210-2(review-2210):收尾三行出循环——原来缩进在 for sdir
+            # 体内,每源做一次全表 cursor 扫描;两行只在循环后使用,语义不变
+            w.commit()
+            n_stats = w.entries(w.sdb)
+            new_counts = _count_stats_by_source_env(w.env, w.sdb)
         except BaseException:
             # 回放中途炸(progress 回调、坏数据等):新纪元目录作废,当场
             # 删(同核对不过的口径),不留给下一次重建的「清残留」去静默吞

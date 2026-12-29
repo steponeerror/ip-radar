@@ -14,12 +14,12 @@ from datetime import datetime, timezone
 import pytest
 
 from ipdb._hashretention import _store as store_mod
-from ipdb._hashretention._index import open_env_read
 from ipdb._hashretention._layout import (
     canonical_json,
     fmt_round,
     hash_key,
     index_base,
+    read_meta,
     read_sources,
 )
 from ipdb._hashretention._store import (
@@ -94,6 +94,8 @@ def test_s1_rebuild_equals_apply_round(tmp_path):
 
     assert _dump(b) == golden                    # 统计表+证据表逐键逐值相同
     assert _counts(b) == (n_stats_a, n_ev_a)
+    # #2195 P2 评审 P2-3:last_round 改按 ts_number 取该源最大轮,钉住
+    assert read_meta(b)["sources"]["s"]["round_at"] == fmt_round(T4)
     assert _lmdb.read_ptr(index_base(b)) is not None
     code, _vlines = verify(b, None)
     assert code == 0
@@ -184,7 +186,7 @@ def test_s3_nonadjacent_same_round_two_groups(tmp_path):
 
 # ── S4:内存(tracemalloc 峰值增量:绝对门 + 增长差门;2026-12-30 裁决)──
 
-def _write_synth_rows(root, path, n):
+def _write_synth_rows(path, n):
     """按 RawWriter 的真实产出形状写 n 行合成哈希行:一个 gzip 成员 =
     一批(缺省两千行)。RawStream 按成员攒明文再拆行(docstring 明说),
     单成员巨行会让 _parse_lines 一次性解出全部行,那是在测夹具不是测
@@ -198,7 +200,7 @@ def _write_synth_rows(root, path, n):
                                         "round": fmt_round(T1)}) + b"\n")
 
 
-def _rebuild_growth(root, path, n):
+def _rebuild_growth(root, n):
     tracemalloc.start()
     base, _ = tracemalloc.get_traced_memory()
     lines = rebuild_from_raw(root, dry_run=True)
@@ -214,10 +216,10 @@ def test_s4_rebuild_memory_under_96mb_and_sublinear_growth(tmp_path):
     for p in (root / "raw" / "s").iterdir():
         p.unlink()
     path = root / "raw" / "s" / "2026-12-20.jsonl.gz"
-    _write_synth_rows(root, path, 60_000)
-    growth60 = _rebuild_growth(root, path, 60_000)
-    print(f"rebuild dry-run 60000 rows: tracemalloc peak growth "
-          f"{growth60 / 1048576:.1f} MiB")
+    _write_synth_rows(path, 150_000)
+    growth150 = _rebuild_growth(root, 150_000)
+    print(f"rebuild dry-run 150000 rows: tracemalloc peak growth "
+          f"{growth150 / 1048576:.1f} MiB")
 
     # 绝对门 96 MB:P1 评审 T8 同口径。阈值不是 32 的原因:_spool.sorted_rows
     # 第一遍一次开 256 个 gzip 句柄,每个 zlib.compressobj(compresslevel=1,
@@ -225,18 +227,22 @@ def test_s4_rebuild_memory_under_96mb_and_sublinear_growth(tmp_path):
     # 走 PyMem 分配,tracemalloc 计入),256 × 262 KB ≈ 65.5 MB 是与行数
     # 无关的固定成本(实测 100 行与 60k 行都约 75 MB)。分批开句柄/降
     # mem_level 属 P1 范畴的后续候选,不在本票授权面。
-    assert growth60 < 96 * 1024 * 1024
+    assert growth150 < 96 * 1024 * 1024
 
-    # 增长差门:绝对门证明不了「流式」——再跑 15k 行,两次峰值增量之差
-    # 必须 < 32 MB(行数驱动的部分不随行数线性涨)。旧行为(整读内存后
-    # 排序)按行数线性涨,60k−15k 差 ≈ 50 MB,此断言对旧行为是红的。
+    # 增长差门:绝对门证明不了「流式」(改动前 60k 行实测 85.3 MiB,也在
+    # 96 MB 内)——再跑 15k 行,两次峰值增量之差必须 < 16 MB(行数驱动的
+    # 部分不随行数线性涨)。旧行为(整读内存后排序)按行数线性涨,150k−15k
+    # 差远超 16 MB,此断言对旧行为是红的;实测噪声 0.3 MiB,16 MB 安全。
+    # (#2195 P2 评审 P2-2:32 MB 门抓不到「第二遍把一个源整读回来」量级的
+    # 变异——约 400 B/行;150k/15k 两档下差 135k 行 ≈ 45 MB 才稳判红,
+    # 该变异实测红见工作日志。)
     path.unlink()
-    _write_synth_rows(root, path, 15_000)
-    growth15 = _rebuild_growth(root, path, 15_000)
+    _write_synth_rows(path, 15_000)
+    growth15 = _rebuild_growth(root, 15_000)
     print(f"rebuild dry-run 15000 rows: tracemalloc peak growth "
           f"{growth15 / 1048576:.1f} MiB; diff "
-          f"{(growth60 - growth15) / 1048576:.1f} MiB")
-    assert growth60 - growth15 < 32 * 1024 * 1024
+          f"{(growth150 - growth15) / 1048576:.1f} MiB")
+    assert growth150 - growth15 < 16 * 1024 * 1024
 
 
 # ── S5:进度回调(每源至少一行;暂存目录调用期间在、收尾不在)──
@@ -255,7 +261,7 @@ def test_s5_progress_per_source_and_spool_lifecycle(tmp_path):
 
     lines = rebuild_from_raw(root, progress=progress)
     assert "rebuild ok" in _ok_line(lines, "rebuild ok")
-    pat = re.compile(r"^replay (\S+) rows=(\d+) pairs=(\d+)$")
+    pat = re.compile(r"^replay (\S+) rows=(\d+)\(本源\) pairs=(\d+)\(全源累计\)$")
     replay = [pat.match(m) for m in msgs if pat.match(m)]
     assert {m.group(1) for m in replay} == {"s", "t"}
     assert all(spool_seen), "progress 回调期间暂存目录应存在"
@@ -295,3 +301,72 @@ def test_s7_no_spool_or_rebuild_dirs_left(tmp_path):
         rebuild_from_raw(root2, progress=progress)
     assert _spool_dirs(root2) == []
     assert list(root2.glob("*.rebuild.*")) == []
+
+
+# ── S8:非标准写法 k(#2195 P2 评审 P0-1:_hash_value 宽、hash_prefix 严)──
+
+def _hand_raw_rows():
+    """同一哈希 sha256:{1:064x} 的五种写法(评审 P0-1 掉 tail 的四种 +
+    不掉 tail 的大写十六进制)+ 另一哈希的两种写法,全同一轮。
+    全部行 _hash_value 都认(写侧经 _valid_row 归一才落 raw,系统自己
+    不写这类行;触发面是手工放入或历史遗留的 raw)。"""
+    std1 = _k(1)
+    hex1 = f"{1:064x}"
+    std2 = _k(2)
+    hex2 = f"{2:064x}"
+    e1 = _ev(1)
+    return [
+        {"k": std1, "e": e1, "round": fmt_round(T1)},
+        {"k": "SHA256:" + hex1, "e": e1, "round": fmt_round(T1)},   # 大写算法名
+        {"k": hex1, "e": e1, "round": fmt_round(T1)},               # 裸十六进制
+        {"k": "sha256=" + hex1, "e": e1, "round": fmt_round(T1)},   # algo= 写法
+        {"k": " " + std1 + " ", "e": e1, "round": fmt_round(T1)},   # 前后空白
+        {"k": "sha256:" + hex1.upper(), "e": e1, "round": fmt_round(T1)},
+        {"k": std2, "e": _ev(2), "round": fmt_round(T1)},
+        {"k": " " + hex2 + " ", "e": _ev(2), "round": fmt_round(T1)},
+    ]
+
+
+def _write_hand_raw(root, rows):
+    path = root / "raw" / "s" / "2026-12-20.jsonl.gz"
+    with gzip.open(path, "wb") as f:
+        for r in rows:
+            f.write(canonical_json(r) + b"\n")
+
+
+def _hash_std(row):
+    return store_mod._hash_value(row["k"])
+
+
+def test_s8_nonstandard_key_spellings_product_identical(tmp_path):
+    # 孪生对照:同一批行,全标准写法 vs 混非标准写法,重建产物逐键逐值相同
+    a = tmp_path / "a"
+    _seed_one_good_row(a)
+    for p in (a / "raw" / "s").iterdir():
+        p.unlink()
+    rows = _hand_raw_rows()
+    _write_hand_raw(a, [{"k": _hash_std(r), "e": r["e"], "round": r["round"]}
+                        for r in rows])
+    lines_a = rebuild_from_raw(a)
+    assert "rebuild ok" in _ok_line(lines_a, "rebuild ok")
+
+    b = tmp_path / "b"
+    _seed_one_good_row(b)
+    for p in (b / "raw" / "s").iterdir():
+        p.unlink()
+    _write_hand_raw(b, rows)
+    lines = rebuild_from_raw(b)          # 改动前:RetentionError(raw pairs 虚高)
+    ok = _ok_line(lines, "rebuild ok")
+    assert re.search(r"raw pairs=2 \(invalid=0, bad rows=0\)", ok)
+    assert _dump(b) == _dump(a)          # 两表 digest 等价(孪生件)
+    assert _counts(b) == _counts(a)
+    code, _vlines = verify(b, None)
+    assert code == 0
+    assert _spool_dirs(b) == []
+    # 组不拆:同一哈希六种写法归成一组,rounds=1、6 行证据齐
+    sid = read_sources(b)["ids"]["s"]
+    after = _dump(b)
+    sv = store_mod.decode_stats(after[hash_key(_k(1), sid)][0])
+    assert sv.rounds == 1
+    assert sv.row_count == 6
+    assert json.loads(after[hash_key(_k(1), sid)][1]) == [_ev(1)] * 6
