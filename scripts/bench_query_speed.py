@@ -455,7 +455,9 @@ def _io_mean_skip_warmup(per_round: list[dict],
         vals = [r.get(k) for r in use]
         mean = (sum(vals) / len(vals)
                 if vals and all(v is not None for v in vals) else None)
-        out[k] = (round(mean / per_round_n, 2)
+        # 保留 4 位(R3-4:平摊后小读数两位小数会抹成 0,如 301 个
+        # IP 一轮 1 次缺页 = 0.0033)。
+        out[k] = (round(mean / per_round_n, 4)
                   if mean is not None else None)
     return out
 
@@ -1265,20 +1267,23 @@ def cmd_compare(befores: list[dict], afters: list[dict],
         # 或跨数据纪元套用。逐份都验(R2-6/OCR-2197-4:只验首份会放
         # 过同侧混机 / after 侧不匹配);epochs_md5 一维另被样本指纹
         # 检查兜住,这里照查双保险。
-        for d in [*befores, *afters]:
-            binds = (("hostname", noise.get("hostname"),
-                      d.get("env", {}).get("hostname")),
-                     ("data_dir", noise.get("data_dir"),
-                      d.get("data_dir")),
-                     ("epochs_md5", noise.get("epochs_md5"),
-                      d.get("data", {}).get("epochs_md5")))
-            bad = [n for n, nv, dv in binds if dv is not None and nv != dv]
-            if bad:
-                print(f"noise 文件与本侧不匹配(文档 {d.get('tag', '?')},"
-                      f"两侧逐份都验):{','.join(bad)};"
-                      "噪声下限不可跨机器或跨数据纪元套用,同机同数据重跑 "
-                      "noise 子命令", file=sys.stderr)
-                return 2
+        # R3-3:真实文档没有 tag 键,报文按侧序号点名(不读 tag)。
+        for side_name, docs in (("before", befores), ("after", afters)):
+            for i, d in enumerate(docs, 1):
+                binds = (("hostname", noise.get("hostname"),
+                          d.get("env", {}).get("hostname")),
+                         ("data_dir", noise.get("data_dir"),
+                          d.get("data_dir")),
+                         ("epochs_md5", noise.get("epochs_md5"),
+                          d.get("data", {}).get("epochs_md5")))
+                bad = [n for n, nv, dv in binds
+                       if dv is not None and nv != dv]
+                if bad:
+                    print(f"noise 文件与本侧不匹配({side_name} 第 {i} 份,"
+                          f"两侧逐份都验):{','.join(bad)};"
+                          "噪声下限不可跨机器或跨数据纪元套用,同机同数据重跑 "
+                          "noise 子命令", file=sys.stderr)
+                    return 2
     fps_b = {_fingerprint_parts(d) for d in befores}
     fps_a = {_fingerprint_parts(d) for d in afters}
     if len(fps_b) != 1 or len(fps_a) != 1 or fps_b != fps_a:
@@ -1366,8 +1371,13 @@ def cmd_compare(befores: list[dict], afters: list[dict],
             if overlap:
                 verdict = "没有可测的差别"
             elif ratio is not None and ratio > gate:
-                nf = _noise_floor(noise, key)
-                band = _noise_band(noise, key)
+                # R3-1/R3-2:名单键只认加性带宽,不取比值下限(旧形状
+                # 噪声文件的 mde_factor 对带符号键不豁免);带宽豁免也
+                # 只限名单键,普通键 min ≤ 0 出的 band 只当参考数。
+                nf = (_noise_floor(noise, key)
+                      if key not in SIGNED_NOISE_KEYS else None)
+                band = (_noise_band(noise, key)
+                        if key in SIGNED_NOISE_KEYS else None)
                 if nf is not None and ratio < nf:
                     # 变慢幅度在噪声带宽内(#2196):这台机器本来就会抖出
                     # 这个幅度,不可复现,不算回归、不退 1。

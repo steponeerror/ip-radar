@@ -180,6 +180,14 @@ def test_io_mean_skip_warmup_drops_first_round():
         "minflt"] == 25.0
 
 
+def test_io_mean_skip_warmup_four_decimals():
+    # 4 位小数(R3-4):平摊后小读数两位会被抹成 0——301 个 IP 一轮
+    # 1 次缺页 = 0.0033,两位小数打成 0.0。
+    one = [{"minflt": 1.0, "majflt": 0, "rchar": 0, "read_bytes": 0}]
+    out = bench_query_speed._io_mean_skip_warmup(one, per_round_n=301)
+    assert out["minflt"] == 0.0033
+
+
 def test_mincore_returns_none_without_libc(tmp_path, monkeypatch):
     # 平台无 mmap/mincore(_LIBC 为 None,P2-9)→ 读数回 None
     p = tmp_path / "data.mdb"
@@ -395,17 +403,55 @@ def test_compare_without_noise_keeps_exit_codes():
 
 
 def test_compare_noise_band_exempts_signed_key():
-    # 带符号近零键(R2-2):无比值下限、只有加性带宽 → 变慢量
-    # ≤ 带宽豁免,超带宽照旧退 1,不无裁决整键豁免。
+    # 带符号近零键(R2-2、R3-2):无比值下限、只有加性带宽,且带宽
+    # 豁免只限名单键 → 变慢量 ≤ 带宽豁免,超带宽照旧退 1。
     def _band_noise(key, band):
         return _noise_doc({key: {"values": [], "median": 0.01,
                                  "spread_ratio": None,
                                  "mde_factor": None, "band": band}})
     before = [_doc([1.0] * 3, [1.0] * 3, "b")]
-    after = [_doc([1.5] * 3, [1.0] * 3, "a")]  # 变慢 0.5
-    rc, out = _run_compare(before, after,
-                           noise=_band_noise("warm_single_hit_ms", 0.6))
+    after = [_doc([1.0] * 3, [1.0] * 3, "a")]
+    # 带符号键的 ms/源从 0.1 变 0.6(变慢 0.5);warm 两边持平,
+    # 不干扰判定(R3-2:旧测试用的 warm 键是普通键,换成名单键)。
+    after[0]["sources_marginal"]["rounds"] = [{"p50_ms": 0.4}]
+    rc, out = _run_compare(before, after, noise=_band_noise(
+        "sources_marginal_ms_per_source", 0.6))
     assert rc == 0 and "变慢但在噪声内" in out
-    rc, out = _run_compare(before, after,
-                           noise=_band_noise("warm_single_hit_ms", 0.3))
+    rc, out = _run_compare(before, after, noise=_band_noise(
+        "sources_marginal_ms_per_source", 0.3))
+    assert rc == 1 and "变慢但在噪声内" not in out
+
+
+def test_compare_old_shape_noise_not_exempt_signed_key():
+    # R3-1:旧形状噪声条目(mde_factor 40.732、无 band,schema 仍是
+    # bench-noise-v1 的老文件)对名单键不豁免(比值下限不取),对
+    # 普通键照旧豁免。
+    def _old_shape(key):
+        return _noise_doc({key: {"values": [], "median": 0.01,
+                                 "spread_ratio": None,
+                                 "mde_factor": 40.732}})
+    before = [_doc([1.0] * 3, [1.0] * 3, "b")]
+    after = [_doc([1.0] * 3, [1.0] * 3, "a")]
+    after[0]["sources_marginal"]["rounds"] = [{"p50_ms": 0.4}]  # 变慢 0.5
+    rc, out = _run_compare(before, after, noise=_old_shape(
+        "sources_marginal_ms_per_source"))
+    assert rc == 1 and "变慢但在噪声内" not in out
+    assert "| 否 | 变慢 |" in out
+    # 普通键老形状照旧:变慢 1.2x < 40.732 → 豁免退 0
+    before2 = [_doc([1.0] * 3, [1.0] * 3, "b")]
+    after2 = [_doc([1.2] * 3, [1.0] * 3, "a")]
+    rc, out = _run_compare(before2, after2,
+                           noise=_old_shape("warm_single_hit_ms"))
+    assert rc == 0 and "变慢但在噪声内" in out
+
+
+def test_compare_band_not_exempt_normal_key_with_zero_min():
+    # R3-2:普通键 min ≤ 0 时 _noise_summary 出 band(参考数),但
+    # compare 不豁免——带宽豁免只限名单键。
+    noise = _noise_doc(bench_query_speed._noise_summary({
+        "warm_single_hit_ms": [0.0, 0.7, 0.1, 0.7, 0.1]}))
+    assert "band" in noise["keys"]["warm_single_hit_ms"]
+    before = [_doc([1.0] * 3, [1.0] * 3, "b")]
+    after = [_doc([1.5] * 3, [1.0] * 3, "a")]  # 变慢 0.5 ≤ band 0.7
+    rc, out = _run_compare(before, after, noise=noise)
     assert rc == 1 and "变慢但在噪声内" not in out
