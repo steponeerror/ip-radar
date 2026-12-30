@@ -550,7 +550,9 @@ jobs:
             backend/requirements-dev.txt
             backend/constraints.txt
       - run: pip install -c constraints.txt -r requirements-dev.txt
-      # #2232:从 backend job 搬来,命令逐字未改(backend job 只剩 core 步,关键路径短约 214 秒)。本 job 已有 pip / rg / IP_RADAR_E2E_NETWORK。
+      # #2232:从 backend job 搬来,命令逐字未改(backend job 的两步 pytest 只剩 core 步,关键路径短约 214 秒)。本 job 已有 pip /
+      # IP_RADAR_E2E_NETWORK;这一步不用 rg 和 node(rg 只有 tests/ops 步用,装在本步之后)。行尾说的退法与 --durations 见 backend
+      # job core 步上方的 #1172 注释;退法 = 删命令末尾 -n auto --dist loadfile。
       - name: Tests — remaining suites whole-dir
         # -rs：skip 原因（含 #1920 镜像指纹守卫用例的完整 skip 理由：源、
         # 镜像文件、冻结/现读指纹、重冻命令）必须在 CI 日志可见（review-r2
