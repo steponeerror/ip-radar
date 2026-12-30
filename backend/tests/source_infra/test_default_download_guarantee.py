@@ -602,8 +602,8 @@ def _verdict_matches(exp: str | None, got: str | None,
 # 模块),conftest 汇总行已删;可见性改走两样天然成立的通道:
 # ① 本用例逐镜像文件一条,指纹变 / 缺席即 skip,skip 原因自带全部信息
 #   (哪个源、哪个镜像文件、冻结指纹对现读指纹、重冻命令原文),
-#   ``-rs`` / ``-ra`` 必打印(CI「Tests — remaining suites whole-dir」
-#   步已补 ``-ra``);
+#   ``-rs`` 必打印(CI `backend_toplevel` job「Tests — remaining suites
+#   whole-dir」步用 ``-rs`` 打印);
 # ② 样本表用例剔镜像派生样本时 warnings.warn(xdist 转发进 warnings
 #   summary)。缺件不判「变」:缺件 = 本机无镜像,镜像派生样本本就不建。
 _CG_NOTE = _json.loads(
