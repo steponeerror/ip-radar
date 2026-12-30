@@ -119,7 +119,7 @@ def test_stage_heartbeat_line_is_progress_and_kill_trace_logged(
 # sys.executable -c 假子进程;新进程首调必发,与生产子进程同状;keys / rev-index 两个探针另设间隔 0(#2232),每次调用都发)。
 
 # 一段真实 stage_keys 循环(3 行同键证据,带 malware_name → 反查索引
-# 会建):keys-spill / keys-sort / rev-harvest 三个调用点各发一行心跳。
+# 会建):keys-spill / keys-sort / rev-harvest 三个调用点都发心跳(keys-sort 逐桶,间隔 0 下每桶一行)。
 _KEYS_STAGE_PROBE = r"""
 import json, sys
 sys.path.insert(0, sys.argv[2])
@@ -151,7 +151,7 @@ class _FakeSrc:
         return [self._path]
 
     def harvest_keys(self):
-        # 单行:三个阶段各是一次(或首桶一次)调用;间隔已设 0(见
+        # 单行:三个阶段各是一次调用(keys-sort 是 256 次、每次都发);间隔已设 0(见
         # 模块加载后的 set_stage_heartbeat_interval(0)),每次调用都发。
         yield "evil.example", _Ev({"classification_type": "c2-server",
                                    "verdict": "malicious",
