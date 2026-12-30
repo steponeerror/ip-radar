@@ -6,16 +6,19 @@
 IPv6 各抽地址、逐启用源 query 分类,按「非富化源命中数」分成三格存一个
 JSON;计时(`run` 子命令)归 T02,T02 会往这个文件里加 `run`。
 
-三格规则(待裁点 R2 的(甲)口径,设计稿 §10 原文的「未命中 = 0 个源有
-证据」在本地数据上分不开——随机公网 IPv4 个个命中 4–5 个富化源,见任务
-书 §4.1):按非富化源命中数 n_sparse 分,0 → miss、1–2 → few、≥3 → many。
-富化名单 = 设计稿 §3.1 的 8 个封闭名字(模块常数 DENSE_NAMES,裁决 R1);
-样本同时存 n_all / n_dense / n_sparse,以后换分格规则不用重抽。
+三格规则(待裁点 R2 的(甲)口径,设计稿 §10 原文的「未命中 = 没有
+任何源持有证据」在本地数据上分不开——随机公网 IPv4 个个命中 4–5 个富化
+源,见任务书 §4.1):按非富化源命中数 n_sparse 分,0 → miss、1–2 → few、
+≥3 → many。富化名单 = 设计稿 §3.1 的 8 个封闭名字(模块常数
+DENSE_NAMES,裁决 R1)。每格上限 --n-hit:miss 由 --n-miss 定、全量保留,
+few / many 每格截到 n_hit(cells_hist 仍全量计数,证据不丢);已入格的
+样本同时存 n_all / n_dense / n_sparse,换分格规则不用重新分类。
 
 输出 schema `bench-family-baseline-samples-v1`:{schema, seed, git_head,
 epochs, epochs_md5, dense_names, cell_rule, families};每族 = miss / few /
 many 三个样本列表 + classified(random / candidates / query_errors 计数)+
-cells_hist(n_sparse 直方图 0..4、5+)+ short(每格凑够 null,不够写明)。
+cells_hist(n_sparse 直方图 0..4、5+)+ short(few / many 凑够 null,
+不够写明;miss 由 --n-miss 定、恒够,不设 short)。
 
 确定性:同数据同种子 → 两份文件逐字节相同。随机数只用一个
 random.Random(seed);源遍历一律按源名字母序;不依赖 PYTHONHASHSEED。
@@ -172,26 +175,33 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
         errors: list[str] = []
 
         def _record(sample: dict) -> None:
-            cells[cell_of(sample["n_sparse"])].append(sample)
+            cell = cell_of(sample["n_sparse"])
             hist[_hist_bucket(sample["n_sparse"])] += 1
+            # 每格上限 n_hit:miss 由 n-miss 定全量保留,few/many 截断;
+            # hist 不截,证据不丢(评审 P1)
+            if cell == "miss" or len(cells[cell]) < n_hit:
+                cells[cell].append(sample)
 
         for ip in random_ips:
             _record(classify(registry, ip, errors))
         n_random = len(random_ips)
         candidates = scan_candidate_ips(registry, fam)[:n_candidates]
+        n_cand_classified = 0
         for ip in candidates:
             if len(cells["few"]) >= n_hit and len(cells["many"]) >= n_hit:
                 break
+            n_cand_classified += 1
             _record(classify(registry, ip, errors))
         short = {"miss": None, "few": None, "many": None}
         for cellname in ("few", "many"):
             got = len(cells[cellname])
             if got < n_hit:
-                short[cellname] = (f"候选 {n_candidates} 个用完,"
+                short[cellname] = (f"候选 {len(candidates)} 个用完,"
                                    f"只凑到 {got}/{n_hit}")
         fam_docs[fam] = {
             "miss": cells["miss"], "few": cells["few"], "many": cells["many"],
-            "classified": {"random": n_random, "candidates": len(candidates),
+            "classified": {"random": n_random,
+                           "candidates": n_cand_classified,
                            "query_errors": len(errors)},
             "cells_hist": hist, "short": short}
         extra = f" (classified random={n_random} candidates={len(candidates)})"
@@ -206,18 +216,20 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
            "epochs": epochs, "epochs_md5": epochs_md5,
            "dense_names": sorted(DENSE_NAMES), "cell_rule": CELL_RULE,
            "families": fam_docs}
+    # 先自证再落盘:不过就不写,免得脏样本留在 --out 上(T02/T03 拿去用
+    # 不知道是脏的;评审 P2)。删除也要计(评审 OCR-4)
+    after = _dir_fingerprint(data)
+    writes_seen = (len(set(before) - set(after))
+                   + sum(1 for k, v in after.items() if before.get(k) != v))
+    print(f"bench-family-baseline: sample writes_seen={writes_seen}")
+    if writes_seen:
+        print("自证不过:数据目录有文件在跑期间被写入或删除,不许迁就",
+              file=sys.stderr)
+        return 1
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
     tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
     os.replace(tmp, out)
-
-    after = _dir_fingerprint(data)
-    writes_seen = sum(1 for k, v in after.items() if before.get(k) != v)
-    print(f"bench-family-baseline: sample writes_seen={writes_seen}")
-    if writes_seen:
-        print("自证不过:数据目录有文件在跑期间被写入,不许迁就",
-              file=sys.stderr)
-        return 1
     print(f"bench-family-baseline: sample done families={','.join(families)} "
           f"seed={seed} out={out}")
     return 0

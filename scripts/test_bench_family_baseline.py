@@ -138,6 +138,56 @@ def test_short_is_reported(tmp_path, monkeypatch):
     assert doc["families"]["ipv4"]["many"] == []
 
 
+# ── 4b. 每格上限:候选 5 个全落 many、n-hit=2 → many 截到 2,且
+#    classified.candidates 记实际分类数(不是候选池大小) ─────────────
+
+def test_n_hit_caps_cells_and_classified_counts_real(tmp_path, monkeypatch):
+    dense = sorted(fb.DENSE_NAMES)
+    reg = _Reg([_Src(dense[0]), _Src(dense[1]),
+                _Src("s1", hits=["8.8.8.8"]),
+                _Src("s2", hits=["8.8.8.8"]),
+                _Src("s3", hits=["8.8.8.8"])])
+    monkeypatch.setattr(fb.bqs, "sample_random_ips", lambda rng, n=300: [])
+    monkeypatch.setattr(fb.be, "sample_random_v6", lambda rng, n: [])
+    monkeypatch.setattr(fb, "scan_candidate_ips",
+                        lambda registry, family, per_source=200,
+                        cap_scan=200000: ["8.8.8.8"] * 5)
+    rc, _, out = _run(tmp_path, reg, families="ipv4", n_hit=2,
+                      name="cap.json")
+    assert rc == 0
+    doc = json.loads(out.read_text())
+    f = doc["families"]["ipv4"]
+    assert len(f["many"]) == 2 and f["few"] == []
+    # many 满后不再入列,但 few 还没凑够 → 剩下 3 个仍逐个分类去找 few,
+    # 实际分类数 = 5(旧代码 many 会堆到 5,且无截断)
+    assert f["classified"]["candidates"] == 5
+    assert isinstance(f["short"]["few"], str) and "5" in f["short"]["few"]
+    assert f["short"]["many"] is None
+
+
+# ── 4c. 确定性:真随机函数,同种子逐字节相同、换种子 miss 首个不同 ──
+
+def test_same_seed_byte_identical_and_seed_changes_sample(tmp_path,
+                                                          monkeypatch):
+    dense = sorted(fb.DENSE_NAMES)
+    reg = _Reg([_Src(dense[0]), _Src(dense[1]), _Src("s1", hits=["9.9.9.9"])])
+    monkeypatch.setattr(fb, "scan_candidate_ips",
+                        lambda registry, family, per_source=200,
+                        cap_scan=200000: [])
+    rc1, _, out1 = _run(tmp_path, reg, families="ipv4", n_miss=20, seed=7,
+                        name="s7.json")
+    rc2, _, out2 = _run(tmp_path, reg, families="ipv4", n_miss=20, seed=7,
+                        name="s7b.json")
+    assert rc1 == 0 and rc2 == 0
+    assert out1.read_bytes() == out2.read_bytes()
+    rc3, _, out3 = _run(tmp_path, reg, families="ipv4", n_miss=20, seed=8,
+                        name="s8.json")
+    assert rc3 == 0
+    m7 = json.loads(out1.read_text())["families"]["ipv4"]["miss"]
+    m8 = json.loads(out3.read_text())["families"]["ipv4"]["miss"]
+    assert m7[0]["key"] != m8[0]["key"]
+
+
 # ── 5. 只读自证:中途写数据目录 → 退 1 ───────────────────────────
 
 def test_writes_seen_guard(tmp_path, monkeypatch):
@@ -165,3 +215,34 @@ def test_writes_seen_guard(tmp_path, monkeypatch):
                            seed=1, out=tmp_path / "d.json", registry=reg)
     assert rc == 1
     assert "writes_seen=1" in buf.getvalue()
+    # 自证不过时样本文件不落盘
+    assert not (tmp_path / "d.json").exists()
+
+
+# ── 5b. 只读自证:中途删数据目录文件 → 也退 1 ─────────────────────
+
+def test_writes_seen_counts_deletions(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "seed.bin").write_text("x")
+    reg = _Reg([_Src("s1")])
+    monkeypatch.setattr(fb.bqs, "sample_random_ips",
+                        lambda rng, n=300: ["1.2.3.4"] * n)
+    monkeypatch.setattr(fb, "scan_candidate_ips",
+                        lambda registry, family, per_source=200,
+                        cap_scan=200000: [])
+    orig = fb.classify
+
+    def sneaky(registry, ip, errors=None):
+        result = orig(registry, ip, errors)
+        (data / "seed.bin").unlink(missing_ok=True)
+        return result
+
+    monkeypatch.setattr(fb, "classify", sneaky)
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fb.cmd_sample(data, "ipv4", n_miss=3, n_hit=1, n_candidates=5,
+                           seed=1, out=tmp_path / "e.json", registry=reg)
+    assert rc == 1
+    assert "writes_seen=1" in buf.getvalue()
+    assert not (tmp_path / "e.json").exists()
