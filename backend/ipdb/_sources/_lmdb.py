@@ -1993,13 +1993,27 @@ _STAGE_HEARTBEAT_INTERVAL_S = 30.0
 _LAST_STAGE_HEARTBEAT = 0.0
 
 
+def set_stage_heartbeat_interval(seconds: float) -> float:
+    """只给测试用:设 heartbeat_stage 缺省的节流间隔(秒),返回上一个值。
+
+    缺省 30 秒(#1987)。生产路径没有调用方:接线测试的探针脚本在独立
+    子进程里设 0,省掉「sink 里睡 31 秒把窗推过去」(#2232)。与
+    set_stage_sink 同一类公共缝(#658 PR3a):测试不走 setattr 私名
+    (私名补丁计数闸只许降不许升)。_hashretention/_store.py 的
+    _progress_checkpoint 调用时读同一个常量,所以两处节流一起变。"""
+    global _STAGE_HEARTBEAT_INTERVAL_S
+    prev = _STAGE_HEARTBEAT_INTERVAL_S
+    _STAGE_HEARTBEAT_INTERVAL_S = seconds
+    return prev
+
+
 def heartbeat_stage(name: str, rows: int, *,
                     interval_s: "float | None" = None) -> None:
     """#1987:重建静默长段的时间节流心跳——缺省 ≥30 秒至多一行,经
     set_stage_sink 注册的出口发 STAGE 行;无 sink = no-op。
     interval_s 是只给测试用的参数缝(缺省 None = 模块常量 30 秒;先例
     #1865 stage_keys 的 sort_key 缝:不走 setattr,私名补丁计数闸只许
-    降不许升)。"""
+    降不许升)。改缺省值用 set_stage_heartbeat_interval。"""
     if _STAGE_SINK is None:
         return
     global _LAST_STAGE_HEARTBEAT

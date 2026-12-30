@@ -26,13 +26,14 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:pytest 收 55 个 .py,dist_gates 的 node --test 收 5 个 .mjs(60)
+## 测试:pytest 收 55 个 .py,dist_gates 的 node --test 收 5 个 .mjs(61)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
 - `test_audit_sample_vs_ingest.py` — audit_sample_vs_ingest 的测试
 - `test_backup_rehearsal.py` — backup_rehearsal 的测试
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
+- `test_bench_family_baseline.py` — bench_family_baseline sample 的行为钉子测试(#2220:三格分格 / short / 自证)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
@@ -93,7 +94,7 @@
 - `test_verify_deploy.py` — verify_deploy 的测试
 - `test_worktree_prep.py` — worktree-prep / worktree_init 的测试
 
-## 工具:活的小管线与运维脚本(57)
+## 工具:活的小管线与运维脚本(58)
 
 - `_browser.py` — Playwright 浏览器垫层(截图与取证家族的共享 import;ci.yml 里仅注释提到)
 - `audit_sample_vs_ingest.py` — 抽样与入库对账
@@ -101,6 +102,7 @@
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
 - `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
+- `bench_family_baseline.py` — 五族基线量具第一步:IP 两族三格样本(#2220 sample;run 子命令归 T02)
 - `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
