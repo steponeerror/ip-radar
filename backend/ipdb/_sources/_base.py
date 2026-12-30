@@ -5,6 +5,7 @@ IpListSource = B 家族(parse_raw/get_insert_data),_source_base.Source =
 A 家族(download/harvest/normalize),各自覆写自家基类,底座不含取数路径。
 """
 import logging
+import struct
 import time
 import urllib.request
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from urllib.parse import urlparse
 import lmdb
 
 from .._types import SourceHealth
+from . import _flatarray
 from . import _freshness
 from ._download import CancelToken, redact_url, warn_if_redirected
 # #497 第一张:重试判据与退避收口共享件(_http_get 原 #248 时代的独立
@@ -341,6 +343,11 @@ class SourceBase:
     # 内容或顺序 = 行值语义变 = 必须升 HARVEST_REV(ADR 0009 机制,
     # 旧纪元自动重建一次迁完)。
     derivable_fields: "tuple[str, ...]" = ()
+    # 扁平读开关(#2195 N2 原型,设计稿 §4.2 画法一):勾 "v4" = 该源富化
+    # v4 查询经 _flatarray.FlatReader(派生件,LMDB 纪元不动)。ptr 不同
+    # 纪元 / 目录缺件 / 嵌套库一律退 LMDB,FlatReader 是纯优化件;v6
+    # 恒 LMDB。缺省 () = 全部源零变化。
+    flat_array: "tuple[str, ...]" = ()
     # 重建写法选择(#658 PR3b;#1978 起第三个值):"legacy"(缺省)=
     # LegacyWriteMode(writemap 随机插入);"batched" = BatchedWriteMode
     # (no-writemap、有序输入走 put(append=True));"legacy_synced" =
@@ -571,6 +578,11 @@ class SourceBase:
         # 面);旧名字 _reader/_reader6 是只读兼容属性(#645),内存里
         # 不再存在「半对」状态。
         self._pair4: tuple[object, bool] = (None, False)
+        # 扁平读槽(#2195 N2):FlatReader 或 None;写点 = _load_body(载
+        # 入与重开)、commit_dual_family 的 v4 提交回调(先清后接)、
+        # query() 的读失败丢弃与纪元亡/重开分支——与 _pair4 同步刷新
+        # (ptr 同纪元才非 None)。
+        self._flat4: object | None = None
         self._count: int = 0
         self._covered_ips: int = 0
         self._loaded_at: float = 0.0
@@ -752,6 +764,7 @@ class SourceBase:
         cleanup_stale(self._lmdb_base)
         epoch = read_ptr(self._lmdb_base)
         if epoch is None:
+            self._flat4 = None                 # 扁平件随主库同态(#2195 N2)
             self._set_reader4(None, False)
             self._load_v6_side()                  # v6 状态照常解析(v4 缺 ≠ v6 缺)
             return 0
@@ -760,7 +773,20 @@ class SourceBase:
         disjoint = read_disjoint_flag(self._lmdb_base, epoch)
         env = open_env_read(
             self._lmdb_base.parent / f"{self._lmdb_base.name}.{epoch}")
+        # 评审 P0-2(#2195 N2):写槽前先清扁平槽——build 派生与 LMDB
+        # 提交之间隔着下一次 load(),这段窗口里旧扁平件答旧纪元;置 None
+        # 后接上,避免「新 LMDB 纪元配旧扁平件」。
+        self._flat4 = None
         self._set_reader4(env, disjoint)
+        # 扁平读槽(#2195 N2):ptr 同纪元才拿 FlatReader,否则 None。
+        # open_reader 不抛 OSError/ValueError/KeyError(缺件/坏件/缺行记
+        # warning 返 None)。
+        self._flat4 = (_flatarray.open_reader(self._lmdb_base,
+                                              source_name=self.name)
+                       if "v4" in self.flat_array else None)
+        if self._flat4 is not None:
+            logger.info("flat reader active source=%s family=v4 epoch=%d",
+                        self.name, epoch)
         cp, vp = count_path(self._lmdb_base), cov_path(self._lmdb_base)
         self._count = int(cp.read_text().strip()) if cp.exists() else 0
         # cov 只读,缺失则 0,不触发 harvest(rebuild 负责)
@@ -847,6 +873,22 @@ class SourceBase:
         if r is None:
             return {}
         ip_int = ip_to_int(ip)
+        # 扁平读(#2195 N2,纯优化件):槽非 None = ptr 同纪元,查扁平。
+        # 命中/未命中(含 miss→{})直接走 _shape_result 返回,输出与
+        # LMDB 路逐字节同源(build 存的就是 _read_hit 的结果);扁平件
+        # 读不动(OSError/ValueError/struct.error)记 warning、清槽退
+        # LMDB 路——清槽 = 只告警一次,后续查询直接走 LMDB,不再每次
+        # 踩同一个坏件(评审 P0-2/P2-2;mmap.error 本就是 OSError 别名)。
+        flat = self._flat4
+        if flat is not None:
+            try:
+                result = flat.lookup(ip_int)
+            except (OSError, ValueError, struct.error):
+                self._flat4 = None
+                logger.warning("flat read failed for %s, falling back to "
+                               "LMDB", self.name, exc_info=True)
+            else:
+                return self._shape_result(result, ip_version=4)
         try:
             result = lookup(r, ip_int, disjoint=d,
                             derivable_fields=self.derivable_fields)
@@ -870,9 +912,15 @@ class SourceBase:
                 # 相同(_reader=None、_disjoint 不动)——写 (None, 槽里
                 # 现在的 flag),一次写槽。
                 _, cur_d = self._pair4
+                self._flat4 = None            # 扁平件随纪元同亡(#2195 N2)
                 self._set_reader4(None, cur_d)
                 return {}
+            self._flat4 = None                # 评审 P0-2:重开先清扁平槽
             self._set_reader4(new_env, new_flag)
+            # 扁平槽随重开同刷(#2195 N2):新纪元若已派生扁平件则接上。
+            self._flat4 = (_flatarray.open_reader(self._lmdb_base,
+                                                  source_name=self.name)
+                           if "v4" in self.flat_array else None)
             result = lookup(new_env, ip_int, disjoint=new_flag,
                             derivable_fields=self.derivable_fields)
         return self._shape_result(result, ip_version=4)

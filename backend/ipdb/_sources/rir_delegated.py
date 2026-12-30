@@ -120,6 +120,7 @@ def _count_ipv4_rows(text: str) -> int:
 
 
 class RirDelegatedSource(Source):
+    # flat_array 启用须经所有者裁决(rulings-2026-12-30-1021.md Q4)。
     name = "rir_delegated"
     # #1622 数据许可声明(注册局 delegated-extended 使用姿态见 docs/adr/0026;各 RIR 条款不一故用 LicenseRef)
     data_license = "LicenseRef-RIR-Whois-Terms"

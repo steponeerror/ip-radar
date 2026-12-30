@@ -27,6 +27,7 @@ _MIN_NODE_COUNT = 3_000_000
 
 
 class GeoLiteCitySource(Source):
+    # flat_array 启用须经所有者裁决(rulings-2026-12-30-1021.md Q4)。
     name = "geolite_city"
     # #1622 数据许可声明(模块头注「GeoLite2 EULA / CC BY 4.0, rehosted by P3TERX」——现行 GeoLite2 走 EULA;两说法并存,待所有者终裁)
     data_license = "LicenseRef-MaxMind-GeoLite2-EULA"

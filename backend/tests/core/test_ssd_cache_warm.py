@@ -495,7 +495,8 @@ def test_source_warm_files_are_that_sources_v4_data(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_DISK_CACHE_TIER", "1")
     src = _make_source(tmp_path, "cn_isp", with_ptr=True, epoch=9)
     warmed = []
-    monkeypatch.setattr(warm, "warm_files", lambda paths: warmed.extend(paths))
+    monkeypatch.setattr(warm, "warm_files",
+                        lambda paths, **k: warmed.extend(paths))
     import ipdb._registry as registry
     monkeypatch.setattr(registry, "enabled_sources", lambda: [src])
     warm._round_names(["cn_isp"])
@@ -662,7 +663,7 @@ class _ReadCounter:
         self.lock = threading.Lock()
         self.count = 0
 
-    def __call__(self, paths):
+    def __call__(self, paths, **k):
         with self.lock:
             self.count += 1
 

@@ -73,6 +73,7 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 
 class DbIpCitySource(Source):
+    # flat_array 启用须经所有者裁决(rulings-2026-12-30-1021.md Q4)。
     name = "dbip_city"
     # #1622 数据许可声明(db-ip.com Lite 月度 dump(CC BY 4.0;模块头注))
     data_license = "CC-BY-4.0"
