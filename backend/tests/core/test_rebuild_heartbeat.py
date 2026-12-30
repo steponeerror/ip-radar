@@ -116,7 +116,7 @@ def test_stage_heartbeat_line_is_progress_and_kill_trace_logged(
 # 进程级状态且调用点不收 interval_s(生产 30 秒),同一 pytest 进程里
 # 第二处接线会被第一处的节流吞掉 → 每条测试在独立子进程里跑一小段
 # 真实循环,注册 sink 收集心跳行(先例:test_rebuild_subprocess 的
-# sys.executable -c 假子进程;新进程首调必发,与生产子进程同状)。
+# sys.executable -c 假子进程;新进程首调必发,与生产子进程同状;keys / rev-index 两个探针另设间隔 0(#2232),每次调用都发)。
 
 # 一段真实 stage_keys 循环(3 行同键证据,带 malware_name → 反查索引
 # 会建):keys-spill / keys-sort / rev-harvest 三个调用点各发一行心跳。
@@ -235,8 +235,9 @@ def _run_stage_probe(probe_script: str, tmp_path) -> list:
 
 
 def _assert_stage_line(seen: list, stage: str, total: int) -> None:
-    # 调用点在循环里时首行心跳带的是当时的累计行数(节流 30 秒内只发
-    # 一行;keys-sort 首桶可能还是 0 行),不一定是循环总数;只钉阶段名
+    # 调用点在循环里时首行心跳带的是当时的累计行数(间隔 0 的探针每
+    # 个调用点都发,循环内首行带的是当时的累计行数;keys-sort 首桶可
+    # 能还是 0 行),不一定是循环总数;只钉阶段名
     # 与行数在合理范围。
     hits = [s for s in seen if s.split(" ", 1)[0] == stage]
     assert hits, f"stage {stage} never fired; sink saw {seen}"
