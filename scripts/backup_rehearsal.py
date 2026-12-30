@@ -71,6 +71,10 @@ def families(data_dir: Path) -> list[dict]:
     同,不合用一个布尔)。"""
     out = []
     for ptr in sorted(data_dir.rglob("*.lmdb.ptr")):
+        # 扁平读派生件的 ptr(#2195 N2)名字是 `<base>.lmdb.flat.ptr`,
+        # 不匹配 `*.lmdb.ptr`(尾段是 .flat.ptr),天然不进备份口径
+        # (评审 P1-7:原写了一个 continue 分支,前提不成立,删);
+        # 扁平文件可随时由 build 重生,丢了不丢证据。
         base = ptr.parent / ptr.name[:-len(".ptr")]
         out.append({
             "base": base,

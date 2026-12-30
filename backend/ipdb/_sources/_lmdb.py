@@ -936,14 +936,56 @@ def env_dir(base: Path, epoch: int) -> Path:
     return base.parent / f"{base.name}.{epoch}"
 
 
-def read_ptr(base: Path) -> int | None:
-    p = ptr_path(base)
-    if not p.exists():
-        return None
+# P2 原型(伞票 #2195):ptr 文件按 stat 签名缓存。热路径上每个查询要读
+# 若干次 ptr(段表 / 键库 / retention),py-spy 占热态 IP 约 9%、键约 48%。
+# 生产里 ptr 切换永远走 _write_staged 的 os.replace(新 inode,签名必变),
+# 所以签名没变 = 内容没变。数据目录在 mtime 精度粗于 1 秒的文件系统(FAT、
+# 部分网络盘)上不适用。「新鲜文件不缓存」(mtime 距现在不到 _PTR_FRESH_NS)
+# 是给测试里的就地 write_text 重写留的:刚写的文件每次真读、不进缓存;
+# 缓存条目只可能在文件放过 20 ms 之后建立,之后的任何改写都会刷 mtime、
+# 签名必变。线程安全:dict 的 get / set 在 GIL 下原子,最坏多读一次文件。
+_PTR_CACHE: "dict[str, tuple]" = {}      # str(path) -> (st_ino, st_mtime_ns, st_size, value)
+_PTR_FRESH_NS = 20_000_000               # 20 ms
+_PTR_CACHE_MAX = 4096
+_PTR_IGNORED_ERRNOS = (2, 20, 9, 40)     # ENOENT / ENOTDIR / EBADF / ELOOP:照 pathlib._IGNORED_ERRNOS
+
+
+def _read_ptr_from_disk(p: Path) -> int | None:
     try:
         return int(p.read_text().strip())
     except (ValueError, OSError):     # exists→read 竞态: FileNotFound/Permission 不炸整批
         return None
+
+
+def read_ptr(base: Path, *, _reader=None) -> int | None:
+    # _reader:只给测试用的参数缝(#557 私名 patch 基线不许升),缺省 None
+    # = 生产行为不变,走 _read_ptr_from_disk。
+    p = ptr_path(base)
+    if _reader is None:
+        _reader = _read_ptr_from_disk
+    try:
+        st = os.stat(p)
+    except OSError as e:
+        # 不存在的判据照抄 pathlib 的 _IGNORED_ERRNOS:这些回 None(同旧
+        # Path.exists() 语义);其他 OSError(例如 EACCES)照旧往外抛。
+        if getattr(e, "errno", None) in _PTR_IGNORED_ERRNOS:
+            return None
+        raise
+    key = str(p)
+    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    hit = _PTR_CACHE.get(key)
+    if hit is not None and hit[:3] == sig:
+        return hit[3]
+    value = _reader(p)
+    # OCR-2199-1:None 不入缓存——瞬时读失败(EMFILE/EIO 等)若按签名
+    # 钉死 None,故障解除后同一签名下永远读到 None,源被当成「未建库」。
+    # 生产里 ptr 一定是合法整数,文件缺失已在 stat 处短路回 None,None
+    # 进缓存没有性能价值,只剩把瞬时故障钉死的风险。
+    if value is not None and time.time_ns() - st.st_mtime_ns >= _PTR_FRESH_NS:
+        if len(_PTR_CACHE) >= _PTR_CACHE_MAX:
+            _PTR_CACHE.clear()
+        _PTR_CACHE[key] = (*sig, value)
+    return value
 
 
 def active_v4_data_files(sources) -> list[tuple[Path, int]]:
@@ -1256,6 +1298,14 @@ def cleanup_stale(base: Path) -> None:
             epoch = int(parts[0])
             if live is not None and epoch != live:
                 shutil.rmtree(child, ignore_errors=True)
+            continue
+        if (len(parts) == 2 and parts[0] == "flat" and parts[1].isdigit()
+                and live is not None and int(parts[1]) != live):
+            # 扁平读派生件旧纪元(#2195 N2,评审 P0-1):与主库纪元分支同
+            # 判,并进本已存在的 children 扫描,不给未勾选源加任何额外
+            # 系统调用;扁平暂存 <base>.flat.<n>.new.<pid> 由上方
+            # .new.<pid> 探活分支同律处理(名字同前缀族),不再单扫一遍。
+            shutil.rmtree(child, ignore_errors=True)
     # #1939:_write_staged 在换名前进程被杀(SIGKILL/OOM,异常路径的
     # 自清管不到)会留下 `<sidecar>.new.<pid>` 文件。按同一形制补扫:
     # 只认普通文件、名字全匹配 `*.new.<纯数字>`(后缀必须整段纯数字,
@@ -3086,10 +3136,21 @@ def commit_dual_family(owner, records, *,
     # rebuild_write_mode / records_sorted 同一读法;I-P2 只接线,I-P3 起
     # 写库循环消费)。
     derivable_fields = tuple(getattr(owner, "derivable_fields", ()) or ())
+    # 评审 P0-3(r2,#2195 N2):勾选源把清扁平槽并进 v4 提交回调,与换槽
+    # 同栈——LMDB 槽切到新纪元那一刻 _flat4 就得是 None,不许等
+    # rebuild_dual_family 返回才清(中间窗口 = v4 提交尾余段 + 整条 v6
+    # 腿提交,旧纪元扁平件照常答查询);v6 腿弃提交时异常穿出,回调已
+    # 清槽不留旧读槽。未勾选源照旧直传。
+    if "v4" in getattr(owner, "flat_array", ()):
+        def on_commit4(env, disjoint):
+            owner._flat4 = None
+            owner._set_reader4(env, disjoint)
+    else:
+        on_commit4 = owner._set_reader4
     auto4, auto6 = cov4 is Auto, cov6 is Auto
     n4, n6 = rebuild_dual_family(
         records, owner._lmdb_base, owner._lmdb6_base,
-        on_commit4=owner._set_reader4, on_commit6=owner._set_reader6,
+        on_commit4=on_commit4, on_commit6=owner._set_reader6,
         covered4=cov4, covered6=cov6,
         covered_setter4=(lambda v: setattr(owner, "_covered_ips", v))
         if auto4 else None,
@@ -3105,6 +3166,33 @@ def commit_dual_family(owner, records, *,
         raw=owner._path,      # 族级增量:raw 已收敛的族跳过(两基类契约 _path=原始数据)
         raw_files=owner._data_files,   # #675:目录型源清单钩子,目录签名之尺
         raw_sig0=raw_sig0)             # 返工必改 1:源侧读前预取签名透传
+    # 扁平件派生(#2195 N2,设计稿 §4.2 画法一):勾选 flat_array 的源在
+    # LMDB 纪元换 ptr 之后流式派生一份只读扁平目录(读侧纯优化件)。
+    # 失败只告警不抛:commit 的返回值与 LMDB 状态不受影响,扁平件缺失
+    # = 读侧退 LMDB(ptr_matches 同纪元才接)。v6/嵌套库 build 内拒建。
+    if "v4" in getattr(owner, "flat_array", ()):
+        from . import _flatarray
+        # 评审 P0-2(#2195 N2):先清旧扁平槽再 build——build 期间与失败
+        # 后读槽都是 None(一律退 LMDB),不许旧纪元扁平件答新纪元查询;
+        # open_reader 只在同纪元四件齐时才返 reader,不会把旧件接上。
+        owner._flat4 = None
+        try:
+            _flatarray.build(owner._lmdb_base,
+                             source_name=getattr(owner, "name", None),
+                             derivable_fields=derivable_fields)
+            # 同纪元新件就位,读槽热接上(rebuild 不走 _load_body,
+            # 不重接要等下一次 load 才用扁平读)。
+            owner._flat4 = _flatarray.open_reader(
+                owner._lmdb_base, source_name=getattr(owner, "name", None))
+            if owner._flat4 is not None:
+                logger.info(
+                    "flat reader active source=%s family=v4 epoch=%s",
+                    getattr(owner, "name", None),
+                    _flatarray.read_flat_ptr(owner._lmdb_base))
+        except Exception:
+            logger.warning("commit_dual_family %s: flat array build failed "
+                           "(LMDB commit unaffected)",
+                           getattr(owner, "name", None), exc_info=True)
     owner._count = n4
     owner._count6 = n6
     if not auto4:
@@ -3147,13 +3235,20 @@ def backfill_disjoint(data_dir: Path) -> None:
     #1192(#990 第二条终审):键库目录(`*.strkeys.lmdb.*`)也被上面的
     glob 吃进来——键是摘要、值是 JSON,detect_disjoint 的 _end_int 会
     ValueError 崩掉整个 backfill(2026-12-16 实测),base 名带 .strkeys.
-    的跳过(与 scripts/materialize_source.sh 同票修的族清单同口径)。"""
+    的跳过(与 scripts/materialize_source.sh 同票修的族清单同口径)。
+    评审 P2(r2,#2195 N2):`x.lmdb.flat.<n>` 同样被 glob 吃成 base
+    `x.lmdb.flat`,`.flat.ptr` 在时拿着纪元号去 open_env_read 一个没
+    有 data.mdb 的目录,整个 backfill 抛错(与 .strkeys. 同形)——base
+    名带 .flat. 的也跳过。"""
     bases = sorted({Path(str(p).rsplit(".", 1)[0])
                     for p in data_dir.glob("*.lmdb.*") if p.is_dir()
                     if not p.name.endswith(".new") and ".new." not in p.name})
     for base in bases:
         if ".strkeys." in base.name:
             print(f"{base.name}: skipped-strkeys")
+            continue
+        if ".flat." in base.name or base.name.endswith(".flat"):
+            print(f"{base.name}: skipped-flat")
             continue
         epoch = read_ptr(base)
         if epoch is None:
