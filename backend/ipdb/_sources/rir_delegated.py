@@ -120,11 +120,7 @@ def _count_ipv4_rows(text: str) -> int:
 
 
 class RirDelegatedSource(Source):
-    # 扁平读原型(#2195 N2)代码已合、按 2026-12-30 裁决(docs/reports/
-    # 2026-12-29-scale-1000/rulings-2026-12-30-1021.md Q4=(a))暂不勾选:
-    # 冷查真实收益须在服务器机械盘上量到才启用。勾选 = 加
-    # `flat_array = ("v4",)` 属性,勾选源每次 LMDB 纪元换 ptr 后自动派生
-    # 扁平件并改读它(ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
+    # flat_array 启用须经所有者裁决(rulings-2026-12-30-1021.md Q4)。
     name = "rir_delegated"
     # #1622 数据许可声明(注册局 delegated-extended 使用姿态见 docs/adr/0026;各 RIR 条款不一故用 LicenseRef)
     data_license = "LicenseRef-RIR-Whois-Terms"

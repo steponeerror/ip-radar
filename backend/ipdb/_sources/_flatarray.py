@@ -330,6 +330,24 @@ class FlatReader:
 # __main__:build --source / stat(服务器段与验收用)
 
 
+def _source_by_name(name: str, data_dir_arg: str | None = None):
+    # R5-1(review-2208-r5):build 按名字取源,不按 flat_array 勾选过滤——
+    # 去勾选后量具的唯一文档入口不能自废。未勾选源只许带 --out(见 main)。
+    from ipdb import _registry
+    if data_dir_arg:
+        sources = _registry.discover_sources(Path(data_dir_arg))
+        disabled = _registry.disabled_names()
+    else:
+        sources = _registry.enabled_sources()
+        disabled = ()
+    for s in sources:
+        if s.name in disabled:
+            continue
+        if s.name == name:
+            return s
+    return None
+
+
 def _iter_flat_sources(data_dir_arg: str | None = None):
     # import 期单例的源对象是按导入时的 data_dir 建的(#555 生产只在
     # import 期调一次);CLI 用 --data 时必须重跑 discover_sources,
@@ -365,17 +383,22 @@ def main(argv=None) -> int:
     if args.data:
         os.environ["IP_RADAR_DATA_DIR"] = str(args.data)
     if args.cmd == "build":
-        for s in _iter_flat_sources(args.data):
-            if s.name == args.source:
-                d = build(s._lmdb_base, source_name=s.name,
-                          derivable_fields=tuple(
-                              getattr(s, "derivable_fields", ()) or ()),
-                          out=Path(args.out) if args.out else None)
-                print(f"BUILD {s.name} -> {d}")
-                return 0 if d is not None else 3
-        print(f"BUILD {args.source}: no such flat-enabled source",
-              file=sys.stderr)
-        return 2
+        s = _source_by_name(args.source, args.data)
+        if s is None:
+            print(f"BUILD {args.source}: no such source", file=sys.stderr)
+            return 2
+        if "v4" not in getattr(s, "flat_array", ()) and not args.out:
+            # R5-1:未勾选源只许落盘到外部位(--out),不写 .flat.ptr、
+            # 不动数据卷(build(out=) 本就不写 ptr)。
+            print(f"BUILD {args.source}: 未勾选源只允许带 --out "
+                  "(不写 .flat.ptr、不动数据卷)", file=sys.stderr)
+            return 2
+        d = build(s._lmdb_base, source_name=s.name,
+                  derivable_fields=tuple(
+                      getattr(s, "derivable_fields", ()) or ()),
+                  out=Path(args.out) if args.out else None)
+        print(f"BUILD {s.name} -> {d}")
+        return 0 if d is not None else 3
     total = 0
     n = 0
     resident = 0

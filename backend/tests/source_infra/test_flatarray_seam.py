@@ -316,3 +316,66 @@ def test_production_sources_not_opted_in():
             f"{cls.__name__} 带了 flat_array;启用须经所有者裁决 "
             "(rulings-2026-12-30-1021.md Q4)"
         )
+    # 全量钉(review-2208-r5 R5-4):遍历 ipdb._sources 全部模块,断言
+    # 除 SourceBase 外没有任何类的 __dict__ 带 flat_array——堵「第四个
+    # 源加属性」「子类继承后注册」两个绕过口子(实例赋值不追:现在没有
+    # 实例,追它要实例化全部源)。pkgutil.iter_modules 是标准库;源发现
+    # (discover_sources)按 data_dir 文件走,不适用这里,故不复用。
+    import pkgutil
+    import ipdb._sources as pkg
+    for m in pkgutil.iter_modules(pkg.__path__):
+        mod = importlib.import_module(f"ipdb._sources.{m.name}")
+        for obj in vars(mod).values():
+            if (isinstance(obj, type) and obj.__name__ != "SourceBase"
+                    and "flat_array" in obj.__dict__):
+                raise AssertionError(
+                    f"{obj.__name__} 在 __dict__ 带 flat_array;"
+                    "启用须经所有者裁决 (rulings-2026-12-30-1021.md Q4)"
+                )
+
+
+def test_build_by_name_unopted_source_with_out(tmp_path, monkeypatch):
+    """CLI build 按名字取源,不按勾选过滤(review-2208-r5 R5-1):
+    未勾选源带 --out 退 0、扁平件落在 --out、不写 .flat.ptr。
+    """
+    from ipdb._sources import _flatarray
+    import ipdb._registry as reg
+
+    class _UnoptedSource(Source):
+        name = "unopted_t"; filename = "unopted_t.txt"; fields = ("is_x",)
+        single_evidence = True
+
+        def harvest(self):
+            yield "9.9.9.0/24", Evidence(verdict="malicious")
+
+    s, _ = _make(_UnoptedSource, tmp_path)
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [s])
+    out = tmp_path / "out"
+    rc = _flatarray.main(["build", "--source", "unopted_t",
+                          "--out", str(out)])
+    assert rc == 0, f"build 未勾选源带 --out 应退 0,实际 {rc}"
+    assert (out / _flatarray.META).exists()
+    assert _flatarray.flat_ptr(s._lmdb_base) is None or not \
+        _flatarray.flat_ptr(s._lmdb_base).exists()
+    s._reader.close()
+
+
+def test_build_unopted_source_without_out_rejected(tmp_path, monkeypatch):
+    """未勾选源不带 --out 拒绝:不写 .flat.ptr、不动数据卷(R5-1)。"""
+    from ipdb._sources import _flatarray
+    import ipdb._registry as reg
+
+    class _Unopted2Source(Source):
+        name = "unopted2_t"; filename = "unopted2_t.txt"; fields = ("is_x",)
+        single_evidence = True
+
+        def harvest(self):
+            yield "9.9.9.0/24", Evidence(verdict="malicious")
+
+    s, _ = _make(_Unopted2Source, tmp_path)
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [s])
+    rc = _flatarray.main(["build", "--source", "unopted2_t"])
+    assert rc != 0
+    assert _flatarray.flat_ptr(s._lmdb_base) is None or not \
+        _flatarray.flat_ptr(s._lmdb_base).exists()
+    s._reader.close()
