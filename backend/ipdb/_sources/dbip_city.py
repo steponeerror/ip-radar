@@ -73,11 +73,11 @@ def _fmt_v6(a: int, plen: int) -> str:
 
 
 class DbIpCitySource(Source):
-    # 扁平读开关(#2195 N2 原型;勾选集拟(主会话收窄,待所有者点头)
-    # = 非嵌套且扁平 <1× 的源):富化 v4 查询经 FlatReader(LMDB 纪元不动;ptr 不同
-    # 纪元/缺件一律退 LMDB,纯优化件)。嵌套库(多证据行)与字典化源
-    # (LMDB 已压得比扁平小)不勾,实测读数见工作日志。
-    flat_array = ("v4",)
+    # 扁平读原型(#2195 N2)代码已合、按 2026-12-30 裁决(docs/reports/
+    # 2026-12-29-scale-1000/rulings-2026-12-30-1021.md Q4=(a))暂不勾选:
+    # 冷查真实收益须在服务器机械盘上量到才启用。勾选 = 加
+    # `flat_array = ("v4",)` 属性,勾选源每次 LMDB 纪元换 ptr 后自动派生
+    # 扁平件并改读它(ptr 不同纪元/缺件一律退 LMDB,纯优化件)。
     name = "dbip_city"
     # #1622 数据许可声明(db-ip.com Lite 月度 dump(CC BY 4.0;模块头注))
     data_license = "CC-BY-4.0"

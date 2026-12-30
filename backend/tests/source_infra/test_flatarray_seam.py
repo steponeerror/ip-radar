@@ -294,3 +294,25 @@ def test_warm_flat_files_resident(tmp_path):
         resident += sum(m) * page
     assert total > 0 and resident / total >= 0.9
     fs._reader.close()
+
+
+def test_production_sources_not_opted_in():
+    """钉:dbip_city / geolite_city / rir_delegated 当前不带 flat_array 属性。
+
+    出处:2026-12-30 所有者裁决(docs/reports/2026-12-29-scale-1000/
+    rulings-2026-12-30-1021.md Q4=(a))——扁平读原型代码合入,但三个源
+    暂不勾选,冷查真实收益在服务器机械盘上量到之后再启用。勾选回来
+    前先撤掉本条或改写出处。
+    """
+    import importlib
+    mods = ("dbip_city", "geolite_city", "rir_delegated")
+    for m in mods:
+        mod = importlib.import_module(f"ipdb._sources.{m}")
+        cls = next(obj for obj in vars(mod).values()
+                   if isinstance(obj, type)
+                   and obj.__module__ == mod.__name__
+                   and obj.__name__.endswith("Source"))
+        assert "flat_array" not in cls.__dict__, (
+            f"{cls.__name__} 带了 flat_array;启用须经所有者裁决 "
+            "(rulings-2026-12-30-1021.md Q4)"
+        )
