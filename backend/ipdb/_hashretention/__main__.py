@@ -1,9 +1,12 @@
-"""命令行:python -m ipdb._hashretention status|verify|rebuild --from raw|compact(H1 §8;compact 为 #2016)。
+"""命令行:python -m ipdb._hashretention status|verify|rebuild --from raw|compact|archive(H1 §8;compact 为 #2016,archive 为 #2195 原型 P3)。
 
 跑之前要设 IP_RADAR_DATA_DIR(容器恒有;本机不设就用 backend/data),或用
 --root 直接指目录。退出码:status 0/1/2,verify 0/1/2,rebuild 0/1/2/3,compact
 0/1/3/4(见 status()/verify()/rebuild_from_raw()/_compact_cli() 的 docstring;
-用法错 = argparse 退出 2)。
+用法错 = argparse 退出 2);archive 0/1/2 —— 0 = 成功(OK <json>)或跳过
+(DONE none),1 = 异常(ERR <类型>: <消息>),2 = 键库还没有已提交纪元
+(RetentionUnavailable 走 unavailable 退出路径)。archive 是归档子进程车道
+的内部命令(供 _hook.archive_in_subprocess 派生,一般不手敲)。
 status --json(#2000):任何结局 stdout 恰好一行 JSON,退出码不变;忙 /
 不可用 / 出错三种异常也各打一行 JSON(rc 3 / 2 / 1)。
 status --json(#2101) 多一个顶层 db_status 块:/api/db-status 那条路
@@ -200,6 +203,88 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
         return _fail(exc)
 
 
+def _child_sink(root):
+    """archive 子进程的心跳出口(#2195 原型 P3,评审 R1-1):心跳除日志面
+    (stderr,经 _seed_heartbeat_sink)外,同时落一行 stdout `STAGE <msg>`
+    (照 _rebuild_child 的先例)——父进程静默线只认 stdout,长轮心跳只走
+    stderr 会在 IP_RADAR_REBUILD_QUIET_MAX_MIN 后被误杀。"""
+    from ipdb._hashretention import _hook
+
+    def sink(msg: str) -> None:
+        print(f"STAGE {msg}", flush=True)
+        _hook._seed_heartbeat_sink(msg, root=root)
+
+    return sink
+
+
+def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
+    """archive 子命令(#2195 原型 P3):跑一轮并按行协议交账。stdout 恰好
+    一行:OK <json>(成功)/ DONE none(跳过或键库没纪元)/ ERR <类型>:
+    <消息>(异常,退 1);心跳期间另有 STAGE 行落 stdout(喂父进程静默线,
+    见 _child_sink),日志与心跳日志面走 stderr(照 _rebuild_child._main)。
+    """
+    import logging
+    import signal
+    from datetime import datetime as _dt
+    from pathlib import Path as _Path
+
+    # 键库还没提交过任何纪元(ptr 不在)= 用法错,提前退 2(main 的
+    # unavailable 路),不等更深处的报错。keys_base 本身是带纪元后缀之前的
+    # 基名,目录里只有 .ptr/.1 这类家族文件,判 ptr;root 不存在不是错:
+    # 首轮由 apply_round 建目录(进程内路径同口径)。
+    from ipdb._sources._lmdb import ptr_path as _ptr_path
+    if not _ptr_path(_Path(keys_base)).exists():
+        raise RetentionUnavailable(
+            f"archive: keys base has no committed epoch: {keys_base}")
+    logging.basicConfig(level=logging.INFO)
+    from ipdb import _rebuild_child
+    # 降 IO / CPU 优先级:与重建子进程同档(#657/#932),失败不挡。
+    _rebuild_child._maybe_set_io_low_priority()
+    _rebuild_child._maybe_set_cpu_low_priority()
+
+    from ipdb._hashretention import _hook
+    from ipdb._sources._lmdb import set_stage_sink
+    sink = _child_sink(root)
+    prev_sink = set_stage_sink(sink)
+
+    def _on_sigterm(signum, frame):
+        # N3(#2203 四轮):先把 SIGTERM 设为 SIG_IGN 再抛——stop_seed
+        # 先 terminate 一次,监督线程最迟 1 秒后在轮询路径上再 terminate
+        # 一次;若清理路径(哨兵 fsync,机械盘可过 1 秒)中间吃到第二个
+        # SIGTERM 再抛 SystemExit,哨兵写不成。清理卡死仍有监督线程的
+        # 宽限 kill 兑底。
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        # SIGTERM 抛 SystemExit(BaseException):apply_round 的清理路径有
+        # 机会把本轮登记写成死哨兵(默认行为直接杀进程写不了;写不成的
+        # 下一轮靠 round_owner_alive 判死也能续,写哨兵更干净)。
+        raise SystemExit(1)
+
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    try:
+        rep = _hook.archive_keys_base(
+            source_name, keys_base, root=root,
+            round_at=(_dt.fromisoformat(round_at.replace("Z", "+00:00"))
+                      if round_at else None))
+    except Exception as exc:         # noqa: BLE001 — 行协议收口,不外抛
+        print(f"ERR {type(exc).__name__}: {exc}", flush=True)
+        return 1
+    finally:
+        set_stage_sink(prev_sink)
+    if rep is None:
+        print("DONE none", flush=True)
+        return 0
+    payload = {
+        "source": rep.source, "new": rep.new, "changed": rep.changed,
+        "unchanged": rep.unchanged, "rows": rep.rows,
+        "skipped": rep.skipped, "compacted": rep.compacted,
+        "elapsed_s": round(rep.elapsed_s, 3),
+        "yield_stopped": rep.yield_stopped,
+        "skipped_same_epoch": rep.skipped_same_epoch,
+    }
+    print("OK " + json.dumps(payload, ensure_ascii=False), flush=True)
+    return 0
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m ipdb._hashretention",
@@ -234,11 +319,23 @@ def main(argv=None) -> int:
                         "(needs 只表示自动触发会不会命中)")
     c.add_argument("--wait-s", type=_wait_s, default=600.0,
                    help="文件锁等待秒数(缺省 600;0–3600;等不到退 3)")
+    a = sub.add_parser(
+        "archive", help="#2195 原型 P3 归档子进程车道内部命令(父进程派生,"
+                        "一般不手敲);stdout 一行 OK/DONE/ERR 行协议")
+    a.add_argument("--source", required=True,
+                   help="源名(OK 载荷里有 source;日志面也带)")
+    a.add_argument("--keys-base", required=True,
+                   help="键库路径(<源>.strkeys.lmdb,不带纪元后缀)")
+    a.add_argument("--round-at", default=None, help="轮时刻(ISO;缺省现在)")
+    _add_root(a)
     args = parser.parse_args(argv)
     root = args.root if args.root is not None else default_root()
     try:
         if args.cmd == "status" and args.json:
             return _status_json(root)
+        if args.cmd == "archive":
+            return _archive_cli(root, args.source, args.keys_base,
+                                round_at=args.round_at)
         if args.cmd == "status":
             code, lines = status(root)
         elif args.cmd == "verify":
@@ -250,7 +347,10 @@ def main(argv=None) -> int:
             return _compact_cli(root, dry_run=args.dry_run, wait_s=args.wait_s)
         else:
             try:
-                lines = rebuild_from_raw(root, dry_run=args.dry_run)
+                # #2195 P2:心跳/进度走 stderr(命令行直读,不污染 stdout 口径)
+                lines = rebuild_from_raw(root, dry_run=args.dry_run,
+                                         progress=lambda msg: print(
+                                             msg, file=sys.stderr, flush=True))
             except RetentionError as exc:
                 # P2-2(修批 3):rebuild 遇真损坏/核对不过走 error: + 3;
                 # Busy / Unavailable 是它的子类,仍由外层按 busy:/unavailable: 处理

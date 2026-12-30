@@ -10,8 +10,14 @@
 依赖纪律:对 _strkeys / _revindex / _registry 全部函数内惰性导入,
 import ipdb._hashretention 保持零副作用、无循环依赖(导入无副作用门)。
 """
+import json
 import logging
+import queue
+import subprocess
+import sys
 import threading
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -80,6 +86,17 @@ def _retention_root(source, root) -> Path:
     return default_root()
 
 
+# #2195 原型 P1:排序喂入开关(恰好 "1" 才开,缺省关;写法照
+# catchup_enabled,原型期缺省不动,等所有者 R3 裁)。
+_SORTED_FEED_ENV = "IP_RADAR_RETENTION_SORTED_FEED"
+
+
+def sorted_feed_enabled() -> bool:
+    """#2195 原型 P1:归档轮按留档键排序后再写入。缺省关。"""
+    import os
+    return os.environ.get(_SORTED_FEED_ENV, "") == "1"
+
+
 def archive_source_keys(source, *, root=None, round_at=None,
                         store=None):
     """共用单源归档入口(设计稿 §9.2 用例 10/14):把 source 证据索引
@@ -102,6 +119,23 @@ def archive_source_keys(source, *, root=None, round_at=None,
         return None
     target_root = _retention_root(source, root)
     base = _strkeys.keys_base(source)
+    # #2195 原型 P3:源对象 → 路径的换算只在本函数(父进程有源对象,
+    # 子进程只有路径);跑一轮的逻辑在 archive_keys_base,两层各一个主人。
+    return archive_keys_base(source_name, base, root=target_root,
+                             round_at=round_at, store=store)
+
+
+def archive_keys_base(source_name, keys_base, *, root, round_at=None,
+                      store=None):
+    """跑一轮:读 keys_base(键库路径,不带纪元后缀)的哈希行,写 root
+    下的留档索引;失败记 _lag.json。
+
+    #2195 原型 P3 从 archive_source_keys 拆出:子进程拿不到父进程内存里的
+    源对象,但拿得到路径;函数体与拆出前逐字一致(只有参数来源变了)。
+    返回值与失败语义同 archive_source_keys。
+    """
+    target_root = Path(root)
+    base = Path(keys_base)
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return None                  # 没有已提交纪元,不动留档
@@ -124,7 +158,14 @@ def archive_source_keys(source, *, root=None, round_at=None,
     try:
         # #2170:键库纪元探针——让渡拿回后重探,纪元推进就收工不覆盖
         # 新轮的记录(设计 §4 步骤④的守卫;probe 只读 ptr,便宜)。
-        report = st.apply_round(source_name, now, _iter_hash_rows(base),
+        # #2195 原型 P1:开关开时行先过外部排序(分桶落盘、两遍,见
+        # _spool 模块头);开关关 = 惰性导入都不发生,零改动。
+        rows = _iter_hash_rows(base)
+        if sorted_feed_enabled():
+            from ipdb._hashretention import _spool
+            rows = _spool.sorted_rows(rows, _spool.spool_dir(target_root,
+                                                             source_name))
+        report = st.apply_round(source_name, now, rows,
                                 epoch=epoch,
                                 epoch_probe=lambda: _lmdb.read_ptr(base))
     except Exception as exc:         # noqa: BLE001 — 接住一切运行时异常,
@@ -162,8 +203,235 @@ def archive_source_keys(source, *, root=None, round_at=None,
     return report
 
 
+# ── #2195 原型 P3:归档子进程车道(开关缺省关;先例 _tasks._rebuild_via_subprocess
+#    + _rebuild_child,ADR 0012 定案 5「运营轮是短命进程」)─────────────
+
+# 开关登记:恰好 1 才开,缺省关(翻缺省等所有者裁,R3)。
+_ARCHIVE_SUBPROCESS_ENV = "IP_RADAR_RETENTION_ARCHIVE_SUBPROCESS"
+
+# 在跑的归档子进程登记(pid → Popen):stop_seed 关停时逐个 terminate;
+# archive_in_subprocess 起子进程登记、收尾摘除。
+_archive_children: dict = {}
+_archive_children_lock = threading.Lock()
+
+
+def archive_subprocess_enabled() -> bool:
+    """#2195 原型 P3:归档子进程车道开关(写法照 catchup_enabled)。
+    恰好 "1" 才真,缺省关。"""
+    import os
+    return os.environ.get(_ARCHIVE_SUBPROCESS_ENV, "") == "1"
+
+
+def archive_in_subprocess(source, *, root, round_at=None,
+                          stop_event=None, argv=None):
+    """起子进程 `python -m ipdb._hashretention archive …` 跑一轮,父进程
+    只做监督(#2195 原型 P3;归档期间主进程不再开留档写环境,哈希查询的
+    留档读取不再撞 py-lmdb 同进程双开,design-hashret-scale.md Q2b)。
+
+    子进程退出协议(stdout 一行):`OK <json>` = 成功,解析成摘要 dict
+    返回;`DONE none` = 跳过 / 键库没纪元,返回 None;非 0 退 / stop /
+    停顿 / 读事故都返回 None 并记日志。argv 是给测试传假命令的公开缝;
+    stop_event 置位后终止子进程(宽限后 kill,照 _tasks._TERM_GRACE_S);
+    距上一行输出超过 IP_RADAR_REBUILD_QUIET_MAX_MIN 判停顿,终止。
+    返回前子进程必已被回收,不留僵尸。
+    """
+    from ipdb import _strkeys, _tasks
+
+    source_name = getattr(source, "name", None) \
+        or getattr(source, "filename", str(source))
+    keys_base = _strkeys.keys_base(source)
+    if argv is None:
+        # R1-3(#2195 评审):argv 里的路径都 resolve——子进程 cwd 定在
+        # backend/,keys_base(_strkeys)与 root 相对 IP_RADAR_DATA_DIR 时
+        # 会相对不同目录解析,子进程判 ptr 不在 → 永不归档。
+        argv = [sys.executable, "-m", "ipdb._hashretention", "archive",
+                "--source", source_name,
+                "--keys-base", str(Path(keys_base).resolve()),
+                "--root", str(Path(root).resolve())]
+        if round_at is not None:
+            argv += ["--round-at", round_at.isoformat()
+                     if isinstance(round_at, datetime) else str(round_at)]
+    # cwd 定到 backend/:python -m ipdb… 在任何启动目录下都能导入
+    # (__file__ = backend/ipdb/_hashretention/_hook.py,parents[2] = backend/)。
+    # R1-5(#2195 评审):spawn 失败(2 GB 机器 fork 失败不是空想)记 ERROR、
+    # 当该源失败,播种 loop 继续——进程内路径的契约是「任何失败不向上抛、
+    # 不挡」;炸出去会被 _seed_worker 兜住,但后面排队的源这一轮全不跑。
+    try:
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            encoding="utf-8", errors="replace",
+            cwd=str(Path(__file__).resolve().parents[2]))
+    except Exception as exc:         # noqa: BLE001 — spawn 失败 ≠ 崩溃,不外抛
+        _log.error("hash-retention archive child spawn failed (source=%s): %s",
+                   source_name, exc)
+        return None
+    with _archive_children_lock:
+        _archive_children[proc.pid] = proc
+    try:
+        return _supervise_archive_child(proc, source_name,
+                                        stop_event=stop_event,
+                                        quiet_max_s=_tasks._rebuild_quiet_max_s())
+    finally:
+        with _archive_children_lock:
+            _archive_children.pop(proc.pid, None)
+
+
+def _supervise_archive_child(proc, source_name, *, stop_event,
+                             quiet_max_s):
+    """archive_in_subprocess 的监督循环(结构照 _tasks._rebuild_via_subprocess:
+    stdout / stderr 各一个读线程 + 队列轮询,不阻塞读)。"""
+    from ipdb import _tasks
+
+    # R1-6(#2195 评审):尾部有界 deque,长轮不涨内存;失败时拼进 ERROR。
+    stderr_tail: deque[str] = deque(maxlen=40)
+    in_traceback = False
+
+    def _drain_stderr() -> None:
+        # 逐行转发:行首级别词定级(basicConfig 缺省格式是 LEVEL:name: msg)——
+        # ERROR: 开头 → error、WARNING: 开头 → warning,其余 INFO;
+        # Traceback 段(到空行为止)整段 WARNING。子进程日志行与主进程跑时
+        # 同格式,可能带源名:两条 ERROR(「归档子进程静默超过…」
+        # 「archive child failed rc=…」)与 argv --source 都带源名(进程内
+        # archive_keys_base 的 apply failed 行本来就带);
+        # test_catchup_private_source_not_leaked 钉的只是 db-status 面。
+        nonlocal in_traceback
+        try:
+            for ln in proc.stderr:
+                text = ln.rstrip()
+                if text:
+                    stderr_tail.append(text)
+                if text.startswith("Traceback"):
+                    in_traceback = True
+                elif in_traceback and not text.strip():
+                    in_traceback = False
+                if in_traceback and text:
+                    _log.warning("hash-retention archive child: %s", text)
+                elif text.startswith("ERROR:"):
+                    _log.error("hash-retention archive child: %s", text)
+                elif text.startswith("WARNING:"):
+                    _log.warning("hash-retention archive child: %s", text)
+                elif text:
+                    _log.info("hash-retention archive child: %s", text)
+        finally:
+            stderr_tail.append(None)         # 结束标记
+
+    stderr_thread = threading.Thread(target=_drain_stderr, daemon=True)
+    stderr_thread.start()
+
+    stdout_q: queue.Queue = queue.Queue()
+
+    def _drain_stdout() -> None:
+        try:
+            for ln in proc.stdout:
+                stdout_q.put(ln)
+        except BaseException as exc:         # noqa: BLE001 — 读事故随队列递回
+            stdout_q.put(exc)
+        finally:
+            stdout_q.put(None)               # 结束信号必达
+
+    stdout_thread = threading.Thread(target=_drain_stdout, daemon=True)
+    stdout_thread.start()
+
+    def _terminate_and_wait() -> None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=_tasks._TERM_GRACE_S)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+    last_line: str | None = None
+    reason: str | None = None
+    last_output = time.monotonic()           # 停顿线基线 = 车道起点
+    try:
+        while True:
+            try:
+                item = stdout_q.get(timeout=_tasks._STDOUT_POLL_S)
+            except queue.Empty:
+                if stop_event is not None and stop_event.is_set():
+                    reason = "stop"
+                elif quiet_max_s is not None and \
+                        time.monotonic() - last_output >= quiet_max_s:
+                    reason = "quiet"
+                if reason:
+                    break
+                continue
+            if isinstance(item, BaseException):
+                reason = "read_error"
+                _log.error("hash-retention archive child stdout read "
+                           "failed: %s", item)
+                break
+            if item is None:
+                # R2-1(#2203 评审):stop_seed 先置事件再 terminate,EOF
+                # 常先于空转轮询到达——事件已置位时按取消终态收尾(照
+                # _rebuild_via_subprocess 对取消不记 failed 的口径),否则
+                # 正常关停会被记成「archive child failed rc=…」。
+                if stop_event is not None and stop_event.is_set():
+                    reason = "stop"
+                break                        # stdout EOF:子进程退出中
+            text = item.strip()
+            if text:
+                last_output = time.monotonic()
+                last_line = text
+            if stop_event is not None and stop_event.is_set():
+                reason = "stop"
+                break
+        if reason:
+            _terminate_and_wait()
+            if reason == "quiet":
+                _log.error("hash retention: 归档子进程静默超过 %g 分钟,已终止"
+                           " (source=%s)", quiet_max_s / 60.0, source_name)
+            elif reason == "stop":
+                # OCR-2203-1(#2203 三轮)+ N1(#2203 四轮):取消判据 =
+                # stop_event 置位,信息行跟着取消终态走。措辞不写「signal」
+                # ——事件置位只证明「父进程想取消」,不证明子进程死于信号
+                # (r16:没人发过信号,rc=1 也是这条路径;「无证据即无话」)。
+                # 正常关停留信息行、不留 failed rc=。
+                _log.info("hash-retention archive child cancelled "
+                          "(stop_event set) rc=%s (source=%s)",
+                          proc.returncode, source_name)
+        else:
+            # R1-6(#2195 评审,照 _rebuild_child 先例):EOF 后的 wait 留
+            # 上限兜底(子进程关了 stdout 却卡在收尾时不无限期挂住;
+            # quiet_max_s 为 None = 不设上限),超时 kill。
+            try:
+                rc = proc.wait(timeout=quiet_max_s)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                _log.error("hash-retention archive child hung after stdout "
+                           "EOF (source=%s), killed", source_name)
+                return None
+            stderr_thread.join(timeout=5.0)
+            if rc == 0 and last_line is not None \
+                    and last_line.startswith("OK "):
+                try:
+                    return json.loads(last_line[3:])
+                except ValueError:
+                    _log.error("hash-retention archive child OK line not "
+                               "JSON: %.200s", last_line)
+                    return None
+            if rc != 0:
+                # N2(#2203 四轮):判据统一成「监督循环没看到 stop 就是
+                # 失败」。走到这里说明读到 EOF 时事件还没置位,stop_seed
+                # 没 terminate 过它,非 0 退出码只能来自子进程自身失败或
+                # 外部 kill(OOM-kill -9 等)——按失败留尾,不当取消降成
+                # INFO(「无证据即无话」)。EOF 后事件才置位的窄窗也按失败
+                # 记:stderr 已被 _drain_stderr 逐行实时转发,证据没有丢。
+                tail = "\n".join(
+                    ln for ln in stderr_tail if ln is not None)[-2000:]
+                _log.error("hash-retention archive child failed rc=%s "
+                           "(source=%s): %s", rc, source_name, tail)
+            # rc == 0 且 DONE none / 没有协议行 → 返回 None(跳过语义)
+            return None
+    finally:
+        stdout_thread.join(timeout=5.0)
+        stderr_thread.join(timeout=1.0)
+    return None
+
+
 def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
-                            stop_event=None) -> list[str]:
+                            stop_event=None, runner=None) -> list[str]:
     """启动播种(设计稿 §9.2 用例 15,#1989 改判):对启用且声明 has_keys、
     证据索引已有提交纪元的源,按「留档 meta 纪元 ≠ 键库 ptr 纪元」补播
     (开关 IP_RADAR_RETENTION_CATCHUP 缺省开;设为 0 回旧语义——只补
@@ -207,11 +475,20 @@ def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
         todo = [s for s in ready
                 if (getattr(s, "name", None)
                     or getattr(s, "filename", str(s))) not in meta_sources]
+    # #2195 原型 P3:「怎么跑一轮」只在这一处决定(没传 runner 才读开关);
+    # _seed_worker 与其余调用方不用改。
+    if runner is None:
+        if archive_subprocess_enabled():
+            def runner(s, *, root, round_at=None):
+                return archive_in_subprocess(
+                    s, root=root, round_at=round_at, stop_event=stop_event)
+        else:
+            runner = archive_source_keys
     seeded: list[str] = []
     for s in todo:
         if stop_event is not None and stop_event.is_set():
             break
-        rep = archive_source_keys(
+        rep = runner(
             s, root=target_root,
             round_at=(now_fn() if now_fn is not None else None))
         if rep is not None:
@@ -231,11 +508,17 @@ _seed_thread: threading.Thread | None = None
 def _seed_heartbeat_sink(msg: str, root: Path | str) -> None:
     """#2163:播种线程的 heartbeat_stage 日志出口——无出口时它整个是
     no-op(#1992 缺口:大源归档十几小时零日志零进度)。review-2168 P2-1:
-    只认本车道的心跳(archive 开头)，别的车道(keys-spill / compact /
-    rev-harvest 等)直接返回，恢复成以前的无出口 no-op；进度读 _seed_worker
-    传入的 root，与 apply_round 写进度的 _retention_root 同一个目录。
-    子进程车道自己在 set_stage_sink 覆盖，行为不变。"""
-    if not msg.startswith("archive "):
+    只认本车道的心跳(archive / spill / sort-read 开头,#2195 原型 P1
+    把后两个加进放行名单——开关开时播种车道里第一遍整段不能零进度
+    日志；P3 子进程车道的心跳另落一行 STAGE 到 stdout 喂父进程静默线,
+    但放行名单仍只归本函数),别的车道(keys-spill / compact /
+    rev-harvest 等)直接返回，恢复成以前的无出口 no-op；进度读
+    _seed_worker 传入的 root，与 apply_round 写进度的 _retention_root
+    同一个目录。
+    子进程车道(__main__._child_sink)包住本函数,心跳另落一行 STAGE 到
+    stdout 喂父进程静默线(#2195 原型 P3 评审 R1-1);本函数自己只走
+    stderr,日志面不变。"""
+    if not msg.startswith(("archive ", "spill ", "sort-read ")):
         return
     try:
         rec = read_progress(Path(root))
@@ -304,10 +587,19 @@ def seed_thread_alive() -> bool:
 
 
 def stop_seed() -> None:
-    """只 set 不 join(_warm.stop() 惯例;守护线程,进程退出自收)。"""
+    """只 set 不 join(_warm.stop() 惯例;守护线程,进程退出自收)。
+    #2195 原型 P3:在跑的归档子进程一并 terminate(监督线程走自己的
+    stop / EOF 路径收尾回收)。"""
     with _seed_lock:
         if _seed_stop is not None:
             _seed_stop.set()
+    with _archive_children_lock:
+        children = list(_archive_children.values())
+    for proc in children:
+        try:
+            proc.terminate()
+        except Exception:                # noqa: BLE001 — 已退的进程 terminate 会抛,不管
+            pass
 
 
 def join_seed(timeout: float = 5.0) -> bool:
