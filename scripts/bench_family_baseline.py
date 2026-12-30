@@ -204,7 +204,7 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
                            "candidates": n_cand_classified,
                            "query_errors": len(errors)},
             "cells_hist": hist, "short": short}
-        extra = f" (classified random={n_random} candidates={len(candidates)})"
+        extra = f" (classified random={n_random} candidates={n_cand_classified})"
         shorts = "".join(f" short={short[c]}" for c in ("few", "many")
                          if short[c])
         print(f"bench-family-baseline: sample {fam} "
