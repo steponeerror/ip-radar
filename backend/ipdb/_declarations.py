@@ -2462,7 +2462,7 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
 
 
 # #2232:有 libyaml(C 解析器)就用它——每条后端测试的自动夹具都会把仓内
-# 14 份声明重新解析一遍,纯 Python 解析约 22 毫秒、C 解析约 2 毫秒;没有
+# 全部声明重新解析一遍,纯 Python 解析约 22 毫秒、C 解析约 2 毫秒;没有
 # libyaml 时回落 SafeLoader,行为同旧。重复键 / 合并键规则见 _construct_mapping。
 class _NoDupLoader(getattr(_yaml, "CSafeLoader", _yaml.SafeLoader)):
     """加载器拒绝重复键(#1813 §5):yaml.safe_load 里后一个键悄悄盖掉
