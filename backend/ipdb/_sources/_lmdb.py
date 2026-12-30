@@ -936,14 +936,56 @@ def env_dir(base: Path, epoch: int) -> Path:
     return base.parent / f"{base.name}.{epoch}"
 
 
-def read_ptr(base: Path) -> int | None:
-    p = ptr_path(base)
-    if not p.exists():
-        return None
+# P2 原型(伞票 #2195):ptr 文件按 stat 签名缓存。热路径上每个查询要读
+# 若干次 ptr(段表 / 键库 / retention),py-spy 占热态 IP 约 9%、键约 48%。
+# 生产里 ptr 切换永远走 _write_staged 的 os.replace(新 inode,签名必变),
+# 所以签名没变 = 内容没变。数据目录在 mtime 精度粗于 1 秒的文件系统(FAT、
+# 部分网络盘)上不适用。「新鲜文件不缓存」(mtime 距现在不到 _PTR_FRESH_NS)
+# 是给测试里的就地 write_text 重写留的:刚写的文件每次真读、不进缓存;
+# 缓存条目只可能在文件放过 20 ms 之后建立,之后的任何改写都会刷 mtime、
+# 签名必变。线程安全:dict 的 get / set 在 GIL 下原子,最坏多读一次文件。
+_PTR_CACHE: "dict[str, tuple]" = {}      # str(path) -> (st_ino, st_mtime_ns, st_size, value)
+_PTR_FRESH_NS = 20_000_000               # 20 ms
+_PTR_CACHE_MAX = 4096
+_PTR_IGNORED_ERRNOS = (2, 20, 9, 40)     # ENOENT / ENOTDIR / EBADF / ELOOP:照 pathlib._IGNORED_ERRNOS
+
+
+def _read_ptr_from_disk(p: Path) -> int | None:
     try:
         return int(p.read_text().strip())
     except (ValueError, OSError):     # exists→read 竞态: FileNotFound/Permission 不炸整批
         return None
+
+
+def read_ptr(base: Path, *, _reader=None) -> int | None:
+    # _reader:只给测试用的参数缝(#557 私名 patch 基线不许升),缺省 None
+    # = 生产行为不变,走 _read_ptr_from_disk。
+    p = ptr_path(base)
+    if _reader is None:
+        _reader = _read_ptr_from_disk
+    try:
+        st = os.stat(p)
+    except OSError as e:
+        # 不存在的判据照抄 pathlib 的 _IGNORED_ERRNOS:这些回 None(同旧
+        # Path.exists() 语义);其他 OSError(例如 EACCES)照旧往外抛。
+        if getattr(e, "errno", None) in _PTR_IGNORED_ERRNOS:
+            return None
+        raise
+    key = str(p)
+    sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    hit = _PTR_CACHE.get(key)
+    if hit is not None and hit[:3] == sig:
+        return hit[3]
+    value = _reader(p)
+    # OCR-2199-1:None 不入缓存——瞬时读失败(EMFILE/EIO 等)若按签名
+    # 钉死 None,故障解除后同一签名下永远读到 None,源被当成「未建库」。
+    # 生产里 ptr 一定是合法整数,文件缺失已在 stat 处短路回 None,None
+    # 进缓存没有性能价值,只剩把瞬时故障钉死的风险。
+    if value is not None and time.time_ns() - st.st_mtime_ns >= _PTR_FRESH_NS:
+        if len(_PTR_CACHE) >= _PTR_CACHE_MAX:
+            _PTR_CACHE.clear()
+        _PTR_CACHE[key] = (*sig, value)
+    return value
 
 
 def active_v4_data_files(sources) -> list[tuple[Path, int]]:
