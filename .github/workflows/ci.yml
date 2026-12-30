@@ -382,7 +382,10 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.non_frontend == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 超时帽 20 → 35:#2195 合入后 backend suite 贴 20 分钟,run 52662991576 /
+    # 52771377647 两次在 20 分钟整被取消(##[error]The operation was canceled.,
+    # 日志无任何 FAILED);backend-reference.yml 是 30,留余量取 35(2026-12-30)。
+    timeout-minutes: 35
     env:
       IP_RADAR_E2E_NETWORK: "1"   # #693 同上(预置;本 job 今天没有 network 打标用例)
     defaults:
