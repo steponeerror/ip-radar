@@ -1,7 +1,8 @@
 """#1987 / #1988:重建子进程静默长段的心跳行、停顿线 kill 留痕、失败归类。
 
-- #1987 心跳节流:`heartbeat_stage` 时间节流(≥30s 一行,测试里把间隔
-  调短),payload 带阶段名与累计行数;无 sink(非子进程车道)为 no-op。
+- #1987 心跳节流:`heartbeat_stage` 时间节流(缺省 30s 一行;接线测试
+  的探针脚本在子进程里把间隔设 0),payload 带阶段名与累计行数;
+  无 sink(非子进程车道)为 no-op。
 - #1987 停顿线:心跳行 `STAGE <name> <rows>`(三词)被父进程当成进度
   (task.stage 落阶段名);kill 时留痕一行(stage / 最后一条输出 / 距今)。
 - #1987 归类:「重建停顿」从 memory 挪进 timeout(慢而合法被杀 ≠ 内存
@@ -45,6 +46,26 @@ def test_heartbeat_stage_throttles_and_carries_stage_and_rows(monkeypatch):
     finally:
         _lmdb.set_stage_sink(prev)
     assert seen == ["keys-spill 10", "keys-spill 12"]
+
+
+def test_set_stage_heartbeat_interval_is_honored_by_default_path():
+    """#2232:公开的间隔设置缝——不传 interval_s 的缺省路径认它。
+
+    排在上一条节流测试之后:它会刷新进程级 _LAST_STAGE_HEARTBEAT,
+    而上一条的首发依赖「此前进程里没有新近心跳」。"""
+    seen = []
+    prev = _lmdb.set_stage_sink(seen.append)
+    prev_s = _lmdb.set_stage_heartbeat_interval(0)
+    try:
+        _lmdb.heartbeat_stage("keys-spill", 1)  # 间隔 0:必发,不看前一条测试留的时间戳
+        _lmdb.set_stage_heartbeat_interval(60)
+        _lmdb.heartbeat_stage("keys-spill", 2)  # 窗内:吞
+        _lmdb.set_stage_heartbeat_interval(0)
+        _lmdb.heartbeat_stage("keys-spill", 3)  # 间隔 0:又必发
+    finally:
+        _lmdb.set_stage_heartbeat_interval(prev_s)
+        _lmdb.set_stage_sink(prev)
+    assert seen == ["keys-spill 1", "keys-spill 3"]
 
 
 def test_heartbeat_stage_silent_without_sink(capsys):
@@ -100,7 +121,7 @@ def test_stage_heartbeat_line_is_progress_and_kill_trace_logged(
 # 一段真实 stage_keys 循环(3 行同键证据,带 malware_name → 反查索引
 # 会建):keys-spill / keys-sort / rev-harvest 三个调用点各发一行心跳。
 _KEYS_STAGE_PROBE = r"""
-import json, sys, time
+import json, sys
 sys.path.insert(0, sys.argv[2])
 from pathlib import Path
 from ipdb import _strkeys
@@ -130,8 +151,8 @@ class _FakeSrc:
         return [self._path]
 
     def harvest_keys(self):
-        # 单行:三个阶段各是一次(或首桶一次)调用,sink 每阶段只补一次
-        # 31 秒就能让下一阶段越过 30 秒节流窗(见 _sink)。
+        # 单行:三个阶段各是一次(或首桶一次)调用;间隔已设 0(见
+        # 模块加载后的 set_stage_heartbeat_interval(0)),每次调用都发。
         yield "evil.example", _Ev({"classification_type": "c2-server",
                                    "verdict": "malicious",
                                    "malware_name": "fam",
@@ -139,23 +160,11 @@ class _FakeSrc:
 
 
 src = _FakeSrc(sys.argv[1])
+# #2232:不再靠 sink 睡 31 秒推节流窗——公开的间隔设置缝在探针自己的
+# 子进程里把缺省间隔设 0,每个阶段的调用点都必发。
+_lmdb.set_stage_heartbeat_interval(0)
 seen = []
-_slept = set()
-
-
-def _sink(msg):
-    seen.append(msg)
-    # 心跳节流是进程级 30 秒总窗:stage_keys 一次跑里 keys-spill /
-    # keys-sort / rev-harvest 相隔不到 30 秒,只有第一个能发。sink 在
-    # 前两个阶段首发后各睡 31 秒,让下一个阶段的调用点也越过窗。
-    # 只用公共 sink 缝,不碰私名状态。
-    stage = msg.split(" ", 1)[0]
-    if stage in ("keys-spill", "keys-sort") and stage not in _slept:
-        _slept.add(stage)
-        time.sleep(31)
-
-
-_lmdb.set_stage_sink(_sink)
+_lmdb.set_stage_sink(seen.append)
 staged = _strkeys.stage_keys(src)
 assert staged is not None and staged.n_rows == 1
 assert staged.reverse_index is not None and staged.reverse_index.items > 0
@@ -188,10 +197,9 @@ print(json.dumps(seen))
 
 
 # rev-harvest 单独探针:调用点在 _rev_pass1 的逐行循环里,而它排在
-# _write_sorted_buckets 的 256 桶循环之后——节流窗是进程级 30 秒总窗,
-# sink 无法在最后一个桶调用之后把窗往后推(每次补 31 秒只会让 255 个
-# 空桶逐个越过窗,子进程跑不完)。改为直接跑真实的 _rev_pass1 循环:
-# 新进程首调必发,与生产子进程同状。
+# _write_sorted_buckets 的 256 桶循环之后——旧的 30 秒节流窗是进程级
+# 总窗,sink 无法在最后一个桶调用之后把窗往后推。改为直接跑真实的
+# _rev_pass1 循环:新进程首调必发,与生产子进程同状。
 _REV_HARVEST_PROBE = r"""
 import json, sys
 sys.path.insert(0, sys.argv[2])
@@ -297,27 +305,17 @@ def test_payload_lacks_and_not_a_valid_payload_classified_parse():
 # 公共 set_stage_sink 缝,不加私名 patch;删掉调用必红)。─────────────
 
 _REV_INDEX_PROBE = r"""
-import json, sys, time
+import json, sys
 sys.path.insert(0, sys.argv[2])
 from pathlib import Path
 from ipdb import _strkeys
 from ipdb._sources import _lmdb
 
+# #2232:不再靠 sink 睡 31 秒推节流窗——公开的间隔设置缝在探针自己的
+# 子进程里把缺省间隔设 0,rev-harvest / rev-index 的调用点都必发。
+_lmdb.set_stage_heartbeat_interval(0)
 seen = []
-_slept = set()
-
-
-def _sink(msg):
-    seen.append(msg)
-    # 节流窗是进程级 30 秒总窗:rev-harvest(第一遍)先发,sink 睡 31 秒
-    # 让第二遍 rev-index 的调用点也越过窗。只用公共 sink 缝。
-    stage = msg.split(" ", 1)[0]
-    if stage == "rev-harvest" and stage not in _slept:
-        _slept.add(stage)
-        time.sleep(31)
-
-
-_lmdb.set_stage_sink(_sink)
+_lmdb.set_stage_sink(seen.append)
 rows = iter([("evil.example",
               {"classification_type": "c2-server", "verdict": "malicious",
                "malware_name": "fam", "reliability": 0.7})])
