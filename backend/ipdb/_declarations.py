@@ -2461,10 +2461,11 @@ def _sample_errors(doc: dict, path, cls) -> list[str]:
     return errs
 
 
-def _load_yaml(path: _Path):
-    """读 + safe_load 一份声明文件;异常折成统一错误 dict。
-
-    加载器拒绝重复键(#1813 §5):yaml.safe_load 里后一个键悄悄盖掉
+# #2232:有 libyaml(C 解析器)就用它——每条后端测试的自动夹具都会把仓内
+# 14 份声明重新解析一遍,纯 Python 解析约 22 毫秒、C 解析约 2 毫秒;没有
+# libyaml 时回落 SafeLoader,行为同旧。重复键 / 合并键规则见 _construct_mapping。
+class _NoDupLoader(getattr(_yaml, "CSafeLoader", _yaml.SafeLoader)):
+    """加载器拒绝重复键(#1813 §5):yaml.safe_load 里后一个键悄悄盖掉
     前一个(columns 里两列写同一字段就是静默丢映射),改成构造映射时
     发现同键第二次出现就抛 ConstructorError,problem_mark 指向第二个
     键,由现有「YAML 解析失败」带行号那条路折错。
@@ -2472,30 +2473,33 @@ def _load_yaml(path: _Path):
     合并键(P2-9):`<<: *anchor` 之后再写同名覆盖键也会被拒——
     flatten_mapping 把合并来的键放在前面,覆盖键成第二个同名键。
     拒绝比静默合并保守,可接受;要覆盖就不用锚点,直接写全。"""
-    class _NoDupLoader(_yaml.SafeLoader):
-        pass
 
-    def _construct_mapping(loader, node, deep=False):
-        loader.flatten_mapping(node)
-        mapping = {}
-        for key_node, value_node in node.value:
-            key = loader.construct_object(key_node, deep=deep)
-            try:
-                hash(key)
-            except TypeError:
-                raise _yaml.constructor.ConstructorError(
-                    "while constructing a mapping", node.start_mark,
-                    f"found unhashable key {key!r}", key_node.start_mark)
-            if key in mapping:
-                raise _yaml.constructor.ConstructorError(
-                    "while constructing a mapping", node.start_mark,
-                    f"found duplicate key {key!r}", key_node.start_mark)
-            mapping[key] = loader.construct_object(value_node, deep=deep)
-        return mapping
 
-    _NoDupLoader.add_constructor(
-        _yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+def _construct_mapping(loader, node, deep=False):
+    loader.flatten_mapping(node)
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            hash(key)
+        except TypeError:
+            raise _yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark,
+                f"found unhashable key {key!r}", key_node.start_mark)
+        if key in mapping:
+            raise _yaml.constructor.ConstructorError(
+                "while constructing a mapping", node.start_mark,
+                f"found duplicate key {key!r}", key_node.start_mark)
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
 
+
+_NoDupLoader.add_constructor(
+    _yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping)
+
+
+def _load_yaml(path: _Path):
+    """读 + safe_load 一份声明文件;异常折成统一错误 dict。"""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as e:
