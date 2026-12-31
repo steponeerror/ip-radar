@@ -476,7 +476,15 @@ jobs:
           set +e +o pipefail # GH Actions 默认 shell 带 -e -o pipefail,须先摘掉才能接退出码
           # 2>&1:pip-audit 2.10.1 的「Found N known vulnerabilities…」汇总行打在 stderr,
           # 不合并就进不了 tee 的文件,漏洞分支永远走不到(r2 评审 P2-A)。
-          pip-audit --skip-editable 2>&1 | tee /tmp/pip-audit-output.txt
+          # #2268:orjson 三条 PYSEC(4406/4403/4405)到上游最新 3.13.0 仍无修复版,
+          # requirements 钉 3.11.9,不豁免则每趟都亮红注解;豁免名单与
+          # .github/workflows/audit.yml 周检的 --ignore-vuln 名单保持一致
+          # (跨文件不能共享 YAML 锚点,两处各写一份,改名单一名单要动两边)。
+          pip-audit --skip-editable \
+            --ignore-vuln PYSEC-2026-4406 \
+            --ignore-vuln PYSEC-2026-4403 \
+            --ignore-vuln PYSEC-2026-4405 \
+            2>&1 | tee /tmp/pip-audit-output.txt
           code=${PIPESTATUS[0]}
           # #2265 P2-1(r2 评审订正归因):不恢复 -e -o pipefail。恢复后若文件里没有
           # 「Found」行(非漏洞失败时 grep 从不匹配、退 1),errexit 会在 exit 0 之前
@@ -484,8 +492,8 @@ jobs:
           # (run 53014230621 实测)。宽松模式保持到步末显式 exit 0,漏洞路径实测退 0,
           # 非漏洞路径只推演。pip-audit 版本由 requirements-dev.txt 钉定(与 audit.yml 同版)。
           if [ "$code" -ne 0 ]; then
-            if grep -qE 'Found [0-9]+ known vulnerabilit' /tmp/pip-audit-output.txt; then
-              n=$(grep -oE 'Found [0-9]+' /tmp/pip-audit-output.txt | head -1 | grep -oE '[0-9]+' || echo '?')
+            if grep -qE '^Found [0-9]+ known vulnerabilit' /tmp/pip-audit-output.txt; then # #2268 P3-F:判据锚行首,与摘要过滤器同一口径
+              n=$(grep -oE '^Found [0-9]+' /tmp/pip-audit-output.txt | head -1 | grep -oE '[0-9]+' || echo '?')
               echo "::error title=pip-audit::pip-audit exited $code — $n known vulnerabilities (informative, non-gating; see step summary)"
             else
               echo "::error title=pip-audit::pip-audit exited $code (non-vulnerability failure: install/network/parse; see step summary)"
@@ -493,8 +501,12 @@ jobs:
             {
               echo "### pip-audit: FAILED (non-gating)"
               echo ""
+              echo "ignored: PYSEC-2026-4406 4403 4405 (orjson, 上游 unfixed, 见 #2268)" # #2268:豁免可见,注解只在名单外的新漏洞时亮
+              echo ""
               echo '```'
-              (grep -E '^(Found |No known|[A-Za-z0-9_.-]+ +[0-9][^ ]* +(PYSEC|GHSA)-)' /tmp/pip-audit-output.txt | head -8) || true # r2 评审 P2-B:汇总行 + 表格行,head -8
+              # #2268 P3-E:加回 WARNING|ERROR 分支,非漏洞失败(install/network/parse 报
+              # ERROR:… 行)时摘要块不再空着却叫人「see step summary」。
+              (grep -E '^(WARNING|ERROR|Found |No known|[A-Za-z0-9_.-]+ +[0-9][^ ]* +(PYSEC|GHSA)-)' /tmp/pip-audit-output.txt | head -8) || true # r2 评审 P2-B:汇总行 + 表格行 + 非漏洞报错行,head -8
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
