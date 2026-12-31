@@ -633,11 +633,6 @@ def main(argv=None) -> int:
     pd.set_defaults(fn=cmd_build)
 
     args = p.parse_args(argv)
-    if getattr(args, "fn", None) is cmd_bucket:
-        n = args.buckets
-        if n & (n - 1):
-            p.error(f"--buckets must be a power of two, got {n}")
-        args.bucket_bits = n.bit_length() - 1
     return args.fn(args)
 
 
