@@ -337,9 +337,12 @@ def test_end_to_end_sorted_feed_matches_unsorted(tmp_path, monkeypatch):
         assert getattr(rep_off, f) == getattr(rep_on, f), f
 
     # 原始文件解压后逐行排序比较(行序允许变)
-    off_lines = sorted(_raw_lines(root_off, src_off.name))
-    on_lines = sorted(_raw_lines(root_on, src_on.name))
+    off_lines_in_order = _raw_lines(root_off, src_off.name)
     on_lines_in_order = _raw_lines(root_on, src_on.name)   # 写入序,给 raw_line 用
+    # #2267 r2 评审 P2-N1:等价断言比的是排序后的行,对顺序不敏感,补一条对顺序敏感的断言钉住「关轮确实没排」
+    assert off_lines_in_order != on_lines_in_order
+    off_lines = sorted(off_lines_in_order)
+    on_lines = sorted(on_lines_in_order)
     assert off_lines == on_lines
     assert off_lines                          # 确实写了行
 
