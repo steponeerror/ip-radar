@@ -1,4 +1,4 @@
-"""proto_merged 的行为钉子(#2221):复制、边界扰动、段轴点数、CLI 只读。
+"""proto_merged 的行为钉子(#2221):复制、边界扰动、段轴点数、CLI 只读、切桶落盘。
 
 跑法:cwd=backend(或工作树根跑 pytest scripts)。
 """
@@ -280,7 +280,7 @@ def test_cli_bucket_on_small_fixture_writes_only_out_dir(tmp_path, monkeypatch, 
         "--n-sources", "0"])
     assert rc == 0
     out_text = capsys.readouterr().out
-    assert "base=1" in out_text and "bucket out=" in out_text
+    assert "base_sources=2" in out_text and "bucket out=" in out_text
     names = json.loads((out / "names.json").read_text(encoding="utf-8"))
     assert [n["name"] for n in names] == ["a", "b"]
     assert os.listdir(tmp_path) == [out.name]
@@ -290,6 +290,76 @@ def test_cli_bucket_on_small_fixture_writes_only_out_dir(tmp_path, monkeypatch, 
     assert rc2 == 2
 
 
+def test_write_buckets_chunk_boundary_does_not_change_bytes(tmp_path):
+    # 分片边界(缺省 2^21 条)钉死:chunk=3 把同一输入切在记录中间,桶文件
+    # 必须与缺省 chunk 逐字节相同——分片只是控内存,不是另一种写法
+    import hashlib
+
+    pairs = [(i * 100, i * 100 + 50) for i in range(5)]
+    pairs[2] = (200, 2**24 + 9)  # 一条跨桶
+    base = [_src("a", pairs), _src("b", [(500, 600)])]
+    copies = list(proto_merged.replicate(base, 4, "copy", seed=2221))
+    d1, d2 = tmp_path / "def", tmp_path / "c3"
+    proto_merged.write_buckets(copies, d1)
+    proto_merged.write_buckets(copies, d2, chunk=3)
+    for p in sorted((d1 / "buckets").iterdir()):
+        h = hashlib.sha256(p.read_bytes()).hexdigest()
+        h2 = hashlib.sha256((d2 / "buckets" / p.name).read_bytes()).hexdigest()
+        assert h == h2
+
+
+def test_cli_bucket_passes_args_to_replicate(tmp_path, monkeypatch):
+    # 照 test_cli_synth_passes_jitter_hosts_to_replicate 的记录器写法:只钉输出
+    # 钉不住参数接线,漏传 jitter_hosts 时 replicate 的缺省 256 顶上,读数会被
+    # 打错标签(#2241 二轮评审 P2-2 同款漏法)
+    small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    seen = {}
+    real = proto_merged.replicate
+
+    def record(base, n_sources, mode, seed, jitter_hosts=None):
+        seen.update(n_sources=n_sources, mode=mode, seed=seed,
+                    jitter_hosts=jitter_hosts)
+        return real(base, n_sources, mode, seed, jitter_hosts)
+
+    monkeypatch.setattr(proto_merged, "replicate", record)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(out),
+        "--n-sources", "7", "--mode", "jitter", "--jitter-hosts", "3",
+        "--seed", "2221"])
+    assert rc == 0
+    assert seen == {"n_sources": 7, "mode": "jitter", "seed": 2221,
+                    "jitter_hosts": 3}
+
+
+def test_cli_bucket_rejects_non_power_of_two_buckets(tmp_path, capsys):
+    # argparse type 报错走 p.error → SystemExit(2),不是返回码
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "out"),
+            "--buckets", "3"])
+    assert ei.value.code == 2
+    assert "must be a power of two in [1, 1024]" in capsys.readouterr().err
+
+
+def test_cli_bucket_two_buckets_split_record_across_half_address_space(tmp_path, monkeypatch):
+    # --buckets 2 = 按 2^31 切;一条跨 2**31 的记录必须两桶各留裁边段
+    import os
+
+    small_base = [_src("a", [(2**31 - 5, 2**31 + 5)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(out),
+        "--n-sources", "0", "--buckets", "2"])
+    assert rc == 0
+    assert os.path.exists(out / "buckets" / "b0000.u32")
+    assert os.path.exists(out / "buckets" / "b0001.u32")
 # ── 7. build:段轴 / 稀疏索引 / 富化位图(T09 第 2 遍上半)──────────
 
 def _make_buckets(tmp_path, sources, bits=2):

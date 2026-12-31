@@ -171,7 +171,7 @@ class BucketStats:
     bytes_: int  # = split_records * 12
 
 
-def write_buckets(sources, out_dir, n_buckets_bits: int = 8) -> BucketStats:
+def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 21) -> BucketStats:
     """逐源切桶追加写(names.json + buckets/b*.u32),返回统计。
 
     跨桶记录在每个桶里裁成桶内区间后再写(设计稿 §5.1):每条记录按
@@ -179,7 +179,9 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8) -> BucketStats:
     (桶号, 桶内起点) 排序追加。源内 st 升序 + 分片按 st 顺序处理,桶内
     起点自然升序。句柄惰性打开、建表期间常开;写完 flush + fsync 文件
     再 fsync 目录(设计稿 §5.3 落盘顺序)。同一种子同一输入写两次,桶
-    文件逐字节相同(T10 摘要可复现的前提)。
+    文件逐字节相同(T10 摘要可复现的前提)。names.json 最后写:sources
+    是生成器,名单要流完才有;最后写也是完成标记——names.json 在就代表
+    这轮切桶完整落盘(设计稿 §5.3 里 meta.json 的同款语义)。
     """
     out = Path(out_dir)
     bucket_dir = out / "buckets"
@@ -187,13 +189,14 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8) -> BucketStats:
     shift = 32 - n_buckets_bits
     n_buckets = 1 << n_buckets_bits
     span = 1 << shift
-    # 分片大小:每片临时数组约 10 × 8 字节 × chunk ≈ 170 MB,控制峰值 RSS
-    chunk = 1 << 21
+    # 分片缺省 2^21 条:每片临时数组约 10 × 8 字节 × chunk ≈ 170 MB,控制峰值 RSS
     stats = {"records": 0, "split_records": 0, "nonempty": 0}
     names: list[dict] = []
     handles: dict[int, object] = {}
 
     def emit(src_id: int, st: np.ndarray, en: np.ndarray) -> None:
+        # 桶号+桶内起点排序不是恒等置换:同一桶会收到后面源的更小起点
+        # (源内/分片内升序只是段内保证),所以必须显式排
         # u32 值在 int64 里做桶号与裁边运算,避开 uint64/int64 混算落 float64
         st = st.astype(np.int64)
         en = en.astype(np.int64)
@@ -220,7 +223,7 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8) -> BucketStats:
             ], axis=1).astype("<u4")
             f = handles.get(int(b))
             if f is None:
-                f = open(bucket_dir / f"b{int(b):04d}.u32", "ab")
+                f = open(bucket_dir / f"b{int(b):04d}.u32", "wb")
                 handles[int(b)] = f
                 stats["nonempty"] += 1
             tri.tofile(f)
@@ -252,6 +255,11 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8) -> BucketStats:
         json.dump(names, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
+    dfd = os.open(out, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
     return BucketStats(
         sources=len(names), records=stats["records"],
         split_records=stats["split_records"], nonempty=stats["nonempty"],
@@ -323,8 +331,8 @@ def cmd_bucket(args) -> int:
                 + f" sources={args.n_sources}")
     else:
         sources = base
-        head = f"proto-merged: bucket {args.family} mode=copy base=1, sources={len(base)}"
-    stats = write_buckets(sources, out_dir, n_buckets_bits=args.bucket_bits)
+        head = f"proto-merged: bucket {args.family} mode=copy base_sources={len(base)}"
+    stats = write_buckets(sources, out_dir, n_buckets_bits=args.buckets.bit_length() - 1)
     print(head)
     print(
         f"proto-merged: bucket records={stats.records}"
@@ -555,6 +563,17 @@ def _bounded_int(lo: int):
     return parse
 
 
+def _power_of_two(lo: int, hi: int):
+    """argparse type:[lo, hi] 内的 2 的幂;上限封住 np.arange(n_buckets+1) 的
+    临时数组申请(4294967296 档 = 34 GB),也把打开文件句柄数限制在软限内。"""
+    def parse(v: str) -> int:
+        n = int(v)
+        if n < lo or n > hi or n & (n - 1):
+            raise argparse.ArgumentTypeError(f"must be a power of two in [{lo}, {hi}]")
+        return n
+    return parse
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="proto_merged", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -578,8 +597,9 @@ def main(argv=None) -> int:
     pb.add_argument("--mode", default="copy", choices=["copy", "jitter"])
     pb.add_argument("--jitter-hosts", type=_bounded_int(0), default=256)
     pb.add_argument("--seed", type=_bounded_int(0), default=2221)
-    pb.add_argument("--buckets", type=_bounded_int(1), default=256)
+    pb.add_argument("--buckets", type=_power_of_two(1, 1024), default=256)
     pb.set_defaults(fn=cmd_bucket)
+
 
     pd = sub.add_parser(
         "build", help="第 2 遍上半:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图")
