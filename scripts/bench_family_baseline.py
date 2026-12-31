@@ -256,6 +256,18 @@ def _hist_bucket(n_sparse: int) -> str:
     return str(n_sparse) if n_sparse < 5 else "5+"
 
 
+def _load_registry(data) -> object:
+    """装真注册表的唯一入口(cmd_* 的 registry=None 缺省路径)。
+    测试打这条缝换假注册表(同 bench_equiv._load_registry 的现成口径),
+    不在测试里 setattr 注册表模块的受监护名(#555 正门审计口径:
+    setattr(regmod, "enabled_sources", …) 会被
+    test_registry_front_door 当「绕过正门直写」拦下)。"""
+    os.environ["IP_RADAR_DATA_DIR"] = str(data)
+    from ipdb import _registry as reg
+    reg.load_db()
+    return reg
+
+
 def cmd_sample(data, families, *, n_miss: int, n_hit: int,
                n_candidates: int, seed: int, out,
                registry=None) -> int:
@@ -263,10 +275,7 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
         families = [f.strip() for f in families.split(",") if f.strip()]
     data, out = Path(data), Path(out)
     if registry is None:
-        os.environ["IP_RADAR_DATA_DIR"] = str(data)
-        from ipdb import _registry as reg
-        reg.load_db()
-        registry = reg
+        registry = _load_registry(data)
     rng = random.Random(seed)
     before = _dir_fingerprint(data)
 
@@ -528,11 +537,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
             allow_epoch_drift: bool = False, registry=None) -> int:
     data, samples_path, out = Path(data), Path(samples_path), Path(out)
     tier_list = [t.strip() for t in tiers.split(",") if t.strip()]
-    if not tier_list:
-        raise SystemExit("--tiers 为空,至少选一档 (hot/cache/first-touch)")
     unknown = [t for t in tier_list if t not in TIER_ORDER]
-    if unknown:
-        raise SystemExit(f"unknown tier(s) {unknown} (hot/cache/first-touch)")
+    # OCR-2240-r6-2:--tiers 传空串 / 只有逗号时 tier_list=[] 会静默落盘
+    # 空 results 退 0;与 unknown 同一处拦下,stderr 一行 + 退 2。
+    if not tier_list or unknown:
+        print(f"bench-family-baseline: tiers={tiers!r} 为空或含未知档 "
+              f"{unknown} (hot/cache/first-touch)", file=sys.stderr)
+        return 2
     # 分母口径:--arm today 缺省在 import 注册表之前关掉 SEGTABLE
     # (设计稿 §10;--arm merged 原样不动,合并表臂以后用)
     if arm == "today":
@@ -542,10 +553,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                   "已按分母口径关掉")
         os.environ["IP_RADAR_SEGTABLE"] = "0"
     if registry is None:
-        os.environ["IP_RADAR_DATA_DIR"] = str(data)
-        from ipdb import _registry as reg
-        reg.load_db()
-        registry = reg
+        registry = _load_registry(data)
 
     doc_in = json.loads(samples_path.read_text())
     # OCR-2240-2:run 自己的 result JSON(bench-family-baseline-v1)也带
@@ -605,6 +613,24 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
             s._set_reader4(env, disjoint)
             s._flat4 = (_farr.open_reader(s._lmdb_base, source_name=s.name)
                         if "v4" in getattr(s, "flat_array", ()) else None)
+            base6 = getattr(s, "_lmdb6_base", None)
+            if base6 is not None:
+                e6 = _l.read_ptr(base6)
+                if e6 is None:
+                    s._set_reader6(None, False)
+                else:
+                    s._set_reader6(
+                        _l.open_env_read(
+                            Path(base6).parent / f"{Path(base6).name}.{e6}"),
+                        _l.read_disjoint_flag(base6, e6))
+            # v6 槽同刷(OCR-2240-r6-1 / OCR-2245-r6-1):close_read_envs
+            # 把 load() 经 _load_v6_side 开的 v6 env 一并关了,不刷的话
+            # ipv6 冷档每样本首查都走 _query6 → lmdb.Error →
+            # _reopen_after_fault,重开开销落在计时窗内。不走
+            # load_v6_side_state:它开头的 cleanup_stale 是目录扫描 +
+            # rmtree,违背「数据目录零写入」契约(同上不走 load() 的
+            # 缘由)。open_env_read 在计时窗外的重开循环里调,meta 页
+            # 冷读不算进读数(OCR-2240-r2-1 同口径)。
 
     def release_flat():
         # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页

@@ -294,8 +294,12 @@ def _mk_run_reg(hits=None):
     clock = _Tick()
 
     class _RunReg:
+        # 源表放实例属性(#555 正门审计:变量名 reg 是静态注册表根,
+        # 不能对它 setattr 受监护名 enabled_sources;测试要换源表改 _srcs)
+        _srcs: list = []
+
         def enabled_sources(self):
-            return []
+            return self._srcs
 
         def lookup(self, key):
             clock.advance(int(key[-1]) * 1_000_000)
@@ -311,19 +315,14 @@ _RUN_KEYS = {"miss": [{"key": f"10.0.0.{i}"} for i in range(5)],
 
 def _run_cmd(tmp_path, monkeypatch, reg, samples, *, tiers="hot,first-touch",
              arm="today", extra=(), out_name="r.json"):
-    """走 CLI 入口跑 run;cmd_run 缺省把 ipdb._registry 模块本身当注册表
-    用(reg.load_db() 后 registry = reg),所以把假注册表的方法顶到模块
-    上。数据目录里只放一个无关文件,不装真库。"""
-    import ipdb._registry as regmod
+    """走 CLI 入口跑 run;cmd_run 缺省经 fb._load_registry 装真注册表,
+    这里打同一条缝直接回假注册表(不在测试里 setattr 注册表模块的
+    受监护名,#555 正门审计)。数据目录里只放一个无关文件,不装真库。"""
     data = tmp_path / "data"
     data.mkdir(exist_ok=True)
     (data / "keep.bin").write_text("x")
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(data))
-    monkeypatch.setattr(regmod, "load_db", lambda: None)
-    monkeypatch.setattr(regmod, "enabled_sources",
-                        lambda: reg.enabled_sources())
-    if hasattr(reg, "lookup"):
-        monkeypatch.setattr(regmod, "lookup", reg.lookup)
+    monkeypatch.setattr(fb, "_load_registry", lambda _data: reg)
     sp = tmp_path / "samples.json"
     sp.write_text(json.dumps(samples))
     out = tmp_path / out_name
@@ -445,6 +444,7 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
         name = "fake"
         filename = "fake"
         _lmdb_base = Path("/fake")
+        _lmdb6_base = Path("/fake/a6")
         flat_array = ("v4",)
         # FlatReader 解映射在 drop 前(OCR-2245-r5-1):close 记进 events
         class _flat4:
@@ -455,6 +455,9 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
             loads.append(self.filename)
         def _set_reader4(self, env, disjoint):
             events.append("slot")
+
+        def _set_reader6(self, env, disjoint):
+            events.append("slot6")
     # refresh 只刷槽不走 load()(OCR-2240-r5-2):read_ptr /
     # read_disjoint_flag / open_reader 假实现,槽刷新记 events
     monkeypatch.setattr(_lmdb_mod, "read_ptr", lambda base: 1)
@@ -463,8 +466,7 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     import ipdb._sources._flatarray as _farr_mod
     monkeypatch.setattr(_farr_mod, "open_reader",
                         lambda base, source_name=None: _LmdbSrc._flat4())
-    monkeypatch.setattr(reg, "enabled_sources",
-                        lambda: [_LmdbSrc()])
+    reg._srcs = [_LmdbSrc()]
     # epochs 指纹也要跟 enabled_sources 一致,免得撞保鲜检查
     monkeypatch.setattr(fb.be, "_epochs_fingerprint",
                         lambda _reg: ({"fake": 1}, "fake-md5"))
@@ -484,12 +486,16 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     # 每样本 close → flatclose → drop → 重开三个现役 env 目录(去重后;
     # meta 页不进计时窗,OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页
     # 冷读算进 wall)
+    # v6 槽同刷(OCR-2240-r6-1):refresh 在 v4 槽后重开 v6 env 并写
+    # _set_reader6;close_read_envs 关掉的 v6 env 不重开的话,ipv6 冷档
+    # 每样本首查都在计时窗内走 _reopen_after_fault
     assert events == ["close", "flatclose", "drop", "open", "open",
-                      "open", "slot"] * 7
+                      "open", "slot", "open", "slot6"] * 7
     # 清页缓存清单 = data.mdb ×2 + 扁平派生件(OCR-2245-r4-1)
     assert sorted(dropped[0]) == ["/fake/a/data.mdb", "/fake/b/data.mdb",
                                   "/fake/flat/flat.bin"]
     assert events.count("slot") == 7  # 每样本一次槽刷新,不整走 load()
+    assert events.count("slot6") == 7  # v6 槽同口径(OCR-2240-r6-1)
     assert loads == []  # refresh 不碰 load()(cleanup_stale 会 rmtree)
     # flat_sources 按真值判(flat_array 缺省空元组,不是 None;OCR-2240-r3-1)
     assert doc["flat_sources"] == 1
@@ -520,11 +526,8 @@ def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
                  tiers="hot", extra=("--families", "ip4"),
                  out_name="badfam.json")
     assert "unknown family" in str(ei.value)
-    # OCR-2245-4:--tiers 为空同一类「空产出退 0」,直接报错
-    with pytest.raises(SystemExit) as ei:
-        _run_cmd(tmp_path, monkeypatch, reg, samples,
-                 tiers=",", out_name="badtiers.json")
-    assert "--tiers" in str(ei.value)
+    # OCR-2245-4:--tiers 为空同一类「空产出退 0」;统一拦在 cmd_run
+    # 开头的 stderr + 退 2(OCR-2240-r6-2),专测 test_run_rejects_empty_tiers
 
 def test_stale_samples_are_refused(tmp_path, monkeypatch):
     reg, _ = _mk_run_reg()
@@ -769,3 +772,14 @@ def test_report_meta_follows_last_file(tmp_path):
             if l.startswith("| ") and "---" not in l
             and not l.startswith("| 族 |")]
     assert not any("候选不够" in r for r in rows)
+
+
+# ── 16. --tiers 空串不静默退 0(OCR-2240-r6-2)──────────────────────
+
+def test_run_rejects_empty_tiers(tmp_path, monkeypatch):
+    reg, _ = _mk_run_reg()
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg,
+                              _samples_doc(reg), tiers=",",
+                              out_name="empty.json")
+    assert rc == 2, out_s
+    assert not out.exists()
