@@ -258,12 +258,14 @@ def test_both_stage_heartbeats_emitted(tmp_path, monkeypatch):
 # ── T7 开关缺省 ────────────────────────────────────────────────
 
 def test_sorted_feed_switch(tmp_path, monkeypatch):
+    # #2267:缺省改为开(所有者 2027-01-01 裁,rulings Q2);`=0` 仍是回退口。
     from ipdb._hashretention._hook import sorted_feed_enabled
     monkeypatch.delenv("IP_RADAR_RETENTION_SORTED_FEED", raising=False)
-    assert sorted_feed_enabled() is False
-    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", "1")
     assert sorted_feed_enabled() is True
-    for v in ("0", "true", "yes"):
+    for v in ("1", "yes", "true", "on"):
+        monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", v)
+        assert sorted_feed_enabled() is True, v
+    for v in ("0", "false", "no", "off", ""):
         monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", v)
         assert sorted_feed_enabled() is False, v
 
@@ -294,11 +296,9 @@ def _raw_lines(root: Path, source: str) -> list[str]:
     return lines
 
 
-def _archive_round(src, root: Path, monkeypatch, env_value: str | None):
-    if env_value is None:
-        monkeypatch.delenv("IP_RADAR_RETENTION_SORTED_FEED", raising=False)
-    else:
-        monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", env_value)
+def _archive_round(src, root: Path, monkeypatch, env_value: str):
+    # #2267:未设 = 缺省开,「关」的那轮必须显式 setenv("0")。
+    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", env_value)
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
     rep = archive_source_keys(src, root=root, round_at=FIXED_NOW, store=store)
     assert rep is not None
@@ -321,7 +321,7 @@ def test_end_to_end_sorted_feed_matches_unsorted(tmp_path, monkeypatch):
     staged.commit()
 
     root_off = tmp_path / "off" / "hash-retention"
-    rep_off = _archive_round(src_off, root_off, monkeypatch, None)
+    rep_off = _archive_round(src_off, root_off, monkeypatch, "0")
 
     # 开的那轮:同一批键,另一个源的键库
     (tmp_path / "on").mkdir(parents=True)
@@ -337,9 +337,12 @@ def test_end_to_end_sorted_feed_matches_unsorted(tmp_path, monkeypatch):
         assert getattr(rep_off, f) == getattr(rep_on, f), f
 
     # 原始文件解压后逐行排序比较(行序允许变)
-    off_lines = sorted(_raw_lines(root_off, src_off.name))
-    on_lines = sorted(_raw_lines(root_on, src_on.name))
+    off_lines_in_order = _raw_lines(root_off, src_off.name)
     on_lines_in_order = _raw_lines(root_on, src_on.name)   # 写入序,给 raw_line 用
+    # #2267 r2 评审 P2-N1:等价断言比的是排序后的行,对顺序不敏感,补一条对顺序敏感的断言钉住「关轮确实没排」
+    assert off_lines_in_order != on_lines_in_order
+    off_lines = sorted(off_lines_in_order)
+    on_lines = sorted(on_lines_in_order)
     assert off_lines == on_lines
     assert off_lines                          # 确实写了行
 
