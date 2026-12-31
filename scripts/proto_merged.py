@@ -198,7 +198,7 @@ def main(argv=None) -> int:
     ps.add_argument("--mode", default="copy", choices=["copy", "jitter"])
     # jitter-hosts 允许 0(等价 copy),只禁负数
     ps.add_argument("--jitter-hosts", type=_bounded_int(0), default=256)
-    ps.add_argument("--seed", type=int, default=2221)
+    ps.add_argument("--seed", type=_bounded_int(0), default=2221)  # 负数会在 default_rng 里 traceback
     ps.set_defaults(fn=cmd_synth)
 
     args = p.parse_args(argv)
