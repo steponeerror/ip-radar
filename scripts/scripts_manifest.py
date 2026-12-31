@@ -93,6 +93,8 @@ MANIFEST = {
     "test_pr_body_set.py": {"cat": "test", "use": "pr_body_set 的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_pre_commit_hook.py": {"cat": "test", "use": "pre-commit 钩子的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_probe_egress.py": {"cat": "test", "use": "probe-egress 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "proto_keytable.py": {"cat": "tool", "use": "键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆)", "callers": ["scripts"], "tests": ["test_proto_keytable.py"]},
+    "test_proto_keytable.py": {"cat": "test", "use": "proto_keytable 的行为钉子测试(#2221:归并去重、稀疏索引、布隆、字节级一致、边车复用)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_proto_merged.py": {"cat": "test", "use": "proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_psl_update_check.py": {"cat": "test", "use": "psl_update_check 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_pytest_ipradar_wrapper.py": {"cat": "test", "use": "pytest_ipradar.sh 包装器的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
