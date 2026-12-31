@@ -2,7 +2,19 @@
 """合并表原型(只量不改,#2221,父票 #2195「提速 100 倍」;设计稿 §5.1 / §8 / §11)。
 
 本文件是合并建表原型的子命令入口;T09–T12(建表、读侧、bench)继续往
-同一个文件追加子命令。现有 ``synth``(T07)与 ``bucket``(T08 第 1 遍)。
+同一个文件追加子命令。现有 ``synth``(T07)、``bucket``(T08 第 1 遍)与
+``build``(T09 第 2 遍上半:段轴 / 稀疏索引 / 富化位图)。
+
+build:顺序读 ``bucket`` 落好的桶目录,逐桶按(起点, 终点, 来源号)排序,
+用「全部起点 ∪ (终点 + 1)」去重得到该桶的段起点,追加写 ``starts.u32``
+(格式 1 同款:小端 u32,段 = [starts[i], starts[i+1]),末段到 2^32 − 1);
+``sparse.idx`` 每 1024 段一项(起点 u32 + 段号 u32,小端,共 8 字节);
+``enrich.u8`` 给密集源按段涂位图(每段 ``nb_dense`` 字节,字节内低位在前,
+同 ``SegTable.members`` 的读法)。密集源 = ``names.json`` 的 ``base`` 在
+富源名单里的来源;超过 ``--max-dense`` 位宽不报错退出、打 ``fallback=1``
+整体回退全稀疏(生产报错口径归 T18)。终点 + 1 == 本桶终点 + 1 的裁剪
+伪边界丢弃(与 T07 丢弃回绕边界同理);延续记录的起点会补上这个点。成员表与 ``meta.json`` 归 T10,本命令只写
+``build.partial.json`` 过渡件。设计稿 design-scale-1000.md §3.1 / §5.1。
 
 bucket:把记录流按地址前 n_buckets_bits 位(生产 8 位 = 256 个桶)切桶落盘,
 写 ``<out>/names.json`` 与 ``<out>/buckets/b0000.u32 …``。桶文件是裸定宽
@@ -32,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import mmap
 import os
 import sys
 import time
@@ -318,6 +331,170 @@ def cmd_bucket(args) -> int:
     return 0
 
 
+# 设计稿 §3.1 的富源封闭集合(进位图的来源;原型只按名单认,不做覆盖率分类)
+_DENSE_DEFAULT_NAMES = (
+    "dbip_city", "geolite_city", "ipinfo_lite", "sapics_origin_asn",
+    "rir_delegated", "rir_org", "rir_abuse", "sapics_user_country")
+_SPARSE_EVERY = 1024
+
+
+@dataclass(frozen=True, slots=True)
+class BuildStats:
+    sources: int
+    nseg: int  # 段数(= starts.u32 的项数)
+    dense: int  # 进位图的来源数
+    nb_dense: int  # 每段字节数 = ceil(dense / 8);全稀疏时 0
+    fallback: int  # 1 = 密集源超位宽上限,整体回退全稀疏
+    files_bytes: int  # starts.u32 / sparse.idx / enrich.u8 三个文件字节和
+
+
+def load_names(bucket_dir) -> list[dict]:
+    """读桶目录的来源名单并核对必需键(缺键 = 坏输入,退 1)。"""
+    names = json.loads((Path(bucket_dir) / "names.json").read_text(encoding="utf-8"))
+    for i, n in enumerate(names):
+        for key in ("name", "base"):
+            if key not in n:
+                raise ValueError(
+                    f"proto-merged: names.json item {i} missing key {key!r}")
+    return names
+
+
+def write_sparse_idx(starts_path, sparse_path, every: int = _SPARSE_EVERY) -> int:
+    """给 starts.u32 写稀疏索引(每 every 段一项:起点 u32 + 段号 u32,小端);
+    返回项数。第 j 项 = (starts[j*every], j*every)。1024 段 × 4 字节 = 4096,
+    一项恰对齐 starts.u32 的第 j 页,段不跨桶,无需过渡页(设计稿 §5.1)。
+    """
+    with open(starts_path, "rb") as f:
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+    try:
+        starts = np.frombuffer(mm, dtype="<u4")
+        nseg = len(starts)
+        n_items = (nseg - 1) // every + 1 if nseg else 0
+        if n_items:
+            seg = np.arange(n_items, dtype=np.int64) * every
+            out = np.empty((n_items, 2), dtype="<u4")
+            out[:, 0] = starts[seg]
+            out[:, 1] = seg
+            out.tofile(sparse_path)
+        else:
+            Path(sparse_path).write_bytes(b"")
+        n_items = int(n_items)
+        del starts
+        return n_items
+    finally:
+        # frombuffer 持有 mmap 的导出指针,先解除引用再 close(BufferError)
+        mm.close()
+
+
+def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
+                n_buckets_bits: int = 8) -> BuildStats:
+    """第 2 遍上半(设计稿 §5.1):逐桶排序、事件去重算段轴,顺序追加写
+    starts.u32 与 enrich.u8,再写 sparse.idx。返回统计;不写成员表与 meta.json。
+    """
+    names = load_names(bucket_dir)
+    dense_want = set(dense_base_names)
+    dense_idx = sorted(
+        i for i, n in enumerate(names) if n["base"] in dense_want)
+    dense = len(dense_idx)
+    fallback = 0
+    if dense > max_dense:
+        # 原型不报错退出,拿全稀疏的读数;生产口径(报错 / 阈值)归 T18
+        fallback, dense_idx, dense = 1, [], 0
+    nb_dense = (dense + 7) // 8
+    out = Path(out_dir)
+    out.mkdir(parents=True)
+    nseg = 0
+    bdir = Path(bucket_dir) / "buckets"
+    with open(out / "starts.u32", "wb") as f_starts, \
+            open(out / "enrich.u8", "wb") as f_enrich:
+        for b in range(256):
+            p = bdir / f"b{b:04d}.u32"
+            if not p.exists():
+                continue
+            flat = np.fromfile(p, dtype="<u4")
+            if flat.size % 3:
+                raise ValueError(f"proto-merged: bucket file not a multiple of 12 bytes: {p}")
+            rec = flat.reshape(-1, 3)
+            order = np.lexsort((rec[:, 2], rec[:, 1], rec[:, 0]))
+            st = rec[order, 0]
+            en = rec[order, 1]
+            src = rec[order, 2]
+            # u64 里做终点 + 1,避开 2^32 - 1 的回绕;终点 + 1 == 本桶终点 + 1
+            # 的丢弃(T08 裁剪出的桶尾伪边界,延续记录的 st 会补上这个点;
+            # 与 T07 丢弃回绕边界同理)
+            en1 = en.astype(np.uint64) + 1
+            events = np.unique(np.concatenate(
+                [st.astype(np.uint64), en1[en1 != (b + 1) << (32 - n_buckets_bits)]]))
+            bs = events.astype(np.uint32)  # 本桶的段起点,升序去重
+            bs.tofile(f_starts)
+            if nb_dense:
+                lo = np.searchsorted(bs, st, side="right") - 1
+                hi = np.searchsorted(bs, en, side="right") - 1
+                span = hi - lo + 1
+                total = int(span.sum())
+                cum = np.concatenate(([0], np.cumsum(span[:-1])))
+                segp = np.repeat(lo, span) + (
+                    np.arange(total, dtype=np.int64) - np.repeat(cum, span))
+                srcp = np.repeat(src, span)
+                buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
+                flatbuf = buf.ravel()
+                for d_pos, si in enumerate(dense_idx):
+                    segs = segp[srcp == si]
+                    np.bitwise_or.at(
+                        flatbuf, segs * nb_dense + (d_pos >> 3),
+                        np.uint8(1 << (d_pos & 7)))
+                buf.tofile(f_enrich)
+            nseg += len(bs)
+        f_starts.flush()
+        os.fsync(f_starts.fileno())
+        f_enrich.flush()
+        os.fsync(f_enrich.fileno())
+    n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
+    files_bytes = sum((out / n).stat().st_size
+                      for n in ("starts.u32", "sparse.idx", "enrich.u8"))
+    partial = {
+        "nseg": nseg, "dense": dense, "nb_dense": nb_dense,
+        "fallback": fallback, "sparse_every": _SPARSE_EVERY,
+        "names": [n["name"] for n in names],
+    }
+    with open(out / "build.partial.json", "w", encoding="utf-8") as f:
+        json.dump(partial, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    return BuildStats(
+        sources=len(names), nseg=nseg, dense=dense, nb_dense=nb_dense,
+        fallback=fallback, files_bytes=files_bytes), n_items
+
+
+def cmd_build(args) -> int:
+    t0 = time.monotonic()
+    out_dir = Path(args.out)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        print(f"proto-merged: out dir not empty: {out_dir}", file=sys.stderr)
+        return 2
+    bdir = Path(args.buckets)
+    if not (bdir / "names.json").is_file():
+        print(f"proto-merged: cannot read bucket dir {bdir}: names.json missing",
+              file=sys.stderr)
+        return 2
+    dense_names = [s for s in args.dense_names.split(",") if s]
+    try:
+        stats, n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
+                                     n_buckets_bits=args.bucket_bits)
+    except (OSError, ValueError) as e:
+        # 缺键 / 桶文件长度不是 12 的倍数 = 坏输入退 1;目录读不到走上面的 2
+        print(f"proto-merged: {e}", file=sys.stderr)
+        return 1
+    print(
+        f"proto-merged: build v4 sources={stats.sources} nseg={stats.nseg}"
+        f" dense={stats.dense} nb_dense={stats.nb_dense}"
+        f" fallback={stats.fallback} files_bytes={stats.files_bytes}"
+        f" peak_rss_mb={_peak_rss_mb():.0f} secs={time.monotonic() - t0:.1f}")
+    print(f"proto-merged: build out={out_dir.resolve()}"
+          f" sparse_items={n_items}")
+    return 0
+
+
 def _bounded_int(lo: int):
     """argparse type:拒绝小于 lo 的整数(下界由调用点给)。"""
     def parse(v: str) -> int:
@@ -353,6 +530,18 @@ def main(argv=None) -> int:
     pb.add_argument("--seed", type=_bounded_int(0), default=2221)
     pb.add_argument("--buckets", type=_bounded_int(1), default=256)
     pb.set_defaults(fn=cmd_bucket)
+
+    pd = sub.add_parser(
+        "build", help="第 2 遍上半:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图")
+    pd.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
+    pd.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
+    pd.add_argument("--dense-names", default=",".join(_DENSE_DEFAULT_NAMES),
+                    help="逗号分隔的密集源基名名单(缺省 = 设计稿 §3.1 的八个)")
+    pd.add_argument("--max-dense", type=_bounded_int(1), default=16,
+                    help="位宽上限;超过打 fallback=1 回退全稀疏")
+    pd.add_argument("--bucket-bits", type=_bounded_int(1), default=8,
+                    help="桶目录的桶位宽(须与 bucket --buckets 一致)")
+    pd.set_defaults(fn=cmd_build)
 
     args = p.parse_args(argv)
     if getattr(args, "fn", None) is cmd_bucket:
