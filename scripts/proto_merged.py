@@ -54,7 +54,7 @@ class SourceRecords:
 def load_base_sources(data_dir, family: str = "v4") -> list[SourceRecords]:
     """读出参与建表的基源的区间记录(只读,不写数据目录)。"""
     if family != "v4":
-        raise SystemExit(f"proto_merged: family={family!r} 不支持,本票只做 v4(T13 做 v6)")
+        raise ValueError(f"proto_merged: family={family!r} 不支持,本票只做 v4(T13 做 v6)")
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     from ipdb import _segtable
 
@@ -123,7 +123,7 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
                 np.left_shift(np.int64(1), shift).astype(np.uint8))
     tbl = np.frombuffer(_POPCOUNT, dtype=np.uint8)
     # 分片累加:整张 tbl[bitmap] 会再物化一份同尺寸临时数组,把峰值 RSS 抬高
-    # 一倍,而本命令打印的 peak_rss_mb 正是后续建表票的预算输入(#2241 OCR-1)
+    # 一倍(copy 冒烟实测 peak_rss_mb=1197),而本命令打印的 peak_rss_mb 正是后续建表票的预算输入
     step = 1 << 26  # 64 MiB 一片
     return sum(int(tbl[bitmap[i:i + step]].sum()) for i in range(0, len(bitmap), step))
 
@@ -137,12 +137,12 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
 
 def cmd_synth(args) -> int:
     t0 = time.monotonic()
-    import lmdb
     try:
+        import lmdb
         base = load_base_sources(args.data, args.family)
     except (OSError, ValueError, lmdb.Error) as e:
         # lmdb.Error 不是 OSError 子类(_base/_hashretention 同款口径),坏数据目录
-        # 走 rc=2 而不是 traceback(#2241 OCR-2)
+        # 走 rc=2 而不是 traceback
         print(f"proto-merged: cannot read data dir {args.data}: {e}", file=sys.stderr)
         return 2
     if not base:
@@ -179,6 +179,16 @@ def _peak_rss_mb() -> float:
     return _segtable.peak_rss_mb()
 
 
+def _bounded_int(lo: int):
+    """argparse type:拒绝小于 lo 的整数(下界由调用点给)。"""
+    def parse(v: str) -> int:
+        n = int(v)
+        if n < lo:
+            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        return n
+    return parse
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="proto_merged", description=__doc__.splitlines()[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -186,14 +196,6 @@ def main(argv=None) -> int:
     ps = sub.add_parser("synth", help="合成 N 源记录流并数合并后段轴点数(只打统计)")
     ps.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
     ps.add_argument("--family", default="v4", choices=["v4"])
-    def _bounded_int(lo: int):
-        def parse(v: str) -> int:
-            n = int(v)
-            if n < lo:
-                raise argparse.ArgumentTypeError(f"must be >= {lo}")
-            return n
-        return parse
-
     ps.add_argument("--n-sources", type=_bounded_int(1), default=1000)
     ps.add_argument("--mode", default="copy", choices=["copy", "jitter"])
     # jitter-hosts 允许 0(等价 copy),只禁负数

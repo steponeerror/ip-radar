@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 _SCRIPTS = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
@@ -110,3 +111,51 @@ def test_cli_synth_on_small_fixture_prints_count_and_writes_nothing(
     cv = int(base_line.split("axis_points_check=")[1].split()[0])
     assert bv == cv
     assert os.listdir(tmp_path) == []
+
+
+def test_cli_synth_jitter_mode_prints_jitter_hosts_and_writes_nothing(
+        tmp_path, monkeypatch, capsys):
+    import os
+
+    small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v4",
+        "--n-sources", "7", "--mode", "jitter", "--jitter-hosts", "3",
+        "--seed", "2221"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    # 首行报出 jitter_hosts,末行报出计数且不小于基线(只放宽不收窄)
+    assert "jitter_hosts=3" in out.splitlines()[0]
+    tail = [l for l in out.splitlines() if "axis_points_synth=" in l][-1]
+    bv = int(tail.split("axis_points_base=")[1].split()[0])
+    sv = int(tail.split("axis_points_synth=")[1].split()[0])
+    assert sv >= bv
+    assert os.listdir(tmp_path) == []
+
+
+# ── 5. 退码与参数下界(#2241 一轮评审 P3-1 / P3-3)────────────────
+
+def test_cli_synth_lmdb_error_returns_2(tmp_path, monkeypatch, capsys):
+    import lmdb
+
+    def boom(data_dir, family="v4"):
+        raise lmdb.Error("mock: bad data dir")
+    monkeypatch.setattr(proto_merged, "load_base_sources", boom)
+    rc = proto_merged.main(["synth", "--data", str(tmp_path)])
+    assert rc == 2
+    assert "cannot read data dir" in capsys.readouterr().err
+
+
+def test_cli_synth_negative_seed_rejected_with_exit_2(tmp_path):
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main(["synth", "--data", str(tmp_path), "--seed", "-1"])
+    assert ei.value.code == 2
+
+
+def test_load_base_sources_rejects_non_v4_with_value_error():
+    # family != "v4" 走 ValueError(cmd_synth 捕获后退 2),不再 raise SystemExit(退 1)
+    with pytest.raises(ValueError):
+        proto_merged.load_base_sources("/nonexistent", family="v6")
