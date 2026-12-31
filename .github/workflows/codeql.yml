@@ -1,11 +1,12 @@
 # CodeQL 静态扫描(工单 #2263;背景 Strix CI 专题裁决 2026-12-31 Q8)。
-# 红了显示红(init / analyze 步不吞错);合并不挡——scripts/merge_pr.py 按
+# 红了显示红(analyze 步不吞错;init 步吞错,由 analyze 红与结论步兑);合并不挡——scripts/merge_pr.py 按
 # 工作流身份豁免本工作流(所有者裁决 2026-12-31 Q8 + 2027-01-01 B),
-# 分支保护层它也不是必需检查;结果只进 Code scanning。定时 / 手动腿另由
-# 末尾结论步判红(有问题 / 没跑成在 Actions 页面红)。
+# 分支保护层它也不是必需检查;结果只进 Code scanning。末尾结论步在各腿
+# (PR / 定时 / 手动)上把「init 没跑成」判红(有问题 / 没跑成在 Actions 页面红)。
 # 为什么单独一张工作流:不占 ci.yml 的 backend job 35 分钟帽(票 #2232)。
 # 触发:每周一 04:10 UTC 定期 + 手动 + 改到被扫代码的 PR(python / javascript-typescript;
-# frontend 与 ops 实际以 .ts / .mjs 为主(77 个 .ts、6 个 .js、172 个 .mjs,
+# frontend 与 ops 实际以 .ts / .mjs 为主(77 个 .ts、2 个 .js、172 个 .mjs,
+# 口径:git tracked 文件,`rg --files -g '*.js' | grep -v node_modules | wc -l`;
 # 均归 javascript-typescript 抽取器),故用 javascript-typescript 而非纯 javascript)。
 # Python 是解释型,init 后无需 autobuild 编译步,直接 analyze。
 # 取舍:扫描前不装依赖(无 npm ci / pip install),TS 类型信息与 Python 导入
@@ -67,10 +68,10 @@ jobs:
         with:
           category: "/language:${{ matrix.language }}"
 
-      # 结论步(照 audit.yml):定时 / 手动腿上 init 没跑成 = 红,只在 Actions
-      # 页面显示,不进必需检查、不挡合并;PR 腿 analyze 自己红。
+      # 结论步(照 audit.yml):init 没跑成 = 红(PR 腿也跑;analyze 随之红,合
+      # 并层由 merge_pr.py 豁免不挡合并)。只在工作流层面显示红,不进必需检查。
       - name: 结论(扫描没跑成=红,不挡合并)
-        if: always() && github.event_name != 'pull_request' && (steps.init.outcome != 'success' || steps.analyze.outcome != 'success')
+        if: always() && (steps.init.outcome != 'success' || steps.analyze.outcome != 'success')
         run: |
           echo "CodeQL 结论:init=${{ steps.init.outcome }} analyze=${{ steps.analyze.outcome }}(language=${{ matrix.language }})"
           exit 1

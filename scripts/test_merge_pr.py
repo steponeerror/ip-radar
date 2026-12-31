@@ -219,6 +219,45 @@ def test_decide_codeql_failure_not_gating(capsys: pytest.CaptureFixture[str]) ->
     assert "忽略" in capsys.readouterr().out
 
 
+def test_decide_codeql_in_progress_not_gating(capsys: pytest.CaptureFixture[str]) -> None:
+    """(#2263 r4 P2-1)CodeQL 条目未完成(IN_PROGRESS)同样豁免,仍判可合;
+    豁免盖整条状态,不只盖红(裁决 B「真不持门」)。"""
+    pr = _cancel_dedup_pr([
+        _check_run("codeql (python)", status="IN_PROGRESS", conclusion=None,
+                   workflow_name="CodeQL (weekly, non-gating)"),
+        _check_run("frontend", conclusion="SUCCESS", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+    out = capsys.readouterr().out
+    assert "忽略" in out and "IN_PROGRESS" in out, out
+
+
+def test_decide_codeql_all_cancelled_not_gating(capsys: pytest.CaptureFixture[str]) -> None:
+    """(#2263 r4 P2-1)CodeQL 整组被取消(手动取消 / 超时)不拦合并,
+    只明写放行——OCR-2264-1 的 CANCELLED 形态。"""
+    pr = _cancel_dedup_pr([
+        _check_run("codeql (python)", conclusion="CANCELLED",
+                   workflow_name="CodeQL (weekly, non-gating)"),
+        _check_run("frontend", conclusion="SUCCESS", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+    out = capsys.readouterr().out
+    assert "忽略" in out and "CANCELLED" in out, out
+
+
+def test_decide_ci_workflow_job_named_codeql_still_fails() -> None:
+    """(#2263 r4 P3-1)豁免按工作流身份(workflowName),不按 job 名子串:
+    CI 工作流里叫 codeql 的 job 红了照旧拒合。"""
+    pr = _cancel_dedup_pr([
+        _check_run("codeql (python)", conclusion="FAILURE", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "codeql (python)" in reason, reason
+
+
 def test_decide_other_workflow_failure_still_fails() -> None:
     """(#2263)其他工作流的红照旧拒合——豁免名单只有 CodeQL 一条。
     豁免误伤别的工作流(比如按「红=跳过」放宽)的实现必红。"""

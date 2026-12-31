@@ -8,11 +8,14 @@ CHANGELOG 顶冲突每张手解、工作树占分支导致退码 1。判定 / �
 
 用法:python3 scripts/merge_pr.py <PR 号> [--dry-run]
 
-判定(decide,纯函数,2026-12-18 评审 P1-2 后「失败即拒绝」):
+判定(decide,2026-12-18 评审 P1-2 后「失败即拒绝」;豁免条目由
+_check_classifications 打印,不是纯函数):
 - state:MERGED → 「已合并」类别(先清理工作树 / 本地 / 远端分支,主检出再拉取 + 结构闸;#2094 起见下文);CLOSED 等非
   OPEN → 拒;只有 OPEN 继续;
 - 结论走白名单 {SUCCESS, SKIPPED, NEUTRAL}(SKIPPED 空等教训 #1322/#1324);
-  白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED);rollup 条目先归一化
+  白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED),唯 `NON_GATING_WORKFLOWS`
+  里的不持门工作流(#2263,CodeQL)整条豁免——未完成 / 被取消 / 白名单外结论
+  都只打印不计入,其余工作流照旧;rollup 条目先归一化
   (二审 P2-3):CheckRun 看 status / conclusion,StatusContext(字段是
   context / state)看 state——SUCCESS 算过,PENDING / EXPECTED 算未完成,
   ERROR / FAILURE 算未过;statusCheckRollup 为空算未就绪;
@@ -159,6 +162,13 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
             else:
                 bad.append(name)
             continue
+        # #2263 r4(P2-1,裁决 B「真不持门」):豁免按工作流身份盖整条——
+        # 未完成(IN_PROGRESS 等)与被取消同样不挡合并,不只豁免红;
+        # 明写 status / conclusion 放行,证据不静默。
+        if c.get("workflowName") in NON_GATING_WORKFLOWS:
+            print(f"忽略了 {c.get('workflowName')}(不持门):{name} "
+                  f"status={c.get('status')} conclusion={c.get('conclusion')}")
+            continue
         if c.get("status") != "COMPLETED":
             incomplete.append(name)
             continue
@@ -168,16 +178,14 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
             only_cancelled.append(name)
             continue
         if c.get("conclusion") not in GOOD_CONCLUSIONS:
-            # #2263:不持门工作流的红不计入 bad,明说出来而不是静默放行。
-            if c.get("workflowName") in NON_GATING_WORKFLOWS:
-                print(f"忽略了 CodeQL 的红(不持门):{name} = {c.get('conclusion')}")
-                continue
             bad.append(name)
     return incomplete, bad, only_cancelled
 
 
 def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
-    """纯判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。不做 IO。
+    """判定:gh pr view 的 JSON → (类别, 原因)。类别见 CAT_* 常量。
+    有 IO 副作用:不持门工作流(#2263 NON_GATING_WORKFLOWS)的条目经
+    _check_classifications 打印豁免明细,不再只算不算。
 
     #1367:rollup 里同名 CheckRun 会因改 base 重跑而出现多条
     (旧条目 conclusion=CANCELLED),先由 _latest_runs 按
