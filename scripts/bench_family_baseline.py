@@ -731,8 +731,8 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
                              f"{RUN_SCHEMA!r},只收 run 子命令的结果文件")
         for fam, cells in doc.get("results", {}).items():
             if fam in merged:
-                print(f"bench-family-baseline: note {fam} 在多份结果里"
-                      f"都出现,用后面的({Path(rp).name})")
+                print(f"bench-family-baseline: note {fam} 重复,"
+                      f"取后一份({Path(rp).name})")
             merged[fam] = cells
             # 与 merged 同步覆盖:后面的文件没带 short 就清空,不借前一份的
             # 说明(OCR-2245-r2-3;混用 PR-A 旧结果时不把旧 n 贴错 short)

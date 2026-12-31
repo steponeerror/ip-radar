@@ -602,7 +602,7 @@ def test_stale_samples_are_refused(tmp_path, monkeypatch):
 
 
 # ── 10. 键三族:未命中键生成 import 自 bench_equiv.gen_miss_keys
-#    (#2230 同口径,评审 P1-1;规范性与确定性由 test_bench_equiv.py 钉)──
+#    (#2230 同口径,评审 P1-1;规范性由 test_bench_equiv.py 钉,经 dump 路径)──
 
 
 # ── 11. 键三族分类:只数带键源,不带键的源根本不被调 ─────────────
