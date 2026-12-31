@@ -487,3 +487,329 @@ def test_dump_ip_only_skips_key_sampling(monkeypatch, tmp_path):
     assert rc2 == 0 and out2.read_text() == out.read_text()
     rc3, ctext = _run_compare(out, tmp_path / "out2.jsonl")
     assert rc3 == 0 and "键样本都是 0" not in ctext
+
+
+# ── 哈希三层两臂比对(#2278,设计稿 D5/D6)──────────────────────
+
+import hashlib
+import os as _os
+import struct as _struct
+
+import numpy as np
+
+
+def _write_sidecar(path, values):
+    """16 字节零头 + 小端 u64(同 H1 留档小文件的落盘形状,锚值本票不比)。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x00" * 16
+                     + b"".join(_struct.pack("<Q", v) for v in values))
+
+
+def _canon_of(i):
+    return f"sha256:{i:064x}"
+
+
+def _u64_of(canonical):
+    from ipdb import _strkeys
+    return int.from_bytes(_strkeys._digest(canonical)[:8], "big")
+
+
+def _samples_env(tmp_path, n_total=200, n_active=20):
+    """合成表目录:留档小文件 = 全部摘要;现役键库边车 = 末 n_active 个。"""
+    table = tmp_path / "table"
+    neg = table / "negidx"
+    canons = [_canon_of(i) for i in range(1, n_total + 1)]
+    u64s = [_u64_of(c) for c in canons]
+    _write_sidecar(neg / "hash-retention.7.retidx.u64", u64s)
+    _write_sidecar(neg / "keylib.strkeys.lmdb.negidx.3.u64",
+                   u64s[n_total - n_active:])
+    return table, neg, canons, u64s
+
+
+def _run_samples(tmp_path, monkeypatch, pairs, table, neg, n_l1=50000,
+                 n_l3=5, seed=2221):
+    monkeypatch.setattr(bench_equiv, "_scan_retention_canonicals",
+                        lambda root: iter(pairs))
+    out = tmp_path / "samples.jsonl"
+    summ = tmp_path / "summary.json"
+    rc = bench_equiv.cmd_hashret_samples(tmp_path / "ret", neg, table,
+                                         n_l1=n_l1, n_l3=n_l3, seed=seed,
+                                         out=out, summary_out=summ)
+    return rc, out, summ
+
+
+def test_hashret_samples_layers_dedup_and_deterministic(tmp_path, monkeypatch):
+    table, neg, canons, u64s = _samples_env(tmp_path)
+    rc, out, summ = _run_samples(tmp_path, monkeypatch,
+                                 list(zip(canons, u64s)), table, neg)
+    assert rc == 0
+    rows = [json.loads(l) for l in out.read_text().splitlines()]
+    assert rows == sorted(rows, key=lambda r: (r["layer"], r["key"]))
+    by_layer = {l: [r for r in rows if r["layer"] == l] for l in (1, 2, 3)}
+    # 层 ② = 留档 − 现役并集 = 前 180 个;两边都有的末 20 个不算
+    assert [r["key"] for r in by_layer[2]] == sorted(canons[:180])
+    # 层 ① 严格每第 40 个:第 40/80/120/160 个落在层 ② 集合只归层 ②;
+    # 第 200 个在现役并集里、不在层 ② → 归层 ①
+    assert [r["key"] for r in by_layer[1]] == [canons[199]]
+    # 层 ③:recognize 认,且 u64 留档与现役两边都不在
+    from ipdb import _keys
+    assert len(by_layer[3]) == 5
+    for r in by_layer[3]:
+        got = _keys.recognize(r["key"])
+        assert got is not None and got.type == "hash" and got.value == r["key"]
+        all_sorted = np.array(sorted(u64s))
+        assert not bench_equiv._in_sorted(all_sorted, r["digest"])
+    # 同 seed 两次字节相同
+    rc2, out2, _ = _run_samples(tmp_path, monkeypatch,
+                                list(zip(canons, u64s)), table, neg)
+    assert rc2 == 0
+    assert out.read_bytes() == out2.read_bytes()
+
+
+def test_hashret_samples_scan_missing_l2_exit_2(tmp_path, monkeypatch):
+    """层 ② 集合里有、统计表扫描没见到的:边车与统计表不同纪元,退 2 不落盘。"""
+    table, neg, canons, u64s = _samples_env(tmp_path)
+    rc, out, _ = _run_samples(tmp_path, monkeypatch,
+                              list(zip(canons[:170], u64s[:170])),
+                              table, neg)
+    assert rc == 2
+    assert not out.exists()
+
+
+def test_hashret_samples_empty_l2_exit_2(tmp_path, monkeypatch):
+    """现役并集吞掉全部留档摘要:层 ② 为 0 = 镜像或目录不对,退 2。"""
+    table, neg, canons, u64s = _samples_env(tmp_path, n_total=10, n_active=10)
+    rc, out, _ = _run_samples(tmp_path, monkeypatch,
+                              list(zip(canons, u64s)), table, neg)
+    assert rc == 2
+    assert not out.exists()
+
+
+class _ArmRegistry:
+    """假注册表(#2278 §4.4 假测试自查):只按 key 与「开关在调用时的
+    环境变量取值」决定返回,不按「量具期望什么」返回。模式:
+    identical = 两臂同返回;missing = 新臂少 extra.retention 块;
+    flaky = 新臂 over_5y 首查与旧臂不同、重跑一致(时钟毛刺);
+    persistent = 新臂 over_5y 一直不同(真差异)。"""
+
+    def __init__(self, mode="identical"):
+        self.mode = mode
+        self.calls: dict[str, int] = {}
+
+    def enabled_sources(self):
+        return []
+
+    def _base(self):
+        return {"sources": ["s"],
+                "extra": {"retention": {"covered": True,
+                                        "over_5y": "2020-01-01"}}}
+
+    def lookup_key_with_input(self, key, asof=None, enforce_key_types=False):
+        # 开关是加载期读的(T25/T27 接缝前的假说):臂属性由加载器在
+        # 环境变量还挂着时打标,查中不再看环境变量——同真注册表的读法
+        env_new = getattr(self, "is_new", False)
+        if not env_new or self.mode == "identical":
+            return (self._base(), None, [])
+        if self.mode == "missing":
+            r = self._base()
+            del r["extra"]["retention"]
+            return (r, None, [])
+        n = self.calls.get(key, 0) + 1
+        self.calls[key] = n
+        if self.mode == "flaky" and n > 1:
+            return (self._base(), None, [])
+        r = self._base()
+        r["extra"]["retention"]["over_5y"] = "2026-01-01"
+        return (r, None, [])
+
+
+def _write_samples(tmp_path, rows):
+    p = tmp_path / "s.jsonl"
+    p.write_text("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n")
+    summ = tmp_path / "s.sum.json"
+    summ.write_text(json.dumps(
+        {"sha256": hashlib.sha256(p.read_bytes()).hexdigest()}))
+    return p, summ
+
+
+def _equiv_table(tmp_path, covered=True):
+    table = tmp_path / "table"
+    table.mkdir(exist_ok=True)
+    (table / "meta.json").write_text(json.dumps(
+        {"retention": {"covered": covered}}))
+    return table
+
+
+def _run_equiv(tmp_path, monkeypatch, fake, rows, arm="old-vs-new",
+               only_layer=None, table=None, ledger=True, tamper=False):
+    def loader(data):
+        # 两臂各加载一次:每次给一个新假体,在环境变量还挂着时打臂标
+        fake2 = _ArmRegistry(fake.mode)
+        fake2.is_new = _os.environ.get(bench_equiv._KEYTABLE_ENV) is not None
+        return fake2
+    monkeypatch.setattr(bench_equiv, "_load_registry", loader)
+    p, summ = _write_samples(tmp_path, rows)
+    if tamper:
+        summ.write_text(json.dumps({"sha256": "0" * 64}))
+    if table is None:
+        table = _equiv_table(tmp_path)
+    ledger_out = tmp_path / "ledger.jsonl" if ledger else None
+    rc = bench_equiv.cmd_hashret_equiv(tmp_path, p, summ, table, arm=arm,
+                                       only_layer=only_layer,
+                                       ledger_out=ledger_out)
+    return rc, ledger_out
+
+
+def _hash_rows(keys):
+    return [{"layer": (i % 3) + 1, "key": k, "digest": _u64_of(k)}
+            for i, k in enumerate(keys)]
+
+
+def test_hashret_equiv_identical_exit_0(tmp_path, monkeypatch):
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+                       _hash_rows(keys))
+    assert rc == 0
+    assert _os.environ.get(bench_equiv._KEYTABLE_ENV) is None  # 收尾要清
+
+
+def test_hashret_equiv_missing_retention_exit_1(tmp_path, monkeypatch):
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, ledger = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("missing"),
+                            _hash_rows(keys))
+    assert rc == 1
+    # 台账逐键落盘:证据不灭失,差异条数可只凭台账复核
+    led = [json.loads(l) for l in ledger.read_text().splitlines()]
+    assert len(led) == 3 and all(r["sha_old"] != r["sha_new"] for r in led)
+
+
+def test_hashret_equiv_samples_sha_mismatch_exit_2(tmp_path, monkeypatch):
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+                       _hash_rows(keys), tamper=True)
+    assert rc == 2
+
+
+def test_hashret_equiv_covered_false_exit_2(tmp_path, monkeypatch):
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+                       _hash_rows(keys), table=_equiv_table(tmp_path,
+                                                            covered=False))
+    assert rc == 2
+
+
+def test_hashret_equiv_empty_after_filter_exit_2(tmp_path, monkeypatch):
+    rows = _hash_rows([_canon_of(1)])
+    rows[0]["layer"] = 2
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+                       rows, only_layer=3)
+    assert rc == 2
+
+
+def test_hashret_equiv_old_vs_old_exit_0(tmp_path, monkeypatch):
+    """自检臂:两臂都关。假注册表若真被翻开关就会差(old-vs-old 下
+    新臂环境变量也不设),diff=0 同时证明量具没把开关漏翻。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("missing"),
+                       _hash_rows(keys), arm="old-vs-old")
+    assert rc == 0
+
+
+def test_hashret_equiv_over5y_flake_single_column(tmp_path, monkeypatch):
+    """首查不同、重跑一致:over_5y 时钟毛刺单列,不计入 diff(R4 甲
+    仍判红是「毛刺条数 > 0」;单条毛刺重跑一致时 diff=0、exit 0 由
+    判据「diff 与 time_flakes 都要 0」在真跑数里人工核,量具分开报)。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("flaky"),
+                       _hash_rows(keys))
+    assert rc == 0
+    rc1, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("persistent"),
+                        _hash_rows(keys))
+    # 一直不同 = 真差异,退 1
+    assert rc1 == 1
+
+
+def test_hashret_equiv_open_counter_matches(tmp_path, monkeypatch, capsys):
+    """开库计数仪表:假注册表只在开关开时调 _hashretention.lookup_all,
+    monkeypatch 包一层计数,次数必须与尾行 opens_new 一致、opens_old=0。"""
+    from ipdb import _hashretention as hr
+    calls = {"n": 0}
+    orig = hr.lookup_all
+
+    def counting(root, key, *a, **k):
+        calls["n"] += 1
+        return orig(root, key, *a, **k)
+
+    monkeypatch.setattr(hr, "lookup_all", counting)
+
+    class _OpenArm(_ArmRegistry):
+        def lookup_key_with_input(self, key, asof=None,
+                                  enforce_key_types=False):
+            if getattr(self, "is_new", False):
+                hr.lookup_all("root", key)
+            return super().lookup_key_with_input(key, asof=asof,
+                                                 enforce_key_types=enforce_key_types)
+
+    keys = [_canon_of(i) for i in range(1, 6)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _OpenArm("identical"),
+                       _hash_rows(keys))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert f"opens_new={calls['n']}" in out
+    assert "opens_old=0" in out
+
+
+def test_hashret_mutate_removes_exactly_one(tmp_path):
+    sc = tmp_path / "hash-retention.7.retidx.u64"
+    _write_sidecar(sc, [5, 6, 7])
+    out = tmp_path / "mutated.u64"
+    rc = bench_equiv.cmd_hashret_mutate(sc, 6, out)
+    assert rc == 0
+    raw, mut = sc.read_bytes(), out.read_bytes()
+    head_n = 16  # 头锚字节数(同 H1 边车头〈qq〉)
+    assert len(mut) == len(raw) - 8        # 恰好少一条 8 字节
+    assert mut[:head_n] == raw[:head_n]    # 头锚不动
+    assert list(np.frombuffer(mut, dtype="<u8", offset=16)) == [5, 7]
+
+
+def test_hashret_mutate_absent_digest_exit_2(tmp_path):
+    sc = tmp_path / "hash-retention.7.retidx.u64"
+    _write_sidecar(sc, [5, 6, 7])
+    out = tmp_path / "mutated.u64"
+    rc = bench_equiv.cmd_hashret_mutate(sc, 99, out)
+    assert rc == 2
+    assert not out.exists()
+
+
+def _desource_tables(tmp_path, with_d, without_d):
+    d1, d2 = tmp_path / "with", tmp_path / "without"
+    for d, vals in ((d1, with_d), (d2, without_d)):
+        d.mkdir(exist_ok=True)
+        (d / "keys.bin").write_bytes(  # 覆盖写:同 tmp_path 复用时清旧内容
+            b"".join(_struct.pack(">QH", v, 0) for v in vals))
+    return d1, d2
+
+
+def test_hashret_desource_match_exit_0(tmp_path):
+    l2 = [_u64_of(_canon_of(i)) for i in range(1, 6)]
+    rows = [{"layer": 2, "key": _canon_of(i), "digest": d}
+            for i, d in enumerate(l2, 1)]
+    p, _ = _write_samples(tmp_path, rows)
+    d1, d2 = _desource_tables(tmp_path, l2 + [10**6], [10**6])
+    rc = bench_equiv.cmd_hashret_desource(d1, d2, p)
+    assert rc == 0
+    # only_with 多出一条非层 ②:l2_match=false → 退 1
+    d3, d4 = _desource_tables(tmp_path, l2 + [10**6, 10**6 + 1], [10**6])
+    rc2 = bench_equiv.cmd_hashret_desource(d3, d4, p)
+    assert rc2 == 1
+
+
+def test_hashret_desource_only_without_exit_1(tmp_path):
+    l2 = [_u64_of(_canon_of(i)) for i in range(1, 6)]
+    rows = [{"layer": 2, "key": _canon_of(i), "digest": d}
+            for i, d in enumerate(l2, 1)]
+    p, _ = _write_samples(tmp_path, rows)
+    # 不带留档的表反而多一条:only_without 非 0 → 退 1(建表污染)
+    d1, d2 = _desource_tables(tmp_path, l2 + [10**6], [10**6, 10**6 + 2])
+    rc = bench_equiv.cmd_hashret_desource(d1, d2, p)
+    assert rc == 1
