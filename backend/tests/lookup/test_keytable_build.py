@@ -306,6 +306,121 @@ def test_sidecar_n_reads_40byte_header(tmp_path):
     assert kt._sidecar_n(old, 16) == 4
 
 
+# ── 边车头长参数(#2280 评审 r3,OCR-2280-r3-2)─────────────────
+
+def test_merge_mixes_40_and_16_byte_headers(tmp_path):
+    """键库边车(#2284 起 40 字节头 <qqqqq = 锚 + scanned, n, entries)
+    与留档边车(16 字节头 <qq 锚)同一列表归并:各按头长跳头,头字段
+    不当摘要;keys.bin 逐字节对拍,逐源条数与 _sidecar_n 一致。"""
+    p40 = tmp_path / "k.u64"
+    p40.write_bytes(struct.pack("<qqqqq", 1, 100, 7, 5, 9)
+                    + b"".join(struct.pack("<Q", d)
+                               for d in (0x10, 0x20, 0x30, 0x40, 0x50)))
+    p16 = tmp_path / "r.u64"
+    _make_sidecar(p16, [0x20, 0x60])
+    stats = kt.merge_sidecars([p40, p16], ["k", "retention"],
+                              tmp_path / "tbl", header_lens=[40, 16])
+    assert stats["n_by_source"] == [5, 2]   # 40 头的字段没 inflate 条数
+    assert stats["n_keys"] == 6             # 并集 0x10..0x50 ∪ {0x60}
+    assert stats["n_orphan"] == 1           # 0x60 只在留档 → 孤儿
+    assert stats["n_extra"] == 0            # 0x20 重叠但留档不进例外表
+    expect = b"".join(struct.pack(">QH", d, 0 if d <= 0x50 else 1)
+                      for d in (0x10, 0x20, 0x30, 0x40, 0x50, 0x60))
+    assert (tmp_path / "tbl" / "keys.bin").read_bytes() == expect
+    assert [int(x) for x in kt.load_sidecar(p40, 40)] == \
+        [0x10, 0x20, 0x30, 0x40, 0x50]
+
+
+def test_build_table_wires_sidecar_header_lens(tmp_path, monkeypatch):
+    """build_table 把键库边车头长(_negidx_header_len,#2284 起 =
+    _HEADER_LEN2 = 40)与留档边车头长 16 传进 merge_sidecars;漏传时
+    40 字节头的头字段会被当 3 条摘要(n_by_source 变 8)。"""
+    from ipdb import _strkeys_negidx
+    data = tmp_path / "data"
+    root = tmp_path / "root"
+    (data / "alpha.strkeys.lmdb.ptr").write_text("1")
+    sc = root / "pre-sidecars"
+    sc.mkdir(parents=True)
+    p40 = sc / "k40.u64"
+    p40.write_bytes(struct.pack("<qqqqq", 1, 100, 7, 5, 9)
+                    + b"".join(struct.pack("<Q", d)
+                               for d in (0x10, 0x20, 0x30, 0x40, 0x50)))
+    r16 = sc / "r.u64"
+    _make_sidecar(r16, [0xF1])
+    monkeypatch.setattr(kt, "ensure_sidecars",
+                        lambda sources, sd: ([p40], [1], 0.0))
+    monkeypatch.setattr(kt, "ensure_retention_sidecar",
+                        lambda root_, sd: (r16, 1, 0.0))
+    # _HEADER_LEN2 是 #2284 的常量(本票合入时它已在 master):临时设
+    # 到模块上模拟合入后取值;不走 monkeypatch(#557 私名补丁基线只降)
+    prev = getattr(_strkeys_negidx, "_HEADER_LEN2", None)
+    _strkeys_negidx._HEADER_LEN2 = 40
+    try:
+        out = kt.build_table(data, root)
+    finally:
+        if prev is None:
+            delattr(_strkeys_negidx, "_HEADER_LEN2")
+        else:
+            _strkeys_negidx._HEADER_LEN2 = prev
+    assert out["n_by_source"] == {"alpha": 5, "retention": 1}
+    assert out["n_keys"] == 6
+
+
+def test_negidx_header_len_follows_len2(tmp_path):
+    """键库边车头长取 _strkeys_negidx._HEADER_LEN2(review-2284-r1:
+    40 字节头常量,#2284 合入前回落 _HEADER_LEN):_sidecar_n 读出的 n
+    与头里的 n 字段(即 #2284 load() 将暴露的条数)一致。"""
+    from ipdb import _strkeys_negidx
+    p = tmp_path / "s.u64"
+    p.write_bytes(struct.pack("<qqqqq", 1, 100, 7, 5, 9)
+                  + b"".join(struct.pack("<Q", d)
+                             for d in (0xA1, 0xA2, 0xA3, 0xA4, 0xA5)))
+    prev = getattr(_strkeys_negidx, "_HEADER_LEN2", None)
+    _strkeys_negidx._HEADER_LEN2 = 40
+    try:
+        hl = kt._negidx_header_len()
+    finally:
+        if prev is None:
+            delattr(_strkeys_negidx, "_HEADER_LEN2")
+        else:
+            _strkeys_negidx._HEADER_LEN2 = prev
+    assert hl == 40
+    n_hdr = struct.unpack_from("<qqqqq", p.read_bytes())[3]
+    assert kt._sidecar_n(p, hl) == n_hdr == 5
+    assert kt._negidx_header_len() == _strkeys_negidx._HEADER_LEN   # 回落支
+
+
+def test_probe_rejection_pops_sidecar_cache(tmp_path):
+    """探针拒绝删边车前先弹 _strkeys_negidx._CACHE(OCR-2280-r3-1):
+    不弹的话同进程下一次 load() 命中缓存、复用分支 stat 已删边车报
+    FileNotFoundError,而不是把「键库有货」的 RuntimeError 重报出来
+    (仍拒绝,不算静默坏表,但错误面变了)。"""
+    import lmdb as _lmdb_mod
+    from ipdb import _strkeys_negidx
+    data = tmp_path / "data"
+    root = tmp_path / "root"
+    (data / "alpha.strkeys.lmdb.ptr").write_text("1")
+    base = data / "alpha.strkeys.lmdb"
+    lib = _lmdb.env_dir(base, 1)
+    lib.mkdir(parents=True)
+    env = _lmdb_mod.open(str(lib), subdir=True, max_dbs=2)
+    with env.begin(write=True) as txn:
+        txn.put(b"k", b"v")            # entries=1 → 探针必拒
+    env.close()
+    st = (lib / "data.mdb").stat()
+    side = root / "keytable-sidecars" / "alpha.strkeys.lmdb.negidx.1.u64"
+    _make_sidecar(side, [], anchor=(st.st_mtime_ns, st.st_size))
+    anchor = struct.pack("<qq", st.st_mtime_ns, st.st_size)
+    _strkeys_negidx._CACHE[str(base)] = (1, anchor, None,
+                                         memoryview(b"").cast("Q"))
+    try:
+        with pytest.raises(RuntimeError, match="key store has"):
+            kt.build_table(data, root)
+        assert str(base) not in _strkeys_negidx._CACHE
+    finally:
+        _strkeys_negidx._CACHE.clear()   # 不串到别的用例
+
+
 def test_reused_empty_sidecar_probed(tmp_path):
     """复用分支的空边车也走同一个探针(#2280 评审 r2 P1-1):H1 时段
     或上一轮被拒留下的空边车(头锚相符)不能被 load() 复用静默建成

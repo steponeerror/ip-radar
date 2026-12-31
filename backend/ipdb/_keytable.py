@@ -124,9 +124,10 @@ def _sidecar_n(p: Path, header_len: int) -> int:
     #2284 把 _strkeys_negidx 边车头从 16 字节 ``<qq`` 扩到 40 字节
     ``<qqqqq``(锚 + scanned, n, entries),旧 ``(st_size-16)//8`` 硬算
     会把尾部三个头字段当 3 条摘要、n 读错(只影响日志与 ensure 分支)。
-    头长取 ``_strkeys_negidx._HEADER_LEN``(单源真:40 字节头读头里的
-    n 字段;16 字节旧头退回按文件长算,#2284 合入后旧头边车会被
-    load() 拒用重建,走不到复用分支)。"""
+    头长取 ``_negidx_header_len()``(即 _strkeys_negidx._HEADER_LEN2,
+    #2284 的 40 字节头;头里的 n 字段读出与 load() 暴露的条数一致;
+    #2284 合入前的 16 字节旧头退回按文件长算,#2284 合入后旧头边车
+    会被 load() 拒用重建,走不到复用分支)。"""
     size = p.stat().st_size
     if header_len >= 40:
         with open(p, "rb") as f:
@@ -135,23 +136,37 @@ def _sidecar_n(p: Path, header_len: int) -> int:
     return (size - header_len) // 8
 
 
+def _negidx_header_len() -> int:
+    """键库边车头长(#2284 起为 40 字节 ``<qqqqq``)= 锚 + (scanned, n,
+    entries),常量 _strkeys_negidx._HEADER_LEN2;#2284 合入前回落
+    _HEADER_LEN(16,与键表其余部分同兑现顺序无关)。"""
+    from ipdb import _strkeys_negidx
+    return getattr(_strkeys_negidx, "_HEADER_LEN2",
+                   _strkeys_negidx._HEADER_LEN)
+
+
 def _probe_zero_sidecar(base: Path, epoch: int, side: Path) -> None:
     """边车 0 条时核键库真身(#2280 评审 P1-2;现做与复用两支都走,
     r2 P1-1):iter_canonical_keys 开库失败静默 yield 空,把「打不开」
     当「0 条源」照建会得到一张空表还 verify 绿;键库真有条目或只读
     打不开 → 删掉这份空边车并拒建(源真 0 条不算,entries 取主库
     统计)。删边车是防下一轮:留着它,load() 复用分支会绕过本探针,
-    静默建出缺源表、needs_rebuild False。"""
+    静默建出缺源表、needs_rebuild False。删前先弹 load 缓存
+    (OCR-2280-r3-1):不弹的话同进程下一轮 load() 命中缓存、复用
+    分支 stat 已删边车报 FileNotFoundError,而不是把本拒绝重报。"""
+    from ipdb import _strkeys_negidx
     from ipdb._sources import _lmdb
     try:
         env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
         entries = env.stat()["entries"]
     except Exception as exc:
+        _strkeys_negidx._CACHE.pop(str(base), None)
         side.unlink(missing_ok=True)
         raise RuntimeError(
             f"{base.name}: sidecar is empty and key store unreadable "
             f"({exc!r})") from exc
     if entries > 0:
+        _strkeys_negidx._CACHE.pop(str(base), None)
         side.unlink(missing_ok=True)
         raise RuntimeError(
             f"{base.name}: sidecar is empty but key store has "
@@ -185,7 +200,7 @@ def _ensure_sidecars_locked(sources: list[KeySource],
         else:
             epoch = _lmdb.read_ptr(src.base)
             p = _strkeys_negidx.side_path(src.base, epoch)
-            n = _sidecar_n(p, _strkeys_negidx._HEADER_LEN)
+            n = _sidecar_n(p, _negidx_header_len())
             if n == 0:
                 # 复用的边车 0 条走同一个探针(#2280 评审 r2 P1-1):
                 # 上一轮被拒的空边车若留在盘上(或 H1 时段留下的),
@@ -303,14 +318,18 @@ def _retention_side_path(sidecar_dir: Path, epoch: int) -> Path:
     return Path(sidecar_dir) / f"hash-retention.{epoch}.retidx.u64"
 
 
-def load_sidecar(path: Path) -> np.ndarray:
-    """16 字节头(锚比对在 ``_strkeys_negidx.load`` 已管,这里复用其
-    产物)之后是本机序 ``array('Q')`` 裸字节;按小端 u64 读出,升序去重
-    由建边车的 ``build`` 保证。"""
+def load_sidecar(path: Path, header_len: int = 16) -> np.ndarray:
+    """头长按来源给:键库边车自 #2284 起是 40 字节头 ``<qqqqq``(锚 +
+    scanned, n, entries),传 ``_negidx_header_len()``;留档边车
+    仍 16 字节 ``<qq`` 锚(缺省 16,OCR-2280-r3-2:硬编码 16 会把
+    scanned / n / entries 三个头字段当三条摘要读进表)。锚比对在
+    ``_strkeys_negidx.load`` 已管,这里复用其产物;头之后是本机序
+    ``array('Q')`` 裸字节,按小端 u64 读出,升序去重由建边车的
+    ``build`` 保证。"""
     raw = Path(path).read_bytes()
-    if len(raw) < 16 or (len(raw) - 16) % 8 != 0:
+    if len(raw) < header_len or (len(raw) - header_len) % 8 != 0:
         raise ValueError(f"{Path(path).name}: sidecar 长度不对 {len(raw)}")
-    return np.frombuffer(raw, dtype="<u8", offset=16)
+    return np.frombuffer(raw, dtype="<u8", offset=header_len)
 
 
 def _flush(buf: list[bytes], f) -> None:
@@ -360,16 +379,21 @@ def _make_bloom(n: int, bits_per_key: float):
 
 
 def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
-                   bits_per_key: float = 10.0) -> dict:
+                   bits_per_key: float = 10.0,
+                   header_lens: list[int] | None = None) -> dict:
     """归并去重(设计稿 §5.2):每源一个升序数组 + 游标,循环取当前最小
     摘要,``np.searchsorted`` 一次切出该源的整个同摘要游程;同摘要取最小
     源号为首源号,其余进例外表。逐条流式写 keys.bin / extra.bin,不攒
     整表;两个布隆都在落盘后按条数定尺、流式重读记录文件逐键 add(布隆
     尺寸要去重后条数;例外摘要不攒集合——例外比例没读数,集合是外推
-    内存里最没底的一项,评审 #2249 r1 P2-2)。返回里带逐源条数/例外数
+    内存里最没底的一项,评审 #2249 r1 P2-2)。``header_lens`` 逐源给
+    各边车头长(OCR-2280-r3-2:同一列表里键库边车 40 字节头与留档
+    边车 16 字节头并存,见 ``load_sidecar``;None = 全 16,旧调用方
+    兼容)。返回里带逐源条数/例外数
     与两个布隆的 (bits_per_key, k, nbits),供 build_table 写进 meta
     (布隆文件头只存 k / nbits,bits_per_key 建完复原不了)。"""
-    arrays = [load_sidecar(p) for p in sidecars]
+    lens = header_lens if header_lens is not None else [16] * len(sidecars)
+    arrays = [load_sidecar(p, h) for p, h in zip(sidecars, lens)]
     cursors = [0] * len(arrays)
     # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention
     # 源 → retention 只进布隆不写表;整段全是 retention 才写 keys.bin,
@@ -614,7 +638,12 @@ def build_table(data_dir: Path, out_root: Path, *,
             epochs.append(ret_epoch)
             sidecar_seconds += ret_seconds
         t_merge = time.monotonic()
-        stats = merge_sidecars(sidecars, names, target, bits_per_key)
+        # 头长逐源随边车种类(OCR-2280-r3-2 / review-2284-r1):键库边车
+        # 随 _strkeys_negidx(_HEADER_LEN2,#2284 起 40),留档边车恒 16
+        header_lens = ([_negidx_header_len()] * len(sources)
+                       + ([16] if ret_path is not None else []))
+        stats = merge_sidecars(sidecars, names, target, bits_per_key,
+                               header_lens=header_lens)
         build_seconds = time.monotonic() - t_merge
         # n_orphan 在 meta 落盘前写(#2280 评审 P2-1 / OCR-2280-1):晚赋值
         # 会让盘上 meta.json 恒 0、返回值与盘上不同源。
