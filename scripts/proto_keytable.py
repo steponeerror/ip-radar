@@ -63,6 +63,14 @@ _FAMILY_BY_SOURCE = {
 }
 
 
+def _sidecar_source_name(p: Path) -> str | None:
+    """边车文件名 → 源名:``<源名>.strkeys.lmdb.negidx.<纪元>.u64``
+    (``_strkeys_negidx.side_path`` 的落盘形态);不匹配回 None。"""
+    import re
+    m = re.match(r"^(.*)\.strkeys\.lmdb\.negidx\.\d+\.u64$", p.name)
+    return m.group(1) if m else None
+
+
 def _family_of(name: str) -> str:
     if name in _FAMILY_BY_SOURCE:
         return _FAMILY_BY_SOURCE[name]
@@ -475,9 +483,9 @@ def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
     miss = 0
     try:
         for p in sorted(sidecar_dir.glob("*.u64")):
-            name = p.name.removesuffix(".u64")
+            name = _sidecar_source_name(p)
             if name not in meta["names"]:
-                problems.append(f"sidecar {name}: 不在 meta.names")
+                problems.append(f"sidecar {p.stem}: 不在 meta.names")
                 continue
             src = meta["names"].index(name)
             for d in load_sidecar(p).tolist():
@@ -511,7 +519,7 @@ def _load_family_hits(table_dir: Path, sidecar_dir: Path
     meta = json.loads((table_dir / "meta.json").read_text())
     out: dict[str, list[int]] = {}
     for p in sorted(sidecar_dir.glob("*.u64")):
-        name = p.name.removesuffix(".u64")
+        name = _sidecar_source_name(p)
         if name not in meta["names"]:
             continue
         out.setdefault(_family_of(name), []).extend(
