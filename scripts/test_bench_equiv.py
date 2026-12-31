@@ -167,6 +167,20 @@ def test_compare_different_sample_count_exit_1(tmp_path):
     assert rc == 1 and "样本数不同" in out
 
 
+def test_compare_length_mismatch_reports_diffs_by_type(tmp_path):
+    # 评审 #2239 r1 P3:长度不同退 1 之前先打按型计数行,尾部未配对
+    # 记录按型计入(尾部那条 ipv4_random 算 1 个差异)
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    _write_dump(a, [_rec("1.1.1.1", 1)])
+    _write_dump(b, [_rec("1.1.1.1", 1), _rec("2.2.2.2", 2)])
+    rc, out = _run_compare(a, b)
+    assert rc == 1
+    assert "diffs_by_type" in out
+    assert "ipv4_random=1" in out
+    for t in ("ipv6_random", "ip_hit", "domain", "url", "hash"):
+        assert f"{t}=0" in out
+
+
 def test_compare_empty_file_exit_2(tmp_path):
     a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
     a.write_text("")

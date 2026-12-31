@@ -228,6 +228,12 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
             return 2
 
     if miss_keys > 0 and only != "ip":  # OCR-2239-2:only ip 不掺键
+        if miss_keys < 3:
+            # OCR-2239-1:三型各 miss_keys // 3,1 或 2 时为 0,不掺任何
+            # 未收录键;摘要与退码不动,只提一句免得看着像漏做
+            print(f"equiv: --miss-keys {miss_keys} 三型各 "
+                  f"{miss_keys // 3} = 0,不会掺任何未收录键",
+                  file=sys.stderr)
         for t in ("domain", "url", "hash"):
             mk = gen_miss_keys(rng, miss_keys // 3, t)
             per_type[t] = per_type.get(t, 0) + len(mk)
@@ -295,15 +301,12 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             and b_sum.get("pythonhashseed") is None):
         print("警告:两份 dump 都没设 PYTHONHASHSEED,键序可能不确定;"
               "重跑时统一 export PYTHONHASHSEED=0", file=sys.stderr)
-    if len(a_rec) != len(b_rec):
-        print(f"样本数不同:{len(a_rec)} vs {len(b_rec)}(n 变了或"
-              f"键库缺数据;两份 dump 必须同一 --n --seed)")
-        return 1
+    # (type, key) 序列检查先于长度检查:序列不同 = 样本集合不同,
+    # 按型计数与长度报告都失去意义 → 退 2(P1-1)。两侧长度可不同,
+    # 共同前缀一致时继续走到按型计数,尾部未配对记录单独报。
     for i, (la, lb) in enumerate(zip(a_rec, b_rec)):
         ja, jb = json.loads(la), json.loads(lb)
         if (ja["type"], ja["key"]) != (jb["type"], jb["key"]):
-            # (type, key) 序列不同 = 两边样本集合不同(抽样源变了),
-            # 逐行比对失去意义 → 退 2 而不是逐键报字段差异(P1-1)
             print(f"第 {i} 行样本不同:{ja['type']} {ja['key']} != "
                   f"{jb['type']} {jb['key']};两份 dump 的样本序列不一致",
                   file=sys.stderr)
@@ -318,28 +321,40 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             diffs.append(f"[{i}] {ja['type']} {ja['key']} → {p}")
         if len(diffs) >= 20:
             break
-    # 键样本为 0 的警告(#2230):仅新格式(摘要带 only)且 only 不是
-    # ip、两份的键记录数都是 0 才打;老格式快照行为一字不变。退码不变。
+    # 键样本为 0 的警告(#2230)与按型计数(#2230)共用的常量与函数
     _KEY_TYPES = ("domain", "url", "hash")
+    _ALL_TYPES = ("ipv4_random", "ipv6_random", "ip_hit") + _KEY_TYPES
     def _key_record_count(lines: list[str]) -> int:
         return sum(1 for l in lines
                    if json.loads(l)["type"] in _KEY_TYPES)
+    # 按样本型的差异计数:全量数一遍,不受「前 20 条」限制,一眼看出
+    # 差在 IP 侧还是键侧哪一型;放在「样本数不同」退 1 之前(评审
+    # #2239 r1 P3:长度不同是最典型的「差在键侧哪一型」场景),尾部
+    # 未配对记录按型计入
+    by_type = {t: 0 for t in _ALL_TYPES}
+    for i in range(max(len(a_rec), len(b_rec))):
+        la = a_rec[i] if i < len(a_rec) else None
+        lb = b_rec[i] if i < len(b_rec) else None
+        if la is None or lb is None:
+            by_type[json.loads(la or lb)["type"]] += 1
+        elif la != lb:
+            by_type[json.loads(la)["type"]] += 1
+    if any(by_type.values()):
+        print("equiv compare: diffs_by_type "
+              + " ".join(f"{t}={by_type[t]}" for t in _ALL_TYPES))
+    if len(a_rec) != len(b_rec):
+        print(f"样本数不同:{len(a_rec)} vs {len(b_rec)}(n 变了或"
+              f"键库缺数据;两份 dump 必须同一 --n --seed)")
+        return 1
+    # 键样本为 0 的警告(#2230):仅新格式(摘要带 only)且 only 不是
+    # ip、两份的键记录数都是 0 才打;老格式快照行为一字不变。退码不变。
     if ("only" in a_sum and "only" in b_sum
             and a_sum.get("only") != "ip" and b_sum.get("only") != "ip"
             and _key_record_count(a_rec) == 0
             and _key_record_count(b_rec) == 0):
         print("警告:两份 dump 的键样本都是 0,键侧没有被验到",
               file=sys.stderr)
-    # 按样本型的差异计数(#2230):全量数一遍,不受「前 20 条」限制,
-    # 一眼看出差在 IP 侧还是键侧哪一型
-    _ALL_TYPES = ("ipv4_random", "ipv6_random", "ip_hit") + _KEY_TYPES
     if diffs:
-        by_type = {t: 0 for t in _ALL_TYPES}
-        for la, lb in zip(a_rec, b_rec):
-            if la != lb:
-                by_type[json.loads(la)["type"]] += 1
-        print("equiv compare: diffs_by_type "
-              + " ".join(f"{t}={by_type[t]}" for t in _ALL_TYPES))
         print(f"不一致:{len(diffs)}+ 条差异(前 20)")
         for d in diffs[:20]:
             print(d)
@@ -369,6 +384,7 @@ def main(argv=None) -> int:
                         "(#2230)")
     d.add_argument("--only", choices=("all", "ip", "keys"), default="all",
                    help="样本面:ip = 只 IP,keys = 只键,all = 缺省"
+                        ";--only ip 时 --keys-n / --miss-keys 不生效"
                         "(#2230)")
     c = sub.add_parser("compare", help="两份 dump JSONL 逐行对拍")
     c.add_argument("a")
