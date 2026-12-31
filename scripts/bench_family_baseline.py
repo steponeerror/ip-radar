@@ -58,6 +58,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -157,11 +158,13 @@ def gen_miss_keys(rng: random.Random, n: int, key_type: str) -> list[str]:
     return out
 
 
-def classify_key(registry, key: str) -> dict:
+def classify_key(registry, key: str, query_errors: list | None = None) -> dict:
     """键三族分类:对每个带键库(has_keys)的启用源 query_key,非空算
     命中。键没有富化源的概念,所以 n_all = n_sparse = 带键源命中数、
     n_dense = 0(待裁点 R2 对键族无分歧);shape 与 classify 对齐,
-    sparse_hits 不留名单(键分格只需要计数)。"""
+    sparse_hits 不留名单(键分格只需要计数)。query_key 抛错记进
+    query_errors(OCR-2245-2:与 IP 族 classify 同律,坏源和未命中
+    在样本里要分得开)。"""
     n = 0
     for source in sorted(registry.enabled_sources(), key=lambda s: s.name):
         if not getattr(source, "has_keys", False):
@@ -169,6 +172,8 @@ def classify_key(registry, key: str) -> dict:
         try:
             rows = source.query_key(key)
         except Exception:
+            if query_errors is not None:
+                query_errors.append(source.name)
             continue
         if rows:
             n += 1
@@ -294,7 +299,8 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
 
         # IP 族:富化源命中数分格;键族:带键源命中数分格(classify_key)
         if fam in KEY_FAMILIES:
-            classify_one = lambda key: classify_key(registry, key)  # noqa: E731
+            classify_one = (lambda key: classify_key(registry, key,
+                                                     query_errors=errors))
         else:
             classify_one = lambda key: classify(registry, key, errors)  # noqa: E731
 
@@ -312,8 +318,6 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
         if fam in KEY_FAMILIES:
             cand_block = _keytype_cands().get(fam) or {}
             candidates = list(cand_block.get("keys") or [])
-            if cand_block.get("n") and len(candidates) < cand_block["n"]:
-                pass  # 抽到的就是库里有的;keys 与 n 本就一致
         else:
             candidates = scan_candidate_ips(registry, fam)[:n_candidates]
         n_cand_classified = 0
@@ -383,9 +387,15 @@ def _host_section() -> dict:
             "platform": platform.platform()}
 
 
+_SECRET_RE = re.compile(r"SECRET|PASSWORD|TOKEN|KEY", re.I)
+
+
 def _env_section() -> dict:
+    # IP_RADAR_ 前缀下有 IP_RADAR_API_JWT_SECRET / IP_RADAR_ADMIN_PASSWORD
+    # 等管理密钥(ops 链一律在拉起前 unset 的那类),结果文件会当证据
+    # 流转,密钥类变量不许落盘(OCR-2245-1)。
     return {k: os.environ[k] for k in sorted(os.environ)
-            if k.startswith("IP_RADAR_")}
+            if k.startswith("IP_RADAR_") and not _SECRET_RE.search(k)}
 
 
 def _empty_stats() -> dict:
@@ -503,6 +513,8 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
             allow_epoch_drift: bool = False, registry=None) -> int:
     data, samples_path, out = Path(data), Path(samples_path), Path(out)
     tier_list = [t.strip() for t in tiers.split(",") if t.strip()]
+    if not tier_list:
+        raise SystemExit("--tiers 为空,至少选一档 (hot/cache/first-touch)")
     unknown = [t for t in tier_list if t not in TIER_ORDER]
     if unknown:
         raise SystemExit(f"unknown tier(s) {unknown} (hot/cache/first-touch)")
@@ -736,7 +748,7 @@ def main(argv=None) -> int:
     sp = sub.add_parser("sample", help="抽三格样本文件")
     sp.add_argument("--data", required=True, help="数据目录(只读)")
     sp.add_argument("--families", default="ipv4,ipv6",
-                    help="逗号分隔,ipv4 / ipv6")
+                    help="逗号分隔,ipv4 / ipv6 / domain / url / hash")
     sp.add_argument("--n-miss", type=int, default=1000)
     sp.add_argument("--n-hit", type=int, default=60)
     sp.add_argument("--n-candidates", type=int, default=4000)

@@ -501,6 +501,11 @@ def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
                  tiers="hot", extra=("--families", "ip4"),
                  out_name="badfam.json")
     assert "unknown family" in str(ei.value)
+    # OCR-2245-4:--tiers 为空同一类「空产出退 0」,直接报错
+    with pytest.raises(SystemExit) as ei:
+        _run_cmd(tmp_path, monkeypatch, reg, samples,
+                 tiers=",", out_name="badtiers.json")
+    assert "--tiers" in str(ei.value)
 
 def test_stale_samples_are_refused(tmp_path, monkeypatch):
     reg, _ = _mk_run_reg()
@@ -569,6 +574,39 @@ def test_classify_key_counts_has_keys_sources_only():
     assert r4["n_all"] == 0
     assert a.calls == 4 and b.calls == 4 and c.calls == 4
     assert plain.query_calls == 0  # 不带键的源不被调
+
+
+def test_classify_key_records_query_errors():
+    """OCR-2245-2:query_key 抛错要记进 query_errors,与「未命中」分得
+    开(IP 族 classify 同律)。"""
+    class _KSrc:
+        def __init__(self, name, broken=False):
+            self.name = name
+            self.has_keys = True
+            self._broken = broken
+
+        def query_key(self, key):
+            if self._broken:
+                raise RuntimeError("boom")
+            return []
+
+    ok, bad, plain = _KSrc("ok"), _KSrc("bad", broken=True), _Src("plain")
+    errs: list[str] = []
+    r = fb.classify_key(_Reg([bad, ok, plain]), "kx", query_errors=errs)
+    assert r["n_all"] == 0 and errs == ["bad"]
+    r2 = fb.classify_key(_Reg([bad, ok, plain]), "kx")
+    assert r2["n_all"] == 0  # 不传也照跑,只是不留名
+
+
+def test_env_section_filters_secrets(monkeypatch):
+    """OCR-2245-1:IP_RADAR_ 前缀里的密钥类变量不许进结果文件。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", "/d")
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
+    monkeypatch.setenv("IP_RADAR_API_JWT_SECRET", "s3cret")
+    monkeypatch.setenv("IP_RADAR_ADMIN_PASSWORD", "pw")
+    env = fb._env_section()
+    assert env["IP_RADAR_DATA_DIR"] == "/d" and env["IP_RADAR_SEGTABLE"] == "0"
+    assert not any("SECRET" in k or "PASSWORD" in k for k in env)
 
 
 # ── 12. 缓存层档:清 → 保温 → 清,每样本只查一次 ─────────────────
