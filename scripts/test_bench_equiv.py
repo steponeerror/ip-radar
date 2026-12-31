@@ -9,6 +9,8 @@ import random
 import sys
 from pathlib import Path
 
+import pytest
+
 import ipaddress
 
 _SCRIPTS = Path(__file__).resolve().parent
@@ -421,3 +423,28 @@ def test_compare_warns_when_key_samples_are_zero(tmp_path):
                                + [bench_equiv._canonical(s)]) + "\n")
     rc, out = _run_compare(a, b)
     assert rc == 0 and "键样本都是 0" not in out
+
+
+def test_dump_ip_only_skips_key_sampling(monkeypatch, tmp_path):
+    # --only ip 三处钉子(评审 #2239 r1 P2):完全不调 sample_key_type、
+    # 不掺未收录键、摘要 keys_n / miss_keys 记 0;两份该输出 compare
+    # 退 0 且不打「键样本都是 0」警告(only == ip 不算键侧没验到)。
+    def _fail_skt(*a, **k):
+        pytest.fail("sample_key_type 在 --only ip 下被调用")
+    monkeypatch.setattr(bench_equiv.bqs, "sample_key_type", _fail_skt)
+    rc, out, _text, _cap = _run_dump(
+        monkeypatch, tmp_path, only="ip", keys_n=300, miss_keys=30)
+    assert rc == 0
+    s = _summary(out)
+    assert s["only"] == "ip"
+    assert s["keys_n"] == 0 and s["miss_keys"] == 0
+    recs = _records(out)
+    for t in ("domain", "url", "hash"):
+        assert s["per_type"][t] == 0
+        assert sum(1 for r in recs if r["type"] == t) == 0
+    rc2, out2, _t2, _c2 = _run_dump(
+        monkeypatch, tmp_path / "out2.jsonl", only="ip", keys_n=300,
+        miss_keys=30)
+    assert rc2 == 0 and out2.read_text() == out.read_text()
+    rc3, ctext = _run_compare(out, tmp_path / "out2.jsonl")
+    assert rc3 == 0 and "键样本都是 0" not in ctext
