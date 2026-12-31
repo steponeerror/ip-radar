@@ -5,20 +5,21 @@
 
 ## 怎么跑
 
-挡门跑法与 CI 相同——`tests/core` 整目录一个进程合跑:
+挡门口径是整目录合跑(CI 另开 xdist,见下);单进程形态:
 
 ```bash
 cd backend
 python -m pytest tests/core -q
 ```
 
-CI 从 #557/#614 起,把 `tests/core` 放在**一个进程里整目录合跑并挡门**
-(`.github/workflows/ci.yml` 的 "Tests — core/ whole-dir (#557)" 步骤,命令
-`python -m pytest tests/core -q`);逐文件各起进程的跑法只在夜间参考跑
-`.github/workflows/backend-reference.yml`(#1172 起:每天一次 + 手动触发,
-不挡合并),**参考不挡门**。所以「单跑绿」只是排查参考,
-「整目录一个进程绿」才是挡门标准(The whole-dir single-process run is the
-gate; per-file runs are reference only)。
+CI 从 #557/#614 起把 `tests/core` 整目录合跑并挡门(`.github/workflows/ci.yml`
+的 "Tests — core/ whole-dir (#557)" 步骤);#2232 起这一步开 xdist
+(`-n auto --dist loadfile`:同一文件始终在同一个 worker,每个 worker 内按
+字母序合跑)。整目录单进程(`python -m pytest tests/core -q`)和逐文件两种
+跑法都在夜间参考跑 `.github/workflows/backend-reference.yml`(#1172 起:每天
+一次 + 手动触发),**参考不挡门**。「单跑绿」只是排查参考,
+「整目录绿」才是挡门标准(The whole-dir run is the gate; per-file runs are
+reference only)。
 
 ## 目录地图(#2113)
 
@@ -70,6 +71,8 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > 收干净。(Don't leave live shared objects behind — threads, task queues,
 > listening ports — after a test that runs the real lifespan.)
 > 先例:`backend/tests/core/test_main_routes.py` 的卸载夹具。
+> 反向也一样:#2232 起,前序文件留在线程本地槽里的状态(如 mat_s 读数)
+> 会让本文件的进场断言假红——要用线程本地槽的用例进场先取一次丢残留。
 
 - 正例:`backend/tests/core/test_main_routes.py:20` 的
   `_drain_singleton_manager` 夹具——每个用例结束逐任务 `cancel()`、轮询到
@@ -79,6 +82,8 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   `_startup` 会往进程级单例 manager 排几十条补账任务,其中三条真 urlopen;
   这正是 #604 偶红的真因。整目录合跑下,谁留了活口由
   `backend/tests/core/test_rebuild_subprocess.py:31` 的进场断言当场指出。
+  xdist 下进场断言只看得见同一个 worker 上的前序文件;跨 worker 的泄漏由每条
+  测试后的 `no_inflight_leaks` 夹具抓(`backend/tests/conftest.py`)。
 
 ### 3. 不往真数据目录写
 
