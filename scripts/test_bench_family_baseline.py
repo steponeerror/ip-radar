@@ -391,14 +391,21 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
     monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
-                        lambda registry: ["/fake/a.mdb", "/fake/b.mdb"])
+                        lambda registry: ["/fake/a/a.mdb", "/fake/b/b.mdb"])
+    # 扁平派生件进清页缓存清单(OCR-2245-r4-1):flat_files 假返回一枚,
+    # drop 时记录实际收到的清单
+    import ipdb._warm as _warmmod
+    monkeypatch.setattr(_warmmod, "flat_files",
+                        lambda sources: ["/fake/flat/flat.bin"])
+    dropped = []
     from ipdb._sources import _lmdb as _lmdb_mod
     monkeypatch.setattr(_lmdb_mod, "close_read_envs",
                         lambda: events.append("close") or 0)
     monkeypatch.setattr(_lmdb_mod, "open_env_read",
                         lambda p: events.append("open"))
     monkeypatch.setattr(fb.bqs, "_drop_page_cache",
-                        lambda paths: events.append("drop") or 2)
+                        lambda paths: events.append("drop")
+                        or dropped.append(list(paths)) or 2)
     monkeypatch.setattr(fb.bqs, "_resident_stats",
                         lambda paths: {"resident_ratio": 0.1})
     io_counter = _Tick()
@@ -436,9 +443,12 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     drops = [i for i, e in enumerate(events) if e == "drop"]
     assert len(drops) == 7
     assert all(events[i - 1] == "close" for i in drops)
-    # 每样本 close → drop → 重开两个现役 env(meta 页,不进计时窗)→
-    # 查(OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页冷读算进 wall)
-    assert events == ["close", "drop", "open", "open"] * 7
+    # 每样本 close → drop → 重开三个现役 env 目录(去重后;meta 页不进
+    # 计时窗,OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页冷读算进 wall)
+    assert events == ["close", "drop", "open", "open", "open"] * 7
+    # 清页缓存清单 = data.mdb ×2 + 扁平派生件(OCR-2245-r4-1)
+    assert sorted(dropped[0]) == ["/fake/a/a.mdb", "/fake/b/b.mdb",
+                                  "/fake/flat/flat.bin"]
     assert len(loads) == 7  # 每样本一次槽刷新(所有 fake 源都带 _lmdb_base)
     # flat_sources 按真值判(flat_array 缺省空元组,不是 None;OCR-2240-r3-1)
     assert doc["flat_sources"] == 1

@@ -349,8 +349,9 @@ def _cold_tier(registry, keys: list[str], paths, *,
             rs = bqs._resident_stats(paths)
             if rs.get("resident_ratio") is not None:
                 ratios.append(rs["resident_ratio"])
-        for p in paths:
-            _l.open_env_read(Path(p).parent)
+        # 扁平派生件与主库同纪元目录,去重后再重开(OCR-2245-r4-1)
+        for d in dict.fromkeys(str(Path(p).parent) for p in paths):
+            _l.open_env_read(d)
         # 源槽也刷到新 env(OCR-2240-r3-2):close_read_envs 不碰源对象,
         # 槽里 _reader4/_reader6 还指着已关的旧 env,不刷的话计时窗内
         # registry.lookup 会逐源抛 lmdb.Error 走 _reopen_after_fault
@@ -425,7 +426,16 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
         [f for f in sorted(fam_all) if f in families]
 
     before = _dir_fingerprint(data)
-    paths = bqs._active_data_mdb_paths(registry)
+    # 扁平读派生件也吃页缓存(FlatReader 是 mmap);不并进清单,勾了
+    # flat_array 的源在冷档量到的是热页,且 _resident_stats 看不见
+    # (OCR-2245-r4-1,取法用现成的 _warm.flat_files)
+    from ipdb import _warm
+    # 扁平读派生件也吃页缓存(FlatReader 是 mmap);不并进清单,勾了
+    # flat_array 的源在冷档量到的是热页,且 _resident_stats 看不见
+    # (OCR-2245-r4-1,取法用现成的 _warm.flat_files)
+    from ipdb import _warm
+    paths = (bqs._active_data_mdb_paths(registry)
+             + [str(p) for p in _warm.flat_files(registry.enabled_sources())])
     # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
     refresh = lambda: [s.load() for s in registry.enabled_sources()
                        if getattr(s, "_lmdb_base", None) is not None]
