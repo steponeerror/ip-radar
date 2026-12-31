@@ -696,6 +696,11 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
     meta: dict[str, dict] = {}
     for rp in results_paths:
         doc = json.loads(Path(rp).read_text())
+        # 与 cmd_run 同款:这份表是当证据流转的,喂进别的 JSON 会静默
+        # 出一张空表退 0(OCR-2245-r4-2)
+        if doc.get("schema") != RUN_SCHEMA:
+            raise SystemExit(f"{rp}: schema={doc.get('schema')!r} 不是 "
+                             f"{RUN_SCHEMA!r},只收 run 子命令的结果文件")
         for fam, cells in doc.get("results", {}).items():
             if fam in merged:
                 print(f"bench-family-baseline: note {fam} 在多份结果里"

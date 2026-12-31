@@ -715,6 +715,19 @@ def test_report_rows_denominators_and_split_files(tmp_path):
                    text2.splitlines())
 
 
+def test_report_rejects_non_run_schema(tmp_path):
+    # --result 喂非 run 结果文件会静默出空表退 0,校验挡住(OCR-2245-r4-2)
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"schema": fb.SCHEMA, "families": {}}))
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), pytest.raises(SystemExit) as ei:
+        fb.cmd_report([str(bad)], md=str(tmp_path / "r.md"))
+    # SystemExit(str) 的消息在 code 里(stderr),code 带文件名
+    assert ei.value.code != 0
+    assert "bad.json" in str(ei.value.code)
+    assert "只收 run 子命令的结果文件" in str(ei.value.code)
+
+
 def test_report_meta_follows_last_file(tmp_path):
     # 后面的文件没带 sample_meta 就清空 short,不借前一份的说明
     # (OCR-2245-r2-3:混用 PR-A 旧结果时不把旧 n 贴错 short)
