@@ -620,6 +620,9 @@ def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
     monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
                         lambda registry: ["/fake/a.mdb"])
     events = []
+    from ipdb._sources import _lmdb as _lmdb_mod
+    monkeypatch.setattr(_lmdb_mod, "open_env_read",
+                        lambda p: events.append("open"))
     monkeypatch.setattr(fb.bqs, "_drop_page_cache",
                         lambda paths: events.append(("drop", list(paths))))
     monkeypatch.setattr(warmmod, "warm_files",
@@ -637,15 +640,16 @@ def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
                               tiers="cache", out_name="cache.json")
     assert rc == 0, out_s
     doc = json.loads(out.read_text())
-    # 保温三步(清 → 预读 → 清)在每个格开头各跑一次:3 格 = 3 组
+    # 保温三步(清 → 预读 → 清)在每个格开头各跑一次:3 格 = 3 组;
+    # 之后每样本 drop + open(重开现役 env,OCR-2240-r2-1)+ 查
     assert [e[0] for e in events[:3]] == ["drop", "warm", "drop"]
     warm_starts = [i for i, e in enumerate(events)
                    if e[0] == "warm"]
-    assert warm_starts == [1, 9, 13]  # miss 5 + few 1 → 后两组起点
+    assert warm_starts == [1, 14, 19]  # miss 5 + few 1 → 后两组起点
     assert all(events[i - 1][0] == "drop" and events[i + 1][0] == "drop"
                for i in warm_starts)  # 每组保温都是清 → 预读 → 清
     # 之后每样本一次清 + 一次查:miss 5 + few 1 + many 1 = 7
-    assert len(events) == 3 * 3 + 7
+    assert len(events) == 3 * 3 + 7 * 2
     assert len(lookups) == 7
     assert doc["results"]["ipv4"]["miss"]["cache"]["n"] == 5
 
