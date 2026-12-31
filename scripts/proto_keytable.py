@@ -147,9 +147,11 @@ def ensure_retention_sidecar(root: Path,
     env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
                     readonly=True, lock=False, readahead=False)
     try:
-        sdb = env.open_db(b"stats")
-        arr = array.array("Q")
         with env.begin() as txn:
+            # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部开写事务,
+            # 只读环境直接 Permission denied;_hashretention._index 同口径)
+            sdb = env.open_db(b"stats", txn=txn)
+            arr = array.array("Q")
             for key, _ in txn.cursor(db=sdb):
                 # 键尾 2 字节是源号,留档边车丢源号(D2,多源重复只留一条)
                 canonical = _keys.normalize_hash(
