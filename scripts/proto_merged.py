@@ -104,38 +104,65 @@ _POPCOUNT = bytes(bin(x).count("1") for x in range(256))
 
 @dataclass(frozen=True, slots=True)
 class SourceRecords:
-    """一个源的区间记录(st 升序,en 闭区间终点)。"""
+    """一个源的区间记录(st 升序,en 闭区间终点)。
+
+    v4 只用 st/en(u32);v6 另带 st_lo/en_lo(u64),st/en 装起点/终点的
+    高 64 位(hi)——字段名沿用 v4 的以复用下游管道,hi/lo 对由调用方成对
+    使用。闭终点原值(2^128−1 不拆,拆回绕归 build_table,与生产
+    _v6_pos_and_ranges 的 F1 同口径)。
+    """
 
     name: str
-    st: np.ndarray  # uint32
-    en: np.ndarray  # uint32
+    st: np.ndarray  # uint32(v4) / uint64(v6 hi)
+    en: np.ndarray  # uint32(v4) / uint64(v6 hi)
     category: str | None
     is_threat: bool
     is_private: bool
     epoch_label: str
+    st_lo: np.ndarray | None = None  # v6 低 64 位,缺省 None(v4)
+    en_lo: np.ndarray | None = None
 
 
 def load_base_sources(data_dir, family: str = "v4") -> list[SourceRecords]:
-    """读出参与建表的基源的区间记录(只读,不写数据目录)。"""
-    if family != "v4":
-        raise ValueError(f"proto_merged: family={family!r} 不支持,本票只做 v4(T13 做 v6)")
+    """读出参与建表的基源的区间记录(只读,不写数据目录)。
+
+    v4/v6 都走 _segtable.collect_sources/_read_records 现成实现不重写;v6
+    按 collect_sources("v6") 口径剔 geo_asn(生产同款)。"""
+    if family not in ("v4", "v6"):
+        raise ValueError(f"proto_merged: family={family!r} 不支持")
     os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     from ipdb import _segtable
 
     out: list[SourceRecords] = []
     for spec in _segtable.collect_sources(family):
-        st_arr, en_arr, _bad = _segtable._read_records(spec.epoch_dir, 4)
-        if not len(st_arr):
-            continue
-        out.append(SourceRecords(
-            name=spec.name,
-            st=np.frombuffer(st_arr, dtype=np.uint32),
-            en=np.frombuffer(en_arr, dtype=np.uint32),
-            category=spec.category,
-            is_threat=spec.is_threat,
-            is_private=spec.is_private,
-            epoch_label=spec.epoch_label,
-        ))
+        if family == "v4":
+            st_arr, en_arr, _bad = _segtable._read_records(spec.epoch_dir, 4)
+            if not len(st_arr):
+                continue
+            out.append(SourceRecords(
+                name=spec.name,
+                st=np.frombuffer(st_arr, dtype=np.uint32),
+                en=np.frombuffer(en_arr, dtype=np.uint32),
+                category=spec.category,
+                is_threat=spec.is_threat,
+                is_private=spec.is_private,
+                epoch_label=spec.epoch_label,
+            ))
+        else:
+            s_hi, s_lo, e_hi, e_lo, _bad = _segtable._read_records(spec.epoch_dir, 16)
+            if not len(s_hi):
+                continue
+            out.append(SourceRecords(
+                name=spec.name,
+                st=np.frombuffer(s_hi, dtype=np.uint64),
+                en=np.frombuffer(e_hi, dtype=np.uint64),
+                st_lo=np.frombuffer(s_lo, dtype=np.uint64),
+                en_lo=np.frombuffer(e_lo, dtype=np.uint64),
+                category=spec.category,
+                is_threat=spec.is_threat,
+                is_private=spec.is_private,
+                epoch_label=spec.epoch_label,
+            ))
     return out
 
 
@@ -143,7 +170,11 @@ def replicate(
     base: list[SourceRecords], n_sources: int, mode: str, seed: int,
     jitter_hosts: int = 256,
 ) -> Iterator[SourceRecords]:
-    """把基源放大成 n_sources 个副本流(copy 原样共享数组;jitter 边界扰动)。"""
+    """把基源放大成 n_sources 个副本流(copy 原样共享数组;jitter 边界扰动)。
+
+    v6 副本只平移 lo 不带进位(hi 不动,jitter 幅度 ≤ /64 段内;任务书
+    task-T13 §2),副本内按 (hi, lo) 稳定重排(真实源前提 = 起点升序)。
+    """
     if not base:
         return
     k, r = divmod(n_sources, len(base))
@@ -153,7 +184,8 @@ def replicate(
             name = f"{s.name}__c{j:02d}"
             if mode == "copy":
                 yield SourceRecords(
-                    name=name, st=s.st, en=s.en, category=s.category,
+                    name=name, st=s.st, en=s.en, st_lo=s.st_lo, en_lo=s.en_lo,
+                    category=s.category,
                     is_threat=s.is_threat, is_private=s.is_private,
                     epoch_label=s.epoch_label,
                 )
@@ -162,19 +194,92 @@ def replicate(
                 rng = np.random.default_rng([seed, i, j])
                 u = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
                 v = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
-                # int64 里做平移,避免无符号下溢/上溢后再 clamp 失效
-                st2 = np.maximum(s.st.astype(np.int64) - u, 0).astype(np.uint32)
-                en2 = np.minimum(s.en.astype(np.int64) + v, 2**32 - 1).astype(np.uint32)
-                order = np.argsort(st2, kind="stable")
-                yield SourceRecords(
-                    name=name, st=st2[order], en=en2[order],
-                    category=s.category, is_threat=s.is_threat,
-                    is_private=s.is_private, epoch_label=s.epoch_label,
-                )
+                if s.st_lo is None:  # v4
+                    # int64 里做平移,避免无符号下溢/上溢后再 clamp 失效
+                    st2 = np.maximum(s.st.astype(np.int64) - u, 0).astype(np.uint32)
+                    en2 = np.minimum(s.en.astype(np.int64) + v, 2**32 - 1).astype(np.uint32)
+                    order = np.argsort(st2, kind="stable")
+                    yield SourceRecords(
+                        name=name, st=st2[order], en=en2[order],
+                        category=s.category, is_threat=s.is_threat,
+                        is_private=s.is_private, epoch_label=s.epoch_label,
+                    )
+                else:  # v6:只平移 lo(u64 里做,clamp 到 [0, 2^64−1]),hi 不动
+                    lo = s.st_lo.astype(np.int64)
+                    st_lo2 = np.maximum(lo - u, 0).astype(np.uint64)
+                    en_lo2 = np.minimum(s.en_lo.astype(np.int64) + v,
+                                        2**64 - 1).astype(np.uint64)
+                    order = np.lexsort((st_lo2, s.st))
+                    yield SourceRecords(
+                        name=name, st=s.st[order], en=s.en[order],
+                        st_lo=st_lo2[order], en_lo=en_lo2[order],
+                        category=s.category, is_threat=s.is_threat,
+                        is_private=s.is_private, epoch_label=s.epoch_label,
+                    )
+
+
+# v6 structured dtype(hi, lo 各 <u8,16 字节;与 _segtable._merge_v6_starts 同款)
+_V6_DT = np.dtype([("hi", "<u8"), ("lo", "<u8")])
+_MASK64 = (1 << 64) - 1
+
+
+def _v6_struct(hi, lo) -> np.ndarray:
+    """hi/lo 两组 u64 拼 structured [(hi),(lo)] 数组。"""
+    a = np.empty(len(hi), dtype=_V6_DT)
+    a["hi"] = np.asarray(hi, dtype="<u8")
+    a["lo"] = np.asarray(lo, dtype="<u8")
+    return a
+
+
+def _v6_en1(eh, el):
+    """128 位闭终点 + 1(开区间边界):(hi, lo) 两组 u64;wrap(终点 =
+    2^128−1,en1 = 2^128 不可表示)由调用方先拆走,这里只处理普通进位。"""
+    en1_lo = el + np.uint64(1)
+    carry = en1_lo == 0
+    en1_hi = eh + carry.astype(np.uint64)
+    return en1_hi, en1_lo
+
+
+def _v6_segidx(bs_hi, bs_lo, q_hi, q_lo) -> np.ndarray:
+    """128 位 searchsorted(side='right'):每个查询点 q,返回 ≤ q 的段起
+    点个数(段号 = 个数 − 1)。
+
+    合并 starts 与查询后 lexsort((lo, hi)) 稳定排序:starts 先拼接,同键时
+    start 稳定排在 query 前,query 位置的 start 前缀计数 = 段起点 ≤ q 的个
+    数(side='right' 语义)。纯 numpy,u64 对没有现成多关键字 searchsorted。
+    """
+    n_s, n_q = len(bs_hi), len(q_hi)
+    if n_q == 0:
+        return np.zeros(0, dtype=np.int64)
+    ch = np.concatenate([bs_hi, q_hi])
+    cl = np.concatenate([bs_lo, q_lo])
+    is_q = np.zeros(n_s + n_q, dtype=bool)
+    is_q[n_s:] = True
+    order = np.lexsort((cl, ch))
+    starts_before = np.cumsum(~is_q[order])
+    return starts_before[np.flatnonzero(is_q[order])].astype(np.int64)
 
 
 def count_axis_points(sources, width_bits: int = 32) -> int:
-    """位图数段轴点数:全部起点 ∪ (终点+1,回绕丢弃),去重计数。"""
+    """数段轴点数:全部起点 ∪ (终点+1,回绕丢弃),去重计数。
+
+    v4(width_bits=32)走位图法;v6(128)位图放不下(2^125 字节),用
+    _segtable._merge_v6_starts 的 structured 排序去重(任务书 task-T13
+    §2 口径)。"""
+    if width_bits == 128:
+        from ipdb import _segtable
+        st_pts: list = []
+        en_pts: list = []
+        for s in sources:
+            st_pts.append(_v6_struct(s.st, s.st_lo))
+            eh, el = s.en, s.en_lo
+            wrap = (eh == np.uint64(_MASK64)) & (el == np.uint64(_MASK64))
+            # F1(生产 _v6_pos_and_ranges 同口径):终点 = 2^128−1 的记录
+            # 保留起点(已在 st_pts 里)、涂到轴尾闭区间,轴上不造 2^128−1
+            # 合成点;en1 只收未回绕的(+1 后不回绕)
+            e1h, e1l = _v6_en1(eh[~wrap], el[~wrap])
+            en_pts.append(_v6_struct(e1h, e1l))
+        return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
     bitmap = np.zeros(1 << (width_bits - 3), dtype=np.uint8)
     for s in sources:
         idx = [s.st.astype(np.uint64)]
@@ -195,6 +300,15 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
 def _merge_axis_base(base: list[SourceRecords]) -> int:
     from ipdb import _segtable
 
+    if base and base[0].st_lo is not None:  # v6:128 位 structured 去重(F1 回绕同上)
+        st_pts: list = []
+        en_pts: list = []
+        for s in base:
+            st_pts.append(_v6_struct(s.st, s.st_lo))
+            wrap = (s.en == np.uint64(_MASK64)) & (s.en_lo == np.uint64(_MASK64))
+            e1h, e1l = _v6_en1(s.en[~wrap], s.en_lo[~wrap])
+            en_pts.append(_v6_struct(e1h, e1l))
+        return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
     return len(_segtable._merge_v4_starts(
         [s.st for s in base], [s.en for s in base], np))
 
@@ -208,8 +322,30 @@ class BucketStats:
     bytes_: int  # = split_records * 12
 
 
-def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 21) -> BucketStats:
-    """逐源切桶追加写(names.json + buckets/b*.u32),返回统计。
+# v6 桶记录 34 字节小端 <QQQQH(起点 hi/lo、终点 hi/lo、来源号;task-T13 §2)
+_DT_REC_V6 = np.dtype([("sh", "<u8"), ("sl", "<u8"), ("eh", "<u8"),
+                       ("el", "<u8"), ("src", "<u2")])
+_REC_BYTES = {"v4": 12, "v6": _DT_REC_V6.itemsize}
+
+
+def _files_for(family: str) -> tuple:
+    """数据文件名单(v4 七个;v6 段轴拆两文件 starts.hi/lo.u64 共八个)。
+    digest、files_bytes、失败清理同用这份名单。"""
+    if family == "v6":
+        return ("starts.hi.u64", "starts.lo.u64", "sparse.idx", "enrich.u8",
+                "members.u16", "tseg.u32", "toff.u32", "sbloom.bin")
+    return ("starts.u32", "sparse.idx", "enrich.u8", "members.u16",
+            "tseg.u32", "toff.u32", "sbloom.bin")
+
+
+def write_buckets(sources, out_dir, n_buckets_bits: int = 8,
+                  chunk: int = 1 << 21, family: str = "v4") -> BucketStats:
+    """逐源切桶追加写(names.json + buckets/b*.u32 / b*.v6),返回统计。
+
+    v6:桶号 = 起点 hi 的高 n_buckets_bits 位(8 位 = 256 桶,2000::/3 →
+    hi>>56 = 0x20–0x3f);桶 b 覆盖 hi ∈ [b<<(64−bits), (b+1)<<(64−bits)−1]、
+    lo 全域;跨桶记录逐桶裁边(中间桶整覆盖)。每条 34 字节 _DT_REC_V6。
+    其余口径(裁边、排序、fsync、names.json 末写)与 v4 相同。
 
     跨桶记录在每个桶里裁成桶内区间后再写(设计稿 §5.1):每条记录按
     ``st >> (32 − n_buckets_bits)`` 到 ``en >> …`` 展开成逐桶段,裁边后按
@@ -224,8 +360,11 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 2
     bucket_dir = out / "buckets"
     bucket_dir.mkdir(parents=True, exist_ok=True)
     shift = 32 - n_buckets_bits
+    shift_hi = 64 - n_buckets_bits  # v6:桶号 = hi 右移位数
     n_buckets = 1 << n_buckets_bits
     span = 1 << shift
+    v6 = family == "v6"
+    ext = "v6" if v6 else "u32"
     # 分片缺省 2^21 条:每片临时数组约 10 × 8 字节 × chunk ≈ 170 MB,控制峰值 RSS
     stats = {"records": 0, "split_records": 0, "nonempty": 0}
     names: list[dict] = []
@@ -260,7 +399,49 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 2
             ], axis=1).astype("<u4")
             f = handles.get(int(b))
             if f is None:
-                f = open(bucket_dir / f"b{int(b):04d}.u32", "wb")
+                f = open(bucket_dir / f"b{int(b):04d}.{ext}", "wb")
+                handles[int(b)] = f
+                stats["nonempty"] += 1
+            tri.tofile(f)
+            stats["split_records"] += hi - lo
+
+    def emit_v6(src_id: int, sh: np.ndarray, sl: np.ndarray,
+                eh: np.ndarray, el: np.ndarray) -> None:
+        # 128 位裁边:桶 b 覆盖 hi ∈ [b<<shift_hi, (b+1)<<shift_hi − 1]、lo
+        # 全域;中间桶整覆盖,边界桶保留原起点/原终点。全 uint64 运算(bits=0
+        # 时 (0+1)<<64 回绕到 0、减 1 = mask64,恰好是唯一桶的桶尾,对)
+        b0 = sh >> np.uint64(shift_hi)
+        b1 = eh >> np.uint64(shift_hi)
+        lengths = b1 - b0 + 1
+        rec = np.repeat(np.arange(len(sh), dtype=np.int64), lengths)
+        cum = np.concatenate(([0], np.cumsum(lengths[:-1])))
+        pos = np.arange(len(rec), dtype=np.int64) - np.repeat(cum, lengths)
+        bk = (b0[rec].astype(np.int64) + pos).astype(np.uint64)
+        keep_st = bk == b0[rec]
+        keep_en = bk == b1[rec]
+        st2h = np.where(keep_st, sh[rec], bk << np.uint64(shift_hi))
+        st2l = np.where(keep_st, sl[rec], np.uint64(0))
+        en2h = np.where(keep_en, eh[rec],
+                        ((bk + np.uint64(1)) << np.uint64(shift_hi)) - np.uint64(1))
+        en2l = np.where(keep_en, el[rec], np.uint64(_MASK64))
+        order = np.lexsort((st2l, st2h, bk))
+        bk_s = bk[order]
+        edges = np.searchsorted(bk_s, np.arange(n_buckets + 1, dtype=np.uint64))
+        st2hs = st2h[order]
+        st2ls = st2l[order]
+        en2hs = en2h[order]
+        en2ls = en2l[order]
+        for b in np.nonzero(np.diff(edges) > 0)[0]:
+            lo, hi = int(edges[b]), int(edges[b + 1])
+            tri = np.empty(hi - lo, dtype=_DT_REC_V6)
+            tri["sh"] = st2hs[lo:hi]
+            tri["sl"] = st2ls[lo:hi]
+            tri["eh"] = en2hs[lo:hi]
+            tri["el"] = en2ls[lo:hi]
+            tri["src"] = src_id
+            f = handles.get(int(b))
+            if f is None:
+                f = open(bucket_dir / f"b{int(b):04d}.{ext}", "wb")
                 handles[int(b)] = f
                 stats["nonempty"] += 1
             tri.tofile(f)
@@ -276,7 +457,11 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 2
             })
             stats["records"] += len(s.st)
             for i in range(0, len(s.st), chunk):
-                emit(src_id, s.st[i:i + chunk], s.en[i:i + chunk])
+                if v6:
+                    emit_v6(src_id, s.st[i:i + chunk], s.st_lo[i:i + chunk],
+                            s.en[i:i + chunk], s.en_lo[i:i + chunk])
+                else:
+                    emit(src_id, s.st[i:i + chunk], s.en[i:i + chunk])
     finally:
         for f in handles.values():
             f.flush()
@@ -300,7 +485,7 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 2
     return BucketStats(
         sources=len(names), records=stats["records"],
         split_records=stats["split_records"], nonempty=stats["nonempty"],
-        bytes_=stats["split_records"] * 12)
+        bytes_=stats["split_records"] * _REC_BYTES[family])
 
 
 def cmd_synth(args) -> int:
