@@ -1137,5 +1137,5 @@ def test_bench_reports_monotone_counts_and_all_cells(tmp_path, capsys):
     assert res["axis_pages_per_query"] <= 1.000001
     row = {ln.split("cell=")[1].split()[0]: ln
            for ln in lines}
-    assert any("n=0" in ln for ln in lines) or all(
-        f"n={res['cells'][c]['n']}" in row[c] for c in row)
+    for c, ln in row.items():
+        assert f"n={res['cells'][c]['n']} " in ln
