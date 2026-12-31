@@ -25,9 +25,12 @@ def _load_freshness_replay():
     return _LOADED["mod"]
 
 
-def test_module_load_does_not_import_ipdb():
+def test_module_load_does_not_import_ipdb(tmp_path, monkeypatch):
     """加载脚本模块本身不 import ipdb、不建临时重放目录(--help 不碰数据
-    的前置:副作用全部发生在 main() 设好环境变量之后)。"""
+    的前置:副作用全部发生在 main() 设好环境变量之后)。
+    #2232:快照对着本测试私有目录——xdist 下别的 worker 会同时在系统临时
+    目录建文件。"""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     had_ipdb = "ipdb" in sys.modules
     before = {m for m in sys.modules if m == "ipdb" or m.startswith("ipdb.")}
     tmp = Path(tempfile.gettempdir())
