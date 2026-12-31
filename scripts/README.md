@@ -81,7 +81,7 @@
 - `test_pr_body_set.py` — pr_body_set 的测试
 - `test_pre_commit_hook.py` — pre-commit 钩子的测试
 - `test_probe_egress.py` — probe-egress 的测试
-- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221,含读侧六条)
+- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221,含读侧九条)
 - `test_psl_update_check.py` — psl_update_check 的测试
 - `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘)
 - `test_pytest_ipradar_wrapper.py` — pytest_ipradar.sh 包装器的测试

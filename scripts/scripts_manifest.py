@@ -93,7 +93,7 @@ MANIFEST = {
     "test_pr_body_set.py": {"cat": "test", "use": "pr_body_set 的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_pre_commit_hook.py": {"cat": "test", "use": "pre-commit 钩子的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_probe_egress.py": {"cat": "test", "use": "probe-egress 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
-    "test_proto_keytable.py": {"cat": "test", "use": "proto_keytable 的行为钉子测试(#2221:归并去重、稀疏索引、布隆、字节级一致、边车复用、meta 键集合;读侧六条(T15,含跨页游程与 extra 升序块内相邻))", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_proto_keytable.py": {"cat": "test", "use": "proto_keytable 的行为钉子测试(#2221:归并去重、稀疏索引、布隆、字节级一致、边车复用、meta 键集合;读侧九条(T15,含跨页游程与 extra 升序块内相邻;修复轮补 verify 缺边车源、n_by_source 对拍、期望值取自布隆文件头))", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_proto_merged.py": {"cat": "test", "use": "proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_psl_update_check.py": {"cat": "test", "use": "psl_update_check 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_pytest_ipradar_wrapper.py": {"cat": "test", "use": "pytest_ipradar.sh 包装器的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},

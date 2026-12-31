@@ -64,7 +64,7 @@ IDX_FMT = ">QI"             # eidx / sparse.idx 项:摘要 + 记录号
 IDX_SIZE = struct.calcsize(IDX_FMT)         # 12
 _DATA_FILES = ("keys.bin", "extra.bin", "eidx", "sparse.idx",
                "kbloom.bin", "ebloom.bin")
-PAGE_SIZE = 4096            # 缺页计数按 4 KiB 页(设计稿 §4.2 / 任务书 §4.2)
+PAGE_SIZE = 4096            # pages_read() 计逻辑页;物理 4 KiB 触盘另见 ru_majflt(设计稿 §4.2 / 任务书 §4.2)
 _FP_PROBES = 100_000        # verify 误判率探针数(任务书 §4.2 ④)
 _REC_DTYPE = np.dtype([("d", ">u8"), ("s", ">u2")])
 _IDX_DTYPE = np.dtype([("d", ">u8"), ("r", ">u4")])
@@ -370,7 +370,7 @@ class KeyTable:
     """键表只读句柄(设计稿 §4.2 读顺序):键布隆说否 → 回 (),0 页;
     说是 → sparse.idx 定页 → keys.bin 取首源号;例外小布隆说有
     → eidx 定页 → extra.bin 逐页取其余来源号。布隆与稀疏索引在打开时
-    常驻(mmap + 小数组),keys.bin / extra.bin 按 4 KiB 页计读数。"""
+    常驻(mmap + 小数组),keys.bin / extra.bin 按 pages_read() 的逻辑页计读数。"""
 
     def __init__(self, table_dir, family=None):
         from ipdb import _bloom
@@ -800,6 +800,15 @@ def _positive_float(v: str) -> float:
     return f
 
 
+def _ratio_float(v: str) -> float:
+    # --miss-ratio 是比例,合法域 (0, 1) 开区间;--bits-per-key 的
+    # _positive_float 允许 > 1,不共用(review-2256-r2 P3 结转)。
+    f = float(v)
+    if not (0 < f < 1):
+        raise argparse.ArgumentTypeError("must be > 0 and < 1")
+    return f
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="proto_keytable")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -824,7 +833,7 @@ def main(argv=None) -> None:
     pb.add_argument("--sidecars", default=None,
                     help="边车目录(缺省 = <table>/negidx,取命中样本)")
     pb.add_argument("--n", type=int, default=20000)
-    pb.add_argument("--miss-ratio", type=_positive_float, default=0.5)
+    pb.add_argument("--miss-ratio", type=_ratio_float, default=0.5)
     pb.add_argument("--rounds", type=int, default=2)
     pb.add_argument("--seed", type=int, default=2221)
     pb.add_argument("--json", default=None)

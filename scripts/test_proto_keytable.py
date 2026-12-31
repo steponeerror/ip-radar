@@ -183,6 +183,17 @@ def test_bits_per_key_rejects_non_positive_or_non_finite():
                      "--bits-per-key", v])
 
 
+def test_miss_ratio_rejects_out_of_open_unit_interval(capsys):
+    """review-2256-r2 P3 结转:--miss-ratio 是比例,合法域 (0, 1) 开
+    区间;0 / 1 / >1 都要被 argparse 拒掉退 2,不 traceback。"""
+    import pytest
+    for v in ("0", "1", "1.5", "-0.1"):
+        with pytest.raises(SystemExit):
+            pk.main(["bench", "--table", "x", "--miss-ratio", v])
+    err = capsys.readouterr().err
+    assert "must be > 0 and < 1" in err
+
+
 # ---- 读侧 + verify + bench(T15;先红后绿) ----
 
 def _make_small_table(tmp_path: Path, n: int = 1201):
