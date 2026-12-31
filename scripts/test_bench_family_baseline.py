@@ -10,7 +10,6 @@ import importlib.util
 import io
 import json
 import os
-import random
 import sys
 from pathlib import Path
 
@@ -127,11 +126,12 @@ def test_key_family_short_no_none_prefix(tmp_path, monkeypatch):
     # 键族候选空 + 坏源:reason 是 None 时别拼出字面量 "None(...)"
     # (OCR-2245-r5-3)
     reg = _Reg([_Src(sorted(fb.DENSE_NAMES)[0])])
-    monkeypatch.setattr(fb, "gen_miss_keys",
+    monkeypatch.setattr(fb.be, "gen_miss_keys",
                         lambda rng, n, fam: [f"k{i}.invalid" for i in range(n)])
     monkeypatch.setattr(fb.bqs, "sample_key_type",
                         lambda *a, **k: {"key_source_errors":
                                          [{"source": "badsrc"}],
+                                         "domain_reason": "无带键源",
                                          "domain": {"keys": []}})
     rc, _, out = _run(tmp_path, reg, families="domain", n_hit=2,
                       name="k.json")
@@ -139,6 +139,8 @@ def test_key_family_short_no_none_prefix(tmp_path, monkeypatch):
     doc = json.loads(out.read_text())
     short = doc["families"]["domain"]["short"]
     assert short["few"] and "坏源: badsrc" in short["few"]
+    # sample_key_type 带的 {fam}_reason 要进 short(评审 P2-1③)
+    assert "无带键源(坏源: badsrc)" in short["few"]
     assert not any("None(" in (s or "") for s in short.values())
 
 
@@ -599,23 +601,8 @@ def test_stale_samples_are_refused(tmp_path, monkeypatch):
     assert json.loads(out.read_text())["epoch_drift"] is True
 
 
-# ── 10. 键三族:未命中键规范且确定 ────────────────────────────────
-
-def test_gen_miss_keys_canonical_and_deterministic():
-    from ipdb import _keys
-    for kt, n in (("domain", 20), ("url", 20), ("hash", 20)):
-        r1 = fb.gen_miss_keys(random.Random(7), n, kt)
-        r2 = fb.gen_miss_keys(random.Random(7), n, kt)
-        assert r1 == r2  # 同种子逐键相同
-        for k in r1:
-            rec = _keys.recognize(k)
-            assert rec is not None and rec.value == k  # 规范写法
-            if kt == "domain":
-                assert k.endswith(".invalid")
-            elif kt == "url":
-                assert k.startswith("http://") and k.endswith(".html")
-            else:
-                assert k.startswith("sha256:") and len(k) == len("sha256:") + 64
+# ── 10. 键三族:未命中键生成 import 自 bench_equiv.gen_miss_keys
+#    (#2230 同口径,评审 P1-1;规范性与确定性由 test_bench_equiv.py 钉)──
 
 
 # ── 11. 键三族分类:只数带键源,不带键的源根本不被调 ─────────────
@@ -692,6 +679,9 @@ def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
     import ipdb._warm as warmmod
     reg, _ = _mk_run_reg()
     samples = _samples_doc(reg)
+    # run 把样本 short 抄进结果 sample_meta(评审 P2-1②;PR-A 旧结果没有
+    # 这个键,report 容忍)
+    samples["families"]["ipv4"]["short"] = {"few": "凑不够", "many": None}
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
     # data.mdb 文件名才是 env 重开的判据(OCR-2240-r5-1)
@@ -729,7 +719,55 @@ def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
     # 之后每样本一次清 + 一次查:miss 5 + few 1 + many 1 = 7
     assert len(events) == 3 * 3 + 7 * 1
     assert len(lookups) == 7
+    assert doc["results"]["ipv4"]["sample_meta"] == {
+        "short": {"few": "凑不够", "many": None}}
     assert doc["results"]["ipv4"]["miss"]["cache"]["n"] == 5
+
+
+# ── 12b. 键库槽窗外复活:refresh 对键库纪元目录调 _strkeys._key_env
+#    (评审 P2-2:close_read_envs 只关 _OPEN_ENVS,_KEY_ENVS 留已关旧
+#    env,不窗外复活的话键族冷档每样本窗内付复活路径)────────────────
+
+def test_refresh_reopens_key_env_slots_outside_window(tmp_path, monkeypatch):
+    import ipdb._strkeys as _sk
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    monkeypatch.setattr(fb, "_active_key_mdb_paths",
+                        lambda registry: ["/fake/ka/base.7/data.mdb",
+                                          "/fake/kb/base.9/data.mdb",
+                                          "/fake/ka/base.7/data.mdb"])
+    from ipdb._sources import _lmdb as _lmdb_mod
+    monkeypatch.setattr(_lmdb_mod, "close_read_envs", lambda: 0)
+    monkeypatch.setattr(_lmdb_mod, "open_env_read", lambda p: None)
+    monkeypatch.setattr(fb.bqs, "_drop_page_cache", lambda paths: 2)
+    monkeypatch.setattr(fb.bqs, "_resident_stats",
+                        lambda paths: {"resident_ratio": 0.1})
+    monkeypatch.setattr(fb.bqs, "_io_snapshot",
+                        lambda: {"majflt": 0, "minflt": 0,
+                                 "rchar": None, "read_bytes": None})
+    seq = []
+    monkeypatch.setattr(_sk, "_key_env",
+                        lambda d: seq.append(("keyenv", str(d))))
+    monkeypatch.setattr(reg, "lookup",
+                        lambda k: seq.append(("lookup", k)) or None)
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                              tiers="first-touch", out_name="keyenv.json")
+    assert rc == 0, out_s
+    doc = json.loads(out.read_text())
+    n_queries = sum(doc["results"]["ipv4"][c]["first-touch"]["n"]
+                    for c in fb.CELL_ORDER)
+    assert n_queries == 7
+    keyenvs = [e for e in seq if e[0] == "keyenv"]
+    # 每样本窗外复活一次:去重后共两个纪元目录 → 2 × 7
+    assert len(keyenvs) == 2 * n_queries
+    assert {d for _, d in keyenvs} == {"/fake/ka/base.7", "/fake/kb/base.9"}
+    # 复活先于当样本的 lookup(refresh 在 io0 / t0 之前)
+    for i, e in enumerate(seq):
+        if e[0] == "lookup":
+            assert any(k[0] == "keyenv" for k in seq[max(0, i - 2):i])
 
 
 # ── 13. report:行数、拆两份、分母两位小数、ipv6 无基线 ───────────
@@ -824,6 +862,25 @@ def test_report_meta_follows_last_file(tmp_path):
             if l.startswith("| ") and "---" not in l
             and not l.startswith("| 族 |")]
     assert not any("候选不够" in r for r in rows)
+
+
+def test_report_short_lands_after_n(tmp_path):
+    # short 落到 n 后括号(评审 P2-1①):单份结果带 sample_meta,
+    # 报表该行出现 n(short);只标带 short 的格,别的格 n 原样
+    a = tmp_path / "a.json"
+    doc = _result_doc(["domain"])
+    doc["results"]["domain"]["sample_meta"] = {"short": {"few": "候选不够"}}
+    a.write_text(json.dumps(doc))
+    md = tmp_path / "r.md"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fb.cmd_report([str(a)], md=str(md))
+    assert rc == 0
+    rows = [l for l in md.read_text().splitlines()
+            if l.startswith("| ") and "---" not in l
+            and not l.startswith("| 族 |")]
+    assert any("| domain | few | hot | 2(候选不够) |" in r for r in rows)
+    assert any("| domain | miss | hot | 2 |" in r for r in rows)
 
 
 # ── 16. --tiers 空串不静默退 0(OCR-2240-r6-2)──────────────────────

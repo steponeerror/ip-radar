@@ -41,7 +41,8 @@ SSD 缓存层,这一档在开发机的数只能当上界参考。
 
 现成实现:抽样复用 bench_query_speed.sample_random_ips / _key_to_ip /
 sample_hit_ips / sample_key_type 的游标读法与 bench_equiv.sample_random_v6 /
-_epochs_fingerprint / _git_head、ipdb._warm.warm_files,只 import 不改;
+gen_miss_keys / _epochs_fingerprint / _git_head、ipdb._warm.warm_files,
+只 import 不改;
 新写的只有「分类 + 分格 + 落盘 + 三档循环 + 报表」(任务书 §3)。
 
 用法:
@@ -51,6 +52,7 @@ _epochs_fingerprint / _git_head、ipdb._warm.warm_files,只 import 不改;
   python3 bench_family_baseline.py run --data <数据目录> \
       --samples samples.json --tiers hot,first-touch --limit 30 \
       --seed 2220 --out result.json
+  python3 bench_family_baseline.py report --result result.json --md 表.md
 """
 from __future__ import annotations
 
@@ -125,37 +127,6 @@ def classify(registry, ip: str, query_errors: list | None = None) -> dict:
             sparse_hits.append(source.name)
     return {"key": ip, "n_all": n_all, "n_dense": n_dense,
             "n_sparse": n_all - n_dense, "sparse_hits": sorted(sparse_hits)}
-
-
-def gen_miss_keys(rng: random.Random, n: int, key_type: str) -> list[str]:
-    """键三族未命中键:.invalid 是保留顶级域,任何源都不会有;h / h2
-    是 64 位的 16 位十六进制,h256 是 256 位的 64 位十六进制。每个键
-    都过 _keys.recognize 自证规范写法(k.value == k)。
-
-    ipdb 只许在这里延迟导入:ipdb/__init__ 一进来就 build_default_registry
-    (_registry.py 的 default = build_default_registry()),数据目录在 import
-    期从 IP_RADAR_DATA_DIR 定死;模块级导入会在 cmd_sample/cmd_run 还没
-    设好 --data 对应的 env 之前把注册表绑到错误的目录上(2026-12-31
-    键族冒烟全部 read_ptr=None 的根因)。"""
-    from ipdb import _keys
-
-    out: list[str] = []
-    for _ in range(n):
-        h = f"{rng.getrandbits(64):016x}"
-        if key_type == "domain":
-            k = f"{h}.invalid"
-        elif key_type == "url":
-            h2 = f"{rng.getrandbits(64):016x}"
-            k = f"http://{h}.invalid/{h2}.html"
-        elif key_type == "hash":
-            k = f"sha256:{rng.getrandbits(256):064x}"
-        else:
-            raise SystemExit(f"unknown key_type {key_type!r}")
-        rec = _keys.recognize(k)
-        if rec is None or rec.value != k:
-            raise SystemExit(f"gen_miss_keys produced non-canonical {k!r}")
-        out.append(k)
-    return out
 
 
 def classify_key(registry, key: str, query_errors: list | None = None) -> dict:
@@ -298,7 +269,14 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
         elif fam == "ipv6":
             random_keys = be.sample_random_v6(rng, n_miss)
         elif fam in KEY_FAMILIES:
-            random_keys = gen_miss_keys(rng, n_miss, fam)
+            # 现成实现闸:bench_equiv.gen_miss_keys(#2230 T04)同签名同
+            # 随机数消耗顺序,直接 import 不重写(评审 P1-1)。
+            # ipdb 只许在 cmd_* 里延迟导入:ipdb/__init__ 一进来就
+            # build_default_registry,数据目录在 import 期从
+            # IP_RADAR_DATA_DIR 定死;模块级导入会在还没设好 --data 对应
+            # env 之前把注册表绑到错误的目录上(2026-12-31 键族冒烟全部
+            # read_ptr=None 的根因)。
+            random_keys = be.gen_miss_keys(rng, n_miss, fam)
         else:
             raise SystemExit(f"unknown family {fam!r} "
                              "(ipv4 / ipv6 / domain / url / hash)")
@@ -455,11 +433,12 @@ def _hot_tier(keys: list[str], seed: int, *, lookup) -> dict:
     return st
 
 
-def _cold_tier(registry, keys: list[str], paths, *,
-               warm_first: bool, lookup=None, refresh, release_flat) -> dict:
+def _cold_tier(keys: list[str], paths, *,
+               warm_first: bool, lookup, refresh, release_flat) -> dict:
     """清缓存档的公共体(first-touch 与 cache 共用;cache 先保温再清,
-    warm_first=True)。每个样本查之前 _drop_page_cache;lookup 缺省
-    registry.lookup(键三族传 lookup_key,PR-B)。每 25 个样本抽 1 个
+    warm_first=True)。每个样本查之前 _drop_page_cache;lookup 必传
+    (IP 族 registry.lookup、键三族 registry.lookup_key;评审 P1-2:
+    唯一调用方 cmd_run 两分支都显式传,缺省路径是死的)。每 25 个样本抽 1 个
     在清完之后量一次常驻比例(≤0.5 才算有效,
     口径照 bench_query_speed._cold_round_checks);前后各取一次
     _io_snapshot,差值 = 这一查的主缺页和读字节。
@@ -508,7 +487,7 @@ def _cold_tier(registry, keys: list[str], paths, *,
 
         io0 = bqs._io_snapshot()
         t0 = _perf_ns()
-        (lookup or registry.lookup)(key)
+        lookup(key)
         t1 = _perf_ns()
         io1 = bqs._io_snapshot()
         wall.append(t1 - t0)
@@ -582,8 +561,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     # flat_array 的源在冷档量到的是热页,且 _resident_stats 看不见
     # (OCR-2245-r4-1,取法用现成的 _warm.flat_files)
     from ipdb import _warm
+    from ipdb import _strkeys
+    key_mdbs = _active_key_mdb_paths(registry)
+    # 键库纪元目录去重(共享 keys_base 的源只付一次):refresh 窗外
+    # 复活键库 env 用
+    key_env_dirs = list(dict.fromkeys(Path(p).parent for p in key_mdbs))
     paths = (bqs._active_data_mdb_paths(registry)
-             + _active_key_mdb_paths(registry)
+             + key_mdbs
              + [str(p) for p in _warm.flat_files(registry.enabled_sources())])
     # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
     from ipdb._sources import _flatarray as _farr
@@ -634,6 +618,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                         _l.open_env_read(
                             base6.parent / f"{base6.name}.{e6}"),
                         disjoint6)
+        # 键库槽同律(OCR-2245-r1 P2-2):close_read_envs 只关 _OPEN_ENVS,
+        # _KEY_ENVS(_strkeys.py 的强引用表)里留的是已关旧 env;不窗外
+        # 复活的话键族冷档每样本在计时窗内走 _key_env 的 env.info() 抛错
+        # 复活路径 + _payloads_db 预热。_key_env 按路径幂等,窗外调一次
+        # 复活就做完了,与 _reader4/_reader6 同口径。
+        for d in key_env_dirs:
+            _strkeys._key_env(d)
 
     def release_flat():
         # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页
@@ -667,11 +658,11 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                 elif tier == "hot":
                     st = _hot_tier(keys, seed, lookup=lookup)
                 elif tier == "cache":
-                    st = _cold_tier(registry, keys, paths, warm_first=True,
+                    st = _cold_tier(keys, paths, warm_first=True,
                                     lookup=lookup, refresh=refresh,
                                     release_flat=release_flat)
                 else:
-                    st = _cold_tier(registry, keys, paths, warm_first=False,
+                    st = _cold_tier(keys, paths, warm_first=False,
                                     lookup=lookup, refresh=refresh,
                                     release_flat=release_flat)
                 results[fam][cell][tier] = st
@@ -715,8 +706,9 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
 
 # ── report:三档结果对照验收线(T02)────────────────────────────
 
-# 分母口径 = 设计稿 §10 今天的验收线(单查询预算);hash 暂定是因为键
-# 库还在增长,基准先给个后算的读数。ipv6 没有分母(基线不存在)。
+# 分母口径 = 设计稿 §10 今天的验收线(单查询预算);hash 暂定的理由是
+# 设计稿 §10 附录 A R6「等停容器读数再定」,不是键库增长。ipv6 没有
+# 分母(基线不存在)。
 DEFAULT_DENOMINATORS = {"ipv4": 248, "domain": 232, "url": 217, "hash": 257}
 
 
@@ -742,7 +734,6 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
                 print(f"bench-family-baseline: note {fam} 在多份结果里"
                       f"都出现,用后面的({Path(rp).name})")
             merged[fam] = cells
-        for fam, cells in doc.get("results", {}).items():
             # 与 merged 同步覆盖:后面的文件没带 short 就清空,不借前一份的
             # 说明(OCR-2245-r2-3;混用 PR-A 旧结果时不把旧 n 贴错 short)
             meta[fam] = cells.get("sample_meta") or {}
