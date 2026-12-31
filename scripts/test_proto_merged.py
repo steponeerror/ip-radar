@@ -4,6 +4,7 @@
 """
 import importlib.util
 import json
+import math
 import random
 import sys
 from pathlib import Path
@@ -1083,3 +1084,58 @@ def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert proto_merged.main(argv) == 0
     assert "stale=1" in capsys.readouterr().out
+
+
+# ── 10. bench(T12,设计稿 §10 量法)────────────────────────────────
+
+def test_bench_cells_partition_by_non_dense_member_count(tmp_path, capsys):
+    """机读件里每个地址的格标签 == 用 MergedTable.members 直接算出的格
+    (非密集成员数:0 → miss、1–2 → few、≥ 3 → many)。"""
+    bdir, out, _sources = _make_read_side_table(tmp_path)
+    jpath = tmp_path / "bench.json"
+    argv = ["bench", "--table", str(out), "--n", "300",
+            "--rounds", "1", "--seed", "2221", "--json", str(jpath)]
+    assert proto_merged.main(argv) == 0
+    res = json.loads(jpath.read_text(encoding="utf-8"))
+    mt = proto_merged.MergedTable(out)
+    try:
+        dense = set(mt._dense_ids)
+        for s in res["samples"]:
+            a, cell = s["addr"], s["cell"]
+            nd = len(set(mt.members(a)) - dense)
+            want = ("miss" if nd == 0 else "few" if nd <= 2 else "many")
+            assert cell == want, f"addr={a} want={want} got={cell}"
+            if cell == "miss":
+                assert nd == 0
+            if cell == "many":
+                assert nd >= 3
+    finally:
+        mt.close()
+    assert len(res["samples"]) == 300
+
+
+def test_bench_reports_monotone_counts_and_all_cells(tmp_path, capsys):
+    """stdout 三格都出一行(空格也出 n=0),n 三格之和 == 样本数,
+    axis_pages 每查 ≤ 1,hot 缺页每查为有限数,--json 能 json.load。"""
+    bdir, out, _sources = _make_read_side_table(tmp_path)
+    jpath = tmp_path / "bench.json"
+    argv = ["bench", "--table", str(out), "--n", "500", "--rounds", "2",
+            "--seed", "2221", "--json", str(jpath)]
+    assert proto_merged.main(argv) == 0
+    lines = [ln for ln in capsys.readouterr().out.splitlines()
+             if ln.startswith("proto-merged: bench table=")
+             and "cell=" in ln]
+    assert len(lines) == 3
+    res = json.loads(jpath.read_text(encoding="utf-8"))
+    total = 0
+    for c in ("miss", "few", "many"):
+        cell = res["cells"][c]
+        total += cell["n"]
+        assert math.isfinite(cell["hot_majflt_per_query"])
+        assert math.isfinite(cell["cold_majflt_per_query"])
+    assert total == 500
+    assert res["axis_pages_per_query"] <= 1.000001
+    row = {ln.split("cell=")[1].split()[0]: ln
+           for ln in lines}
+    assert any("n=0" in ln for ln in lines) or all(
+        f"n={res['cells'][c]['n']}" in row[c] for c in row)
