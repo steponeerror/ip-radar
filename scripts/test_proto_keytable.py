@@ -320,6 +320,61 @@ def test_verify_extra_bin_adjacent_pairs_checked(tmp_path: Path):
     assert any("extra.bin" in p for p in res["problems"])
 
 
+def test_verify_reports_missing_sidecar_source(tmp_path: Path):
+    """评审 #2256 r1 P2:meta.names 里有、边车目录里没有的源不能静默,
+    要进 problems 且 ok=False。"""
+    out, sidecars = _make_small_table(tmp_path)
+    side_dir = tmp_path / "neg"
+    side_dir.mkdir()
+    for p in sidecars[:-1]:                     # 少放最后一份(c 源)
+        (side_dir / p.name).write_bytes(p.read_bytes())
+    res = pk.verify(out, side_dir, seed=15)
+    assert not res["ok"]
+    assert any("缺源 c" in p for p in res["problems"])
+
+
+def test_verify_checks_checked_against_n_by_source(tmp_path: Path):
+    """评审 #2256 r1 P2:meta 带 n_by_source 时,对拍条数要对上逐源合计,
+    对不上是 problems 且 ok=False。"""
+    out, sidecars = _make_small_table(tmp_path)
+    meta = json.loads((out / "meta.json").read_text())
+    meta["n_by_source"] = {"a": 10**6, "b": 10**6, "c": 10**6}
+    (out / "meta.json").write_text(json.dumps(meta))
+    side_dir = tmp_path / "neg"
+    side_dir.mkdir()
+    for p in sidecars:
+        (side_dir / p.name).write_bytes(p.read_bytes())
+    res = pk.verify(out, side_dir, seed=15)
+    assert not res["ok"]
+    assert any("n_by_source" in p for p in res["problems"])
+
+
+def test_verify_fp_expected_from_bloom_header_not_meta(tmp_path: Path,
+                                                       monkeypatch):
+    """评审 #2256 r1 P2:fp_expected 从布隆文件头 nbits/n_keys 算理论值,
+    不信 meta 声明(T14 修复前的旧表 meta 没有 bloom 键,声明值也不可靠)。"""
+    s1 = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", [1, 2])
+    s2 = _write_sidecar(tmp_path / "b.strkeys.lmdb.negidx.1.u64", [2, 3, 4])
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="a", base=tmp_path / "a"),
+        pk.KeySource(name="b", base=tmp_path / "b")])
+    monkeypatch.setattr(pk, "ensure_sidecars",
+                        lambda sources, d: ([s1, s2], [7, 8], 0.5))
+    pk.build_table(tmp_path / "data", tmp_path / "out", bits_per_key=8.0)
+    # 把 meta 的 bloom 声明改成 10 bit/键:期望值仍要按文件头的 8.0 算
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text())
+    meta["bloom"] = {"bits_per_key": 10.0, "k": 5}
+    (tmp_path / "out" / "meta.json").write_text(json.dumps(meta))
+    side_dir = tmp_path / "neg"
+    side_dir.mkdir()
+    for p in (s1, s2):
+        (side_dir / p.name).write_bytes(p.read_bytes())
+    from ipdb import _bloom
+    res = pk.verify(tmp_path / "out", side_dir, seed=15)
+    assert res["ok"], res
+    assert res["fp_expected"] == _bloom.theoretical_fp_rate(8.0, 5)
+
+
 def test_verify_passes_and_catches_tampering(tmp_path: Path):
     out, sidecars = _make_small_table(tmp_path)
     side_dir = tmp_path / "neg"

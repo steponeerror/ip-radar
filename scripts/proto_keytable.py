@@ -375,8 +375,7 @@ class KeyTable:
     def __init__(self, table_dir, family=None):
         from ipdb import _bloom
         table_dir = Path(table_dir)
-        self.dir = table_dir
-        self.family = family
+        # family 参数是任务书契约,留给 T16 Registry 接线;不存属性
         self.meta = json.loads((table_dir / "meta.json").read_text())
         self.n_keys = int(self.meta["n_keys"])
         self.n_extra = int(self.meta["n_extra"])
@@ -402,7 +401,7 @@ class KeyTable:
         numpy 数组挂实例,每查用 `np.searchsorted`(OCR-2256-3:不每查
         重建 Python list);哨兵 (0, n) 只做边界校验,不进数组。"""
         mm = self._maps[name]
-        if not len(mm):
+        if mm is None or not len(mm):
             raise ValueError(f"{name}: 空索引")
         items = np.frombuffer(mm, dtype=_IDX_DTYPE)
         if (int(items[-1]["d"]), int(items[-1]["r"])) != (0, n):
@@ -413,11 +412,16 @@ class KeyTable:
     @staticmethod
     def digest(key: str) -> int:
         """规范键 → 摘要 u64:与 `_strkeys_negidx.build` 同口径
-        (sha256 前 8 字节大端,key 须已是规范键)。"""
+        (sha256 前 8 字节大端,key 须已是规范键)。bench / verify 只走
+        边车摘要,本方法留给 T16 Registry 接线(无调用方,评审 #2256 r1
+        P3:口径与 `_strkeys_negidx.build` 同,由其实现共同引用 `_strkeys._digest`)。"""
         from ipdb import _strkeys
         return int.from_bytes(_strkeys._digest(key)[:8], "big")
 
     def pages_read(self) -> int:
+        """稀疏索引页读数(逻辑页,每页 ≤400 条),不是物理 4 KiB 页:
+        一个小稀疏页可跨两个物理页,回探上一页末条的真实触盘也不计;
+        物理 4 KiB 页触盘数另见 bench 的 `ru_majflt`。"""
         return self._pages
 
     def _locate(self, idx_d: np.ndarray, name: str, idx_r: np.ndarray,
@@ -431,8 +435,6 @@ class KeyTable:
         j = int(np.searchsorted(idx_d, digest, side="right")) - 1
         while j > 0 and int(idx_d[j]) == digest:
             rec = int(idx_r[j])          # 上一页末条 = 记录 idx_r[j] - 1
-            if rec == 0:
-                break
             d_prev = int(np.frombuffer(
                 self._maps[name], dtype=_REC_DTYPE, count=1,
                 offset=(rec - 1) * RECORD_SIZE)["d"][0])
@@ -567,7 +569,14 @@ def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
     kt = KeyTable(table_dir)
     checked = 0
     miss = 0
+    found: set[str] = set()
     try:
+        found = {n for p in sidecar_dir.glob("*.u64")
+                 if (n := _sidecar_source_name(p))}
+        # 评审 #2256 r1 P2:meta.names 有、目录没有的源不再静默
+        for n in meta["names"]:
+            if n not in found:
+                problems.append(f"sidecar: 缺源 {n} 的边车")
         for p in sorted(sidecar_dir.glob("*.u64")):
             name = _sidecar_source_name(p)
             if name not in meta["names"]:
@@ -586,17 +595,28 @@ def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
         for _ in range(_FP_PROBES):
             if rng.getrandbits(64) in kt.kbloom:
                 fp += 1
+        # 评审 #2256 r1 P2:理论值从布隆文件头 nbits / n_keys 算(文件头恒在,
+        # T14 修复前建的旧表 meta 无 bloom 键也能给对);meta 声明值并排记录
+        n_keys = max(int(meta["n_keys"]), 1)
+        fp_bits_per_key = kt.kbloom.nbits / n_keys
+        expected = _bloom.theoretical_fp_rate(fp_bits_per_key, kt.kbloom.k)
     finally:
         kt.close()
     fp_rate = fp / _FP_PROBES
-    # T14 起 meta 带 bloom 参数(评审 #2256 r1):理论值按 meta 实际参数算
-    bloom = meta.get("bloom") or {"bits_per_key": 10.0, "k": 5}
-    expected = _bloom.theoretical_fp_rate(bloom["bits_per_key"], bloom["k"])
-    ok = digest_ok and structure_ok and miss == 0 \
+    # 闭式是渐近值:实测偏高可能来自 splitmix64 双哈希等差数列非独立哈希,
+    # 未验证,不下结论(评审 #2256 r1 P2)
+    n_by = meta.get("n_by_source") or {}
+    checked_ok = not n_by or checked == sum(n_by.values())
+    if n_by and not checked_ok:
+        problems.append(f"sidecar: 对拍 {checked} 条 != n_by_source 合计 "
+                        f"{sum(n_by.values())}")
+    ok = digest_ok and structure_ok and miss == 0 and checked_ok \
         and not any(p.startswith("sidecar") for p in problems)
     res = {"ok": ok, "digest_ok": digest_ok, "structure_ok": structure_ok,
            "n_keys": int(meta["n_keys"]), "checked": checked, "miss": miss,
-           "fp_rate": fp_rate, "fp_expected": expected, "problems": problems}
+           "fp_rate": fp_rate, "fp_expected": expected,
+           "fp_bits_per_key": fp_bits_per_key,
+           "fp_meta_bloom": meta.get("bloom"), "problems": problems}
     return res
 
 
@@ -731,7 +751,9 @@ def cmd_verify(args) -> int:
     for p in res["problems"]:
         print(f"proto-keytable: verify problem: {p}")
     print(f"proto-keytable: verify bloom_fp={res['fp_rate']:.5f} "
-          f"expected={res['fp_expected']:.5f}(理论)")
+          f"expected={res['fp_expected']:.5f}(理论,文件头 "
+          f"{res['fp_bits_per_key']:.3f} bit/键;meta 声明 "
+          f"{(res.get('fp_meta_bloom') or {}).get('bits_per_key', '?')})")
     if args.json:
         Path(args.json).write_text(
             json.dumps(res, ensure_ascii=False, indent=2) + "\n")
