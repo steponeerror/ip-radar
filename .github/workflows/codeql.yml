@@ -1,8 +1,9 @@
 # CodeQL 静态扫描(工单 #2263;背景 Strix CI 专题裁决 2026-12-31 Q8)。
 # 不持任何门(所有者 2026-12-31 裁决 Q8;结果只进 Code scanning):
-# analyze 步 continue-on-error,本工作流不进分支保护必需检查,红绿不挡合并。
-# 为什么单独一张工作流:不占 ci.yml 的 backend job 35 分钟帽(票 #2232),
-# 与每周依赖体检(audit.yml)同一纪律——「报告并开票,不挡合并」。
+# init / analyze 两步 continue-on-error,PR 上不红 = merge_pr.py 判整份 rollup;
+# 定时 / 手动由末尾结论步判红。同 audit.yml 的结论步做法:有问题 / 没跑成在
+# Actions 页面红,不进必需检查。
+# 为什么单独一张工作流:不占 ci.yml 的 backend job 35 分钟帽(票 #2232)。
 # 触发:每周一 04:10 UTC 定期 + 手动 + 改到被扫代码的 PR(python / javascript-typescript;
 # frontend 与 ops 实际以 .ts 为主,故用 javascript-typescript 而非纯 javascript)。
 # Python 是解释型,init 后无需 autobuild 编译步,直接 analyze。
@@ -17,14 +18,19 @@ on:
       - "backend/**/*.py"
       - "frontend/**"
       - "ops/**"
+      - "scripts/**/*.py"
+      - "deploy/**/*.py"
       - ".github/workflows/codeql.yml"
 
 permissions:
   contents: read
   security-events: write
 
+# 并发组照 ci.yml 的写法按事件 / ref 分组:PR 的组名是票号,定时与手动各带
+# run_id 天然不互撞;组名写死会让叠链重推时排队 run 被取消,经 merge_pr.py
+# 判整份 rollup 变成门(评审 P1-1)。
 concurrency:
-  group: codeql
+  group: codeql-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -43,11 +49,24 @@ jobs:
           # 只读扫描,检出不需要留令牌,零成本关掉(同 audit.yml 的做法)
           persist-credentials: false
 
+      # 两步都 continue-on-error:PR 上不红 = merge_pr.py 判整份 rollup,
+      # 非必需检查的红 / 取消同样拒合;定时 / 手动由结论步判红。
       - uses: github/codeql-action/init@v3
+        id: init
+        continue-on-error: true
         with:
           languages: ${{ matrix.language }}
 
       - uses: github/codeql-action/analyze@v3
-        continue-on-error: true # 不持门:扫描失败或告警都不挡合并(裁决 2026-12-31 Q8)
+        id: analyze
+        continue-on-error: true # 不持门(裁决 2026-12-31 Q8);扫描没跑成由结论步判红
         with:
           category: "/language:${{ matrix.language }}"
+
+      # 结论步(照 audit.yml):定时 / 手动腿上扫描没跑成 = 红,只在 Actions
+      # 页面显示,不进必需检查、不挡合并;PR 腿不判红(理由见上)。
+      - name: 结论(扫描没跑成=红,不挡合并)
+        if: always() && github.event_name != 'pull_request' && (steps.init.outcome != 'success' || steps.analyze.outcome != 'success')
+        run: |
+          echo "CodeQL 结论:init=${{ steps.init.outcome }} analyze=${{ steps.analyze.outcome }}(language=${{ matrix.language }})"
+          exit 1
