@@ -622,7 +622,9 @@ def cmd_inspect(args) -> None:
 
 
 def cmd_verify(args) -> int:
-    res = verify(Path(args.table), Path(args.sidecars), args.seed)
+    table = Path(args.table)
+    sidecars = Path(args.sidecars) if args.sidecars else table / "negidx"
+    res = verify(table, sidecars, args.seed)
     tag = "ok" if res["ok"] else "FAIL"
     print(f"proto-keytable: verify {tag} n_keys={res.get('n_keys', '')}"
           f" checked={res['checked']} miss={res['miss']}")
