@@ -58,6 +58,8 @@ RETENTION_SOURCE = "retention"
 
 # 纪元目录命名:本模块只清理自己认得出的 ``keytable.keys.<数字>``。
 _EPOCH_DIR_RE = re.compile(r"^keytable\.keys\.\d+$")
+# 建表期暂存纪元目录(P1-1):`keytable.keys.<epoch>.new.<pid>`。
+_STAGED_DIR_RE = re.compile(r"^keytable\.keys\.\d+\.new\.(\d+)$")
 
 
 def keytable_enabled() -> bool:
@@ -102,19 +104,57 @@ def ensure_sidecars(sources: list[KeySource],
     from ipdb._sources import _lmdb
     sidecar_dir = Path(sidecar_dir)
     sidecar_dir.mkdir(parents=True, exist_ok=True)
+    prev_dir = os.environ.get(_strkeys_negidx.DIR_VAR)
     os.environ[_strkeys_negidx.DIR_VAR] = str(sidecar_dir)
+    try:
+        paths, epochs, total_seconds = _ensure_sidecars_locked(
+            sources, sidecar_dir)
+    finally:
+        # 还原调用方环境(#2280 评审 P3):DIR_VAR 是进程级全局,建完
+        # 不还原会串到同进程后续别的边车路径。
+        if prev_dir is None:
+            os.environ.pop(_strkeys_negidx.DIR_VAR, None)
+        else:
+            os.environ[_strkeys_negidx.DIR_VAR] = prev_dir
+    return paths, epochs, total_seconds
+
+
+def _ensure_sidecars_locked(sources: list[KeySource],
+                           sidecar_dir: Path) -> tuple[list[Path],
+                                                       list[int], float]:
+    """ensure_sidecars 的实体(DIR_VAR 已由调用方设好;还原在外层)。"""
+    from ipdb import _strkeys_negidx
+    from ipdb._sources import _lmdb
     paths: list[Path] = []
     epochs: list[int] = []
     total_seconds = 0.0
     for src in sources:
         t0 = time.monotonic()
         reused = _strkeys_negidx.load(src.base) is not None
-        n = None
         if not reused:
             info = _strkeys_negidx.build(src.base, sidecar_dir)
             if "skipped" in info:
                 raise RuntimeError(
                     f"{src.base.name}: sidecar skipped ({info['skipped']})")
+            n = info["n"]
+            if n == 0:
+                # 现做的边车 0 条先核键库真身(#2280 评审 P1-2):
+                # iter_canonical_keys 开库失败静默 yield 空,把「打不开」
+                # 当「0 条源」照建会得到一张空表还 verify 绿;键库真有
+                # 条目或只读打不开 → 拒建(源真 0 条不算,entries 取
+                # 主库统计)。
+                try:
+                    env = _lmdb.open_env_read(
+                        _lmdb.env_dir(src.base, info["epoch"]))
+                    entries = env.stat()["entries"]
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"{src.base.name}: fresh sidecar is empty and key "
+                        f"store unreadable ({exc!r})") from exc
+                if entries > 0:
+                    raise RuntimeError(
+                        f"{src.base.name}: sidecar build got 0 keys but "
+                        f"key store has {entries} entries")
             epochs.append(info["epoch"])
             paths.append(_strkeys_negidx.side_path(src.base, info["epoch"]))
         else:
@@ -427,22 +467,55 @@ def _key_types_for(names: list[str]) -> dict[str, list[str]]:
     return out
 
 
+def _pid_dead(pid: int) -> bool:
+    """os.kill(pid, 0) 只探活不投递信号(_lmdb.cleanup_stale,#2001):
+    ProcessLookupError = 死;PermissionError = 活(属主不同,宁少删)。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
 def cleanup_stale(base: Path) -> None:
-    """只删本模块命名规则认得出的 ``keytable.keys.<数字>`` 纪元目录、
-    且不是 ptr 当前指的目录(逐个 rmtree;segtable.build_family 同口径)。
-    ptr 读不出时只保留不动——盲删可能删掉现役表。"""
+    """只删本模块命名认得出的残留(逐个删;segtable.build_family 同口径):
+    ``keytable.keys.<数字>`` 纪元目录里不是 ptr 现役的删——ptr 读不出时
+    keep=None、全删(判据本就只是「不是现役」;在途 builder 的新纪元在
+    暂存名下,不在此列);``keytable.keys.<数字>.new.<pid>`` 暂存目录与
+    ``keytable.keys.ptr.new.<pid>`` 暂存文件先探活(_pid_dead),活 pid
+    属在途 builder,不删。"""
     from ipdb._sources import _lmdb
     base = Path(base)
     cur = _lmdb.read_ptr(base)
     keep = None if cur is None else f"{base.name}.{cur}"
     if not base.parent.exists():
         return
+    ptr_file_re = re.compile(re.escape(str(base.name) + ".ptr")
+                             + r"\.new\.(\d+)")
     for child in base.parent.iterdir():
-        if not _EPOCH_DIR_RE.match(child.name) or not child.is_dir():
+        if _EPOCH_DIR_RE.match(child.name) and child.is_dir():
+            if child.name == keep:
+                continue
+            shutil.rmtree(child, ignore_errors=True)
             continue
-        if child.name == keep:
+        m = _STAGED_DIR_RE.match(child.name)
+        if m and child.is_dir():
+            pid = int(m.group(1))
+            if _pid_dead(pid):
+                shutil.rmtree(child, ignore_errors=True)
+                logger.info("cleanup_stale %s: removed stale staging dir %s "
+                            "(pid %d dead)", base.name, child.name, pid)
             continue
-        shutil.rmtree(child, ignore_errors=True)
+        m = ptr_file_re.fullmatch(child.name)
+        if m and child.is_file():
+            pid = int(m.group(1))
+            if _pid_dead(pid):
+                child.unlink(missing_ok=True)
+                logger.info("cleanup_stale %s: removed stale staged ptr file "
+                            "%s (pid %d dead)", base.name, child.name, pid)
+            continue
 
 
 def build_table(data_dir: Path, out_root: Path, *,
@@ -472,7 +545,11 @@ def build_table(data_dir: Path, out_root: Path, *,
         raise RuntimeError(f"keytable: 键库源名 {RETENTION_SOURCE!r} "
                            "与留档虚拟源撞车,请重命名该键库")
     epoch = _lmdb.next_epoch(base)
-    target = _lmdb.env_dir(base, epoch)
+    # 整个建表期用暂存名(P1-1,#2280 评审:正式名目录在 ptr 换指前会被
+    # 对手进程的 cleanup_stale 当「非现役纪元」删掉,几分钟的建表期全暴
+    # 露在这个窗口里;暂存名先例 _segtable/.cmp 探活同款)。next_epoch
+    # 会剥 .new.<pid> 尾,暂存目录不推高纪元号。
+    target = base.parent / f"{base.name}.{epoch}.new.{os.getpid()}"
     target.mkdir(parents=True, exist_ok=False)
     committed = False
     try:
@@ -496,6 +573,9 @@ def build_table(data_dir: Path, out_root: Path, *,
         t_merge = time.monotonic()
         stats = merge_sidecars(sidecars, names, target, bits_per_key)
         build_seconds = time.monotonic() - t_merge
+        # n_orphan 在 meta 落盘前写(#2280 评审 P2-1 / OCR-2280-1):晚赋值
+        # 会让盘上 meta.json 恒 0、返回值与盘上不同源。
+        ret_info["n_orphan"] = stats["n_orphan"]
         digest = content_digest(target)
         # 两段提交 F2 同款:写 .ptr 前对数据文件逐一 fsync
         for name in _DATA_FILES:
@@ -526,12 +606,15 @@ def build_table(data_dir: Path, out_root: Path, *,
                      (json.dumps(meta, ensure_ascii=False, indent=2)
                       + "\n").encode("utf-8"))
         (_fsync or _fsync_dir)(target)
+        # 暂存名 → 正式名再写 ptr(P1-1,#2280 评审):ptr 换指时目录
+        # 已在正式名下;对手 cleanup_stale 落在 fsync 目录与写 ptr 之间
+        # 时目录还在暂存名下,探活放过(见 cleanup_stale)。
+        target.rename(_lmdb.env_dir(base, epoch))
         _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
         committed = True
         # 提交完成,裁掉旧纪元目录(仿 segtable.build_family 提交尾清理;
         # 容错,不因清旧目录失败毁掉已提交的表)
         cleanup_stale(base)
-        ret_info["n_orphan"] = stats["n_orphan"]
         total = time.monotonic() - t0
         out = dict(meta)
         out.update({"sources": len(sources), "build_seconds_total": total,
@@ -539,7 +622,8 @@ def build_table(data_dir: Path, out_root: Path, *,
         return out
     except BaseException:
         # ptr 从未指向新纪元,删它安全(segtable.build_family P1-1 同款:
-        # 只对提交之前生效;_write_staged 返回即已提交,之后出错不清)
+        # 只对提交之前生效;rename 之后出错 target 已不在暂存名,残留的
+        # 正式名目录交给下一轮 cleanup_stale 裁)
         if not committed:
             shutil.rmtree(target, ignore_errors=True)
         raise

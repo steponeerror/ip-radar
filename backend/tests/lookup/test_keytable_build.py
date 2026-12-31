@@ -5,7 +5,9 @@ work-log-2221-T23.md。"""
 from __future__ import annotations
 
 import json
+import os
 import struct
+import subprocess
 
 import pytest
 
@@ -39,8 +41,11 @@ def _make_key_lib(data_dir, name, epoch, digests, sidecar_dir):
     ptr.write_text(str(epoch))
     lib = _lmdb.env_dir(data_dir / f"{name}.strkeys.lmdb", epoch)
     lib.mkdir(parents=True, exist_ok=True)
+    import lmdb as _lmdb_mod
+    # 真 lmdb 空 env(#2280 评审 P1-2 后边车现做 0 条会核键库真身,
+    # 假字节 data.mdb 打不开会被当「扫不动」拒建):entries=0 = 真 0 条。
+    _lmdb_mod.open(str(lib), subdir=True, max_dbs=2).close()
     data = lib / "data.mdb"
-    data.write_bytes(b"\x00" * 64)
     st = data.stat()
     _make_sidecar(sidecar_dir / f"{name}.strkeys.lmdb.negidx.{epoch}.u64",
                   digests, anchor=(st.st_mtime_ns, st.st_size))
@@ -49,7 +54,9 @@ def _make_key_lib(data_dir, name, epoch, digests, sidecar_dir):
 # ── 归并去重 ────────────────────────────────────────────────────────
 
 def test_merge_two_sidecars_dedup_and_extra(tmp_path):
-    """同摘要取最小源号为首源号,其余恰一条进例外表(设计稿 §5.2)。"""
+    """同摘要取最小源号为首源号,其余恰一条进例外表(设计稿 §5.2)。
+    两个布隆都真 add(#2280 评审 P2-2):kbloom 收 keys.bin 全部首摘要,
+    ebloom 收 extra.bin 的例外摘要。"""
     sc = tmp_path / "sc"
     a = sc / "a.u64"
     b = sc / "b.u64"
@@ -62,6 +69,11 @@ def test_merge_two_sidecars_dedup_and_extra(tmp_path):
     assert [k[1] for k in keys] == [0, 0, 1]              # 首源号 = 较小者
     extras = _read_records(d / "extra.bin", stats["n_extra"])
     assert extras == [(0x20, 1)]                          # 恰一条例外
+    from ipdb import _bloom
+    kb = _bloom.Bloom.from_bytes((d / "kbloom.bin").read_bytes())
+    eb = _bloom.Bloom.from_bytes((d / "ebloom.bin").read_bytes())
+    assert 0x10 in kb and 0x20 in kb and 0x30 in kb       # 首摘要都进键布隆
+    assert 0x20 in eb                                     # 例外摘要进例外布隆
 
 
 def test_sparse_index_sentinel(tmp_path):
@@ -111,6 +123,90 @@ def test_content_digest_stable_and_excludes_meta(tmp_path):
     assert kt.content_digest(d1) != h1
 
 
+# ── 留档分支(H1,#2261,设计稿 D2)─────────────────────────────
+
+def test_retention_digest_in_active_source_not_extra(tmp_path):
+    """留档摘要已在现役源 → 只进键布隆不进例外表;孤儿摘要写 keys.bin
+    首源号 = retention(#2280 评审 P2-2 补判别)。"""
+    sc = tmp_path / "sc"
+    a = sc / "a.u64"
+    r = sc / "r.u64"
+    _make_sidecar(a, [0x20])
+    _make_sidecar(r, [0x20, 0xF1])
+    stats = kt.merge_sidecars([a, r], ["a", "retention"], tmp_path / "tbl")
+    d = tmp_path / "tbl"
+    assert stats["n_extra"] == 0
+    assert (d / "extra.bin").stat().st_size == 0
+    assert stats["n_keys"] == 2
+    keys = _read_records(d / "keys.bin", 2)
+    assert dict(keys) == {0x20: 0, 0xF1: 1}   # 0xF1 孤儿:首源号 = retention
+    assert stats["n_orphan"] == 1
+
+
+# ── 键型声明(#2280 评审 P2-2)────────────────────────────────────
+
+def test_key_types_from_registry(tmp_path, monkeypatch):
+    """meta.key_types 按 source.filename 对回注册表声明;取不到 = []。"""
+    class _FakeSource:
+        filename = "alpha"
+        key_types = ("ipv4", "domain")
+
+    import ipdb._registry as reg
+    monkeypatch.setattr(reg, "enabled_sources", lambda: [_FakeSource()])
+    data, root, _sc = _committed_root(tmp_path)
+    base = kt.table_base(root)
+    epoch = _lmdb.read_ptr(base)
+    meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+    assert meta["key_types"]["alpha"] == ["ipv4", "domain"]
+    assert meta["key_types"]["beta"] == []          # 没声明的源 = []
+
+
+# ── 键库扫不动时拒绝建表(#2280 评审 P1-2)───────────────────────
+
+def test_build_rejects_unreadable_key_store(tmp_path):
+    """键库 data.mdb 损坏:iter_canonical_keys 静默 yield 空 → 现做的边
+    车 0 条;键库真身打不开 → RuntimeError,不落一张空表还 verify 绿。"""
+    data = tmp_path / "data"
+    root = tmp_path / "root"
+    (data / "alpha.strkeys.lmdb.ptr").write_text("1")
+    lib = _lmdb.env_dir(data / "alpha.strkeys.lmdb", 1)
+    lib.mkdir(parents=True)
+    (lib / "data.mdb").write_bytes(b"not an lmdb at all..............")
+    with pytest.raises(RuntimeError, match="unreadable"):
+        kt.build_table(data, root)
+
+
+def test_build_allows_truly_empty_key_store(tmp_path):
+    """源真 0 条(lmdb 环境 0 entries)照建,不误杀。"""
+    import lmdb as _lmdb_mod
+    data = tmp_path / "data"
+    root = tmp_path / "root"
+    (data / "alpha.strkeys.lmdb.ptr").write_text("1")
+    lib = _lmdb.env_dir(data / "alpha.strkeys.lmdb", 1)
+    lib.mkdir(parents=True)
+    env = _lmdb_mod.open(str(lib), subdir=True, max_dbs=2)
+    env.close()
+    out = kt.build_table(data, root)
+    assert out["n_keys"] == 0
+    assert kt.needs_rebuild(root) is False
+
+
+def test_disk_meta_retention_n_orphan_same_source(tmp_path, monkeypatch):
+    """盘上 meta.json 的 retention.n_orphan 落盘前写(#2280 评审 P2-1 /
+    OCR-2280-1):与返回值同源,不再晚赋值致盘上恒 0。"""
+    data, root, sc = _committed_root(tmp_path)
+    r = sc / "retention-1.u64"
+    _make_sidecar(r, [0xF1])         # 孤儿(合成键库是真空 env,现役边车为空)
+    monkeypatch.setattr(kt, "ensure_retention_sidecar",
+                        lambda root_, sd: (r, 1, 0.0))
+    out = kt.build_table(data, root)
+    base = kt.table_base(root)
+    meta = json.loads((_lmdb.env_dir(base, out["epoch"]) / "meta.json")
+                      .read_text())
+    assert out["retention"]["n_orphan"] == 1
+    assert meta["retention"]["n_orphan"] == 1     # 盘上与返回值同源
+
+
 # ── 两段提交 ────────────────────────────────────────────────────────
 
 def _committed_root(tmp_path):
@@ -143,6 +239,27 @@ def test_build_table_commits_ptr_last(tmp_path, monkeypatch):
     assert not _lmdb.env_dir(base, old_epoch + 1).exists()
 
 
+def test_opponent_cleanup_during_build_spares_inflight(tmp_path):
+    """对手进程的 cleanup_stale 落在 fsync 目录之后、写 ptr 之前(#2280
+    评审 P1-1):在途 builder 的新纪元还在暂存名 .new.<pid> 下,探活后
+    放过;建表照常提交,纪元目录在、needs_rebuild False。"""
+    data, root, _sc = _committed_root(tmp_path)
+    base = kt.table_base(root)
+    old_epoch = _lmdb.read_ptr(base)
+    real_fsync = kt._fsync_dir
+
+    def opponent_then_fsync(p):
+        kt.cleanup_stale(base)          # 对手在同一窗口跑清理
+        real_fsync(p)
+
+    kt.build_table(data, root, _fsync=opponent_then_fsync)
+    new_epoch = _lmdb.read_ptr(base)
+    assert new_epoch == old_epoch + 1
+    assert _lmdb.env_dir(base, new_epoch).is_dir()
+    assert kt.needs_rebuild(root) is False
+    assert (root / f"keytable.keys.{new_epoch}.new.{os.getpid()}").exists() is False
+
+
 # ── 孤儿目录清理 ────────────────────────────────────────────────────
 
 def test_cleanup_stale_only_own_dirs(tmp_path):
@@ -158,6 +275,27 @@ def test_cleanup_stale_only_own_dirs(tmp_path):
     assert (tmp_path / "keytable.keys.2").exists()
     assert (tmp_path / "segtable.v4.1").exists()
     assert (tmp_path / "keytable.keys.x").exists()
+
+
+def test_cleanup_stale_staging_probe(tmp_path):
+    """暂存纪元目录 / 暂存 ptr 文件按 pid 探活(#2001 先例):活 pid 的
+    在途暂存不删,死 pid 的崩溃残留清掉。"""
+    base = tmp_path / "keytable.keys"
+    p = subprocess.Popen(["true"])
+    p.wait()                                   # 拿一个确死 pid
+    live_dir = tmp_path / f"keytable.keys.7.new.{os.getpid()}"
+    live_dir.mkdir()
+    dead_dir = tmp_path / f"keytable.keys.6.new.{p.pid}"
+    dead_dir.mkdir()
+    live_ptr = tmp_path / f"keytable.keys.ptr.new.{os.getpid()}"
+    live_ptr.write_text("7")
+    dead_ptr = tmp_path / f"keytable.keys.ptr.new.{p.pid}"
+    dead_ptr.write_text("6")
+    kt.cleanup_stale(base)
+    assert live_dir.exists()
+    assert live_ptr.exists()
+    assert not dead_dir.exists()
+    assert not dead_ptr.exists()
 
 
 # ── 重建判定 ────────────────────────────────────────────────────────
@@ -177,6 +315,10 @@ def test_needs_rebuild(tmp_path):
     bad = dict(meta, KEYS_FORMAT_REV=_strkeys.KEYS_FORMAT_REV + 1)
     (epoch_dir / "meta.json").write_text(json.dumps(bad))
     assert kt.needs_rebuild(root) is True            # 代戳不符
+    (epoch_dir / "meta.json").write_text(
+        json.dumps(dict(bad, KEYS_FORMAT_REV=_strkeys.KEYS_FORMAT_REV,
+                        format=999)))
+    assert kt.needs_rebuild(root) is True            # format 腿(#2280 P2-2)
 
 
 # ── CLI 参数缝 ──────────────────────────────────────────────────────
