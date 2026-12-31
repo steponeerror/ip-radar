@@ -123,6 +123,25 @@ def test_sample_is_deterministic(tmp_path, monkeypatch):
 
 # ── 4. short:凑不够要写明 ────────────────────────────────────────
 
+def test_key_family_short_no_none_prefix(tmp_path, monkeypatch):
+    # 键族候选空 + 坏源:reason 是 None 时别拼出字面量 "None(...)"
+    # (OCR-2245-r5-3)
+    reg = _Reg([_Src(sorted(fb.DENSE_NAMES)[0])])
+    monkeypatch.setattr(fb, "gen_miss_keys",
+                        lambda rng, n, fam: [f"k{i}.invalid" for i in range(n)])
+    monkeypatch.setattr(fb.bqs, "sample_key_type",
+                        lambda *a, **k: {"key_source_errors":
+                                         [{"source": "badsrc"}],
+                                         "domain": {"keys": []}})
+    rc, _, out = _run(tmp_path, reg, families="domain", n_hit=2,
+                      name="k.json")
+    assert rc == 0
+    doc = json.loads(out.read_text())
+    short = doc["families"]["domain"]["short"]
+    assert short["few"] and "坏源: badsrc" in short["few"]
+    assert not any("None(" in (s or "") for s in short.values())
+
+
 def test_short_is_reported(tmp_path, monkeypatch):
     dense = sorted(fb.DENSE_NAMES)
     reg = _Reg([_Src(dense[0]), _Src(dense[1]),
@@ -604,8 +623,11 @@ def test_env_section_filters_secrets(monkeypatch):
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
     monkeypatch.setenv("IP_RADAR_API_JWT_SECRET", "s3cret")
     monkeypatch.setenv("IP_RADAR_ADMIN_PASSWORD", "pw")
+    # KEY 词根太宽会把 KEY_REVERSE_INDEX 这类非密钥开关剔掉(OCR-2245-r5-2)
+    monkeypatch.setenv("IP_RADAR_KEY_REVERSE_INDEX", "1")
     env = fb._env_section()
     assert env["IP_RADAR_DATA_DIR"] == "/d" and env["IP_RADAR_SEGTABLE"] == "0"
+    assert env["IP_RADAR_KEY_REVERSE_INDEX"] == "1"
     assert not any("SECRET" in k or "PASSWORD" in k for k in env)
 
 

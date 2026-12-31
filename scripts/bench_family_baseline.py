@@ -324,8 +324,9 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
             cand_reason = kt.get(f"{fam}_reason")
             kerr = kt.get("key_source_errors") or []
             if kerr:
-                cand_reason = (f"{cand_reason}"
-                               f"(坏源: {','.join(e['source'] for e in kerr)})")
+                # 候选为空时 cand_reason 是 None,别拼出字面量 "None(...)"
+                bad = f"坏源: {','.join(e['source'] for e in kerr)}"
+                cand_reason = f"{cand_reason}({bad})" if cand_reason else bad
         else:
             cand_reason = None
             candidates = scan_candidate_ips(registry, fam)[:n_candidates]
@@ -397,7 +398,11 @@ def _host_section() -> dict:
             "platform": platform.platform()}
 
 
-_SECRET_RE = re.compile(r"SECRET|PASSWORD|TOKEN|KEY", re.I)
+# KEY 词根太宽:KEY_REVERSE_INDEX / KEY_ROWS_INLINE 这些是配置开关,
+# 不是密钥,全剔会让 env 证据看不出键族是在哪种开关组合下量的
+# (OCR-2245-r5-2)
+_SECRET_RE = re.compile(r"SECRET|PASSWORD|TOKEN|(API|PRIVATE|ACCESS)_KEY|JWT",
+                        re.I)
 
 
 def _env_section() -> dict:
