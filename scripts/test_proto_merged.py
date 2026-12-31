@@ -598,7 +598,7 @@ def test_cli_build_on_small_fixture_writes_only_out_dir(tmp_path, capsys):
 
 # ── 8. build 下半:成员表 / 段号布隆 / meta 摘要(T10 第 2 遍下半)──────
 
-def test_members_table_matches_brute_force(tmp_path):
+def test_members_table_matches_brute_force(tmp_path, monkeypatch):
     import bisect
 
     rng = np.random.default_rng(11)
@@ -621,8 +621,19 @@ def test_members_table_matches_brute_force(tmp_path):
         sources.append(_src(name, pairs))
     bdir = _make_buckets(tmp_path, sources)
     out = tmp_path / "out"
+    # 守卫接线钉子(r3 P3):_check_toff_u32 必须真在 build_table 里被调用,
+    # 以成员数为参数、恰好一次——把调用行删掉这条要红
+    guard_calls = []
+    real_guard = proto_merged._check_toff_u32
+
+    def spy_guard(n):
+        guard_calls.append(n)
+        return real_guard(n)
+
+    monkeypatch.setattr(proto_merged, "_check_toff_u32", spy_guard)
     stats, _ = proto_merged.build_table(bdir, out, {"dense_a", "dense_b"},
                              n_buckets_bits=2)
+    assert guard_calls == [stats.n_members]
     starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
     members = np.fromfile(out / "members.u16", dtype="<u2").tolist()
     tseg = np.fromfile(out / "tseg.u32", dtype="<u4").tolist()
@@ -726,6 +737,7 @@ def test_cli_build_prints_members_and_digest(tmp_path, capsys):
     assert len(digest) == 64 and int(digest, 16) >= 0
     assert not (out / "build.partial.json").exists()
     assert (out / "meta.json").is_file()
+
 
 def test_toff_u32_guard_rejects_overflow():
     # toff u32 守卫钉子(P2-1):夹具造不出 2^32 个成员对,守卫抽成

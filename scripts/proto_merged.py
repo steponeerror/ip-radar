@@ -617,16 +617,15 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 np.arange(total, dtype=np.int64) - np.repeat(cum, span))
             srcp = np.repeat(src, span)
             if nb_dense:
-                # lo/hi/span/total/cum/segp/srcp 外层已算好(total == 0 已
-                # continue,进到这里 st 非空),不再重算
+                # lo/hi/span/total/cum/segp/srcp 外层已算好;total == 0 已
+                # continue,进到这里 st 必非空,不再重算、也不需要守卫
                 buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
-                if len(st):
-                    flatbuf = buf.ravel()
-                    for d_pos, si in enumerate(dense_idx):
-                        segs = segp[srcp == si]
-                        np.bitwise_or.at(
-                            flatbuf, segs * nb_dense + (d_pos >> 3),
-                            np.uint8(1 << (d_pos & 7)))
+                flatbuf = buf.ravel()
+                for d_pos, si in enumerate(dense_idx):
+                    segs = segp[srcp == si]
+                    np.bitwise_or.at(
+                        flatbuf, segs * nb_dense + (d_pos >> 3),
+                        np.uint8(1 << (d_pos & 7)))
                 buf.tofile(f_enrich)
             # 成员表:非密集源的 (段号, 来源号) 对,(段号, 来源号) 稳定排序;
             # 排序后同段同源的重复对相邻,只保留首个(同一来源的重复记录同段
