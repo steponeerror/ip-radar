@@ -4,6 +4,7 @@
 """
 import importlib.util
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -809,8 +810,6 @@ def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
 
 def _make_read_side_table(tmp_path, seed=4, n_records=800):
     """约 2,500 段的小表(地址 < 2^20,bits=2;两个密集源、三个稀疏源)。"""
-    import random as _random
-
     rng = np.random.default_rng(seed)
     sources = [
         _src("dense_a", [(3, 2**32 - 1)]),
@@ -828,9 +827,7 @@ def _make_read_side_table(tmp_path, seed=4, n_records=800):
 
 
 def _read_addrs(seed=1):
-    import random as _random
-
-    r = _random.Random(seed)
+    r = random.Random(seed)
     return list(range(0, 2**20, 97)) + [r.randrange(0, 2**20) for _ in range(500)]
 
 
@@ -962,7 +959,6 @@ def _fake_segtable_module(monkeypatch, sources, names=None, extra_at=None):
     fake = types.ModuleType("ipdb._segtable")
     fake.load = load
     holder: dict[str, object] = {"view": None}
-    holder["view"] = None
 
     def install(out):
         import numpy as _np
@@ -980,6 +976,82 @@ def _fake_segtable_module(monkeypatch, sources, names=None, extra_at=None):
     monkeypatch.setattr(ipdb, "_segtable", fake, raising=False)
     monkeypatch.setitem(sys.modules, "ipdb._segtable", fake)
     return fake
+
+
+def test_locate_reads_sparse_every_from_meta_not_magic_1024(tmp_path):
+    # 页宽读 meta["sparse_every"](OCR-2277-1):写侧 every 改成 1500 建表
+    # (不整除 1024,旧读侧的 >>10 页窗罩不住答案,必红),读侧若写死 1024
+    # 会定位到错页——本测试在旧读侧上红
+    import bisect
+
+    real_every = proto_merged._SPARSE_EVERY
+    proto_merged._SPARSE_EVERY = 1500
+    try:
+        _bdir, out, _sources = _make_read_side_table(tmp_path, seed=7,
+                                                     n_records=300)
+    finally:
+        proto_merged._SPARSE_EVERY = real_every
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["sparse_every"] == 1500
+    sparse = np.fromfile(out / "sparse.idx", dtype="<u4").reshape(-1, 2)
+    assert len(sparse) > 1  # 多项稀疏索引才有定位可言
+    mt = proto_merged.MergedTable(out)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    try:
+        for a in _read_addrs():
+            exp = bisect.bisect_right(starts, a) - 1
+            got = mt.locate(a)
+            assert got == (None if exp < 0 else exp)
+    finally:
+        mt.close()
+
+
+def test_brute_pairs_by_seg_only_expands_intersection(tmp_path):
+    # 暴力算法只展开「记录与抽样段的交集」(P2-1):np.repeat 物化的元素总数
+    # 有界(≤ 记录数 × 抽样段数),远小于整桶 span 展开——旧实现整桶展开,
+    # copy1000 密集副本单条横跨整桶,本测试在旧实现上红
+    real_repeat = proto_merged.np.repeat
+    sizes: list[int] = []
+
+    def _repeat(*a, **kw):
+        arr = a[0]
+        n = a[1].sum() if hasattr(a[1], "sum") else a[1]
+        sizes.append(int(n) * len(arr) if hasattr(arr, "__len__") else 0)
+        return real_repeat(*a, **kw)
+
+    _bdir, out, _sources = _make_read_side_table(tmp_path, seed=8,
+                                                 n_records=100)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4")
+    nseg = len(starts)
+    seg = int(nseg // 2)
+    proto_merged.np.repeat = _repeat
+    try:
+        got = proto_merged._brute_pairs_by_seg(
+            _bdir, starts, np.array([seg], dtype=np.int64))
+    finally:
+        proto_merged.np.repeat = real_repeat
+    # 结果与读侧一致(交集过滤不丢成员)
+    mt = proto_merged.MergedTable(out)
+    try:
+        assert got.get(seg, set()) == set(mt.members(int(starts[seg])))
+    finally:
+        mt.close()
+    # 密集副本横跨整轴:单条记录 span = nseg,抽样交集 = 1;物化总量必须
+    # 有界,旧实现的 span 展开在 100 条密集记录上 ≈ 100 × nseg
+    assert len(sizes)
+    assert max(sizes) <= 100 * 1 * 3  # repeat 三次(src / aa / cum),每次 ≤ 100
+
+
+def test_members_at_raises_after_close(tmp_path):
+    # close() 后查询抛 ValueError(P3-3):_members_at 与 locate 对称守卫
+    _bdir, out, _sources = _make_read_side_table(tmp_path, seed=9,
+                                                 n_records=50)
+    mt = proto_merged.MergedTable(out)
+    mt.close()
+    with pytest.raises(ValueError, match="closed"):
+        mt._members_at(0)
+    with pytest.raises(ValueError, match="closed"):
+        mt.locate(0)
 
 
 def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):

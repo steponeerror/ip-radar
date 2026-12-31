@@ -780,7 +780,8 @@ def cmd_build(args) -> int:
 class MergedTable:
     """合并表读侧(只读;mmap 六个数据文件 + 布隆常驻,设计稿 §4.1)。
 
-    ``locate(addr)`` 恒读一页段轴:稀疏索引(每 1024 段一项)找最后一个
+    ``locate(addr)`` 恒读一页段轴:稀疏索引(每 sparse_every 段一项,写侧
+    meta 落盘,读侧不自写页宽)找最后一个
     起点 ≤ 地址的项,它的段号所在页就是答案页——稀疏项起点 ≤ 地址,页内
     二分必中;``members(addr)`` = 富化位图行 ∪ 成员表(成员表前先问段号
     布隆,真也不直读,``tseg`` 二分确认段号在表里才读,假阳性不多回)。
@@ -796,6 +797,9 @@ class MergedTable:
         # 密集源的来源号 = 名字在 names 里的位置;__init__ 预算,查询不查
         self._dense_ids = [self.names.index(n)
                            for n in self.meta.get("dense_names", [])]
+        # 页宽与写侧 _SPARSE_EVERY 同源:meta 落盘了 sparse_every,读侧读它,
+        # 不写死 1024(OCR-2277-1:改写侧常量时读侧静默定位到错页)
+        self._every = int(self.meta.get("sparse_every", _SPARSE_EVERY))
         self._mmaps: list[mmap.mmap] = []
 
         def _mm(name: str) -> mmap.mmap:
@@ -839,9 +843,9 @@ class MergedTable:
         if not self._sparse_starts or addr < self._sparse_starts[0]:
             return None
         j = bisect.bisect_right(self._sparse_starts, addr) - 1
-        page = self._sparse_segnos[j] >> 10
-        base = page * 1024
-        page_mv = self._starts[base:base + 1024]  # 末页不完整,切片照常
+        page = self._sparse_segnos[j] // self._every
+        base = page * self._every
+        page_mv = self._starts[base:base + self._every]  # 末页不完整,切片照常
         idx = bisect.bisect_right(page_mv, addr) - 1
         self._axis_pages += 1
         return base + idx
@@ -849,6 +853,8 @@ class MergedTable:
     def _members_at(self, idx: int) -> list[int]:
         """已知段号的成员来源号(locate 之外的部分);cmd_query 用它避免
         对同一地址 locate 两次、把 axis_pages_read 多计一页。"""
+        if self._closed:
+            raise ValueError("MergedTable is closed")
         out: set[int] = set()
         if self.nb_dense:
             row = self._enrich[idx * self.nb_dense:(idx + 1) * self.nb_dense]
@@ -882,6 +888,7 @@ class MergedTable:
                 v.release()
                 delattr(self, attr)
         self._bloom = None
+        self._enrich = None
         for m in self._mmaps:
             m.close()
         self._mmaps = []
@@ -934,9 +941,15 @@ def _verify_structure(d: Path, meta: dict) -> list[str]:
 def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
                         seg_filter: np.ndarray) -> dict[int, set[int]]:
     """暴力算法:流式读桶文件,每条记录用 searchsorted 在段轴上算 lo..hi
-    (不走 T09 的桶内算法,与建表两条路互为对照),落在 seg_filter(升序
-    去重的抽样段号数组)里的 (段号, 来源号) 收成 {段号: {来源号}}。"""
+    (不走 T09 的桶内算法;lo/hi 公式与建表侧相同——两条路对照的是成员
+    表 / 位图的写入,段号映射本身两边同式,不互为独立验证),落在
+    seg_filter(升序去重的抽样段号数组)里的 (段号, 来源号) 收成
+    {段号: {来源号}}。只对「与抽样段有交集的记录」展开交集本身:
+    lo..hi 与 seg_filter 的交集由 searchsorted 的左右界 [a, b) 给出,
+    不再整桶展开 span(copy1000 密集副本单条横跨整桶,全展开峰值 4.3 GB,
+    评审 P2-1;交集上界 = 抽样段数,内存不随表增长)。"""
     out: dict[int, set[int]] = {}
+    seg_filter = np.asarray(seg_filter, dtype=np.int64)
     for p in sorted((Path(bdir) / "buckets").glob("b*.u32")):
         flat = np.fromfile(p, dtype="<u4")
         if not flat.size:
@@ -945,15 +958,20 @@ def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
         st, en, src = rec[:, 0], rec[:, 1], rec[:, 2]
         lo = np.searchsorted(starts, st, side="right") - 1
         hi = np.searchsorted(starts, en, side="right") - 1
-        span = hi - lo + 1
-        cum = np.concatenate(([0], np.cumsum(span[:-1])))
-        total = int(span.sum())
-        segp = np.repeat(lo, span) + (
-            np.arange(total, dtype=np.int64) - np.repeat(cum, span))
-        srcp = np.repeat(src, span)
-        hit = np.isin(segp, seg_filter)
-        for seg, sid in zip(segp[hit].tolist(), srcp[hit].tolist()):
-            out.setdefault(seg, set()).add(sid)
+        a = np.searchsorted(seg_filter, lo, side="left")
+        b = np.searchsorted(seg_filter, hi, side="right")
+        hit = b > a
+        if not hit.any():
+            continue
+        aa = a[hit]
+        cnt = (b - a)[hit]
+        cum = np.concatenate(([0], np.cumsum(cnt[:-1])))
+        total = int(cnt.sum())
+        segp = seg_filter[np.repeat(aa, cnt) + (
+            np.arange(total, dtype=np.int64) - np.repeat(cum, cnt))]
+        srcp = np.repeat(src[hit].astype(np.int64), cnt)
+        for seg, sid in zip(segp.tolist(), srcp.tolist()):
+            out.setdefault(int(seg), set()).add(int(sid))
     return out
 
 
@@ -1030,15 +1048,21 @@ def cmd_equiv(args) -> int:
             off = end
             if cursor >= len(picks):
                 break
-        # 每个源的第一条记录起点(最多几百个),保证每源至少被问到一次
+        # 每个源的第一条记录起点(最多几百个),保证每源至少被问到一次;
+        # lexsort 按 (来源号, 起点) 排后每源首条一次取齐,不逐源全量掩码
+        # (OCR-2277-2:O(来源数 × 记录数))
         first: dict[int, int] = {}
         for p in files:
             rec = np.fromfile(p, dtype="<u4")
             if not rec.size:
                 continue
             rec = rec.reshape(-1, 3)
-            for src in np.unique(rec[:, 2]).tolist():
-                v = int(rec[rec[:, 2] == src, 0].min())
+            order = np.lexsort((rec[:, 0], rec[:, 2]))
+            src_s, st_s = rec[order, 2], rec[order, 0]
+            first_in_file = np.flatnonzero(np.r_[
+                True, src_s[1:] != src_s[:-1]])
+            for src, v in zip(src_s[first_in_file].tolist(),
+                              st_s[first_in_file].tolist()):
                 first[src] = min(first.get(src, v), v)
         addrs.update(first.values())
         proto_names = set(mt.names)
