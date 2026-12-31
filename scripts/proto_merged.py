@@ -626,12 +626,12 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             if len(dense_idx):
                 m = ~np.isin(src, dense_ids)
                 ev_src = src[m]
-                ev_add = lo[m]
-                ev_del = hi[m] + 1
+                ev_add = lo[m].astype(np.int32)
+                ev_del = (hi[m] + 1).astype(np.int32)
             else:
                 ev_src = src
-                ev_add = lo
-                ev_del = hi + 1
+                ev_add = lo.astype(np.int32)
+                ev_del = (hi + 1).astype(np.int32)
             # 删事件落在段号 local_n(桶尾伪终点后)的丢弃:没有段可出。
             # 加事件流天然有序(lo 单调于 st),但 en 只在同 st 内有序 →
             # hi+1 不单调,删事件流必须显式排序(stable 保同位置顺序确定)
@@ -641,22 +641,26 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             ev_del = ev_del[dsel][dord]
             ev_src_del = ev_src[dsel][dord]
             change = np.unique(np.concatenate([ev_add, ev_del]))
+            # 逐事件位置推进:游标 + 逐位置标量 searchsorted,不把下标数组
+            # tolist——jitter1000 大桶事件位置千万级,Python int 列表把常驻
+            # 内存顶到 5.1 GB(2026-12-31 实测被 memlock 看门狗杀);改后
+            # 常驻 = 事件数组 + change 本体,无 per-位置副本
             if len(change):
-                a0s = np.searchsorted(ev_add, change, side="left").tolist()
-                a1s = np.searchsorted(ev_add, change, side="right").tolist()
-                d0s = np.searchsorted(ev_del, change, side="left").tolist()
-                d1s = np.searchsorted(ev_del, change, side="right").tolist()
                 counts = np.zeros(len(names), dtype=np.int32)
-                change_l = change.tolist()
                 n_src = len(names)
-                for ci, p in enumerate(change_l):
-                    p_next = change_l[ci + 1] if ci + 1 < len(change_l) else local_n
-                    if a1s[ci] > a0s[ci]:
-                        counts += np.bincount(
-                            ev_src[a0s[ci]:a1s[ci]], minlength=n_src)
-                    if d1s[ci] > d0s[ci]:
-                        counts -= np.bincount(
-                            ev_src_del[d0s[ci]:d1s[ci]], minlength=n_src)
+                ai = 0  # 加事件游标:ev_add[ai:] 尚未消费(两流都有序)
+                di = 0  # 删事件游标:同上
+                for ci in range(len(change)):
+                    p = int(change[ci])
+                    p_next = int(change[ci + 1]) if ci + 1 < len(change) else local_n
+                    a1 = int(np.searchsorted(ev_add, p, side="right"))
+                    if a1 > ai:
+                        counts += np.bincount(ev_src[ai:a1], minlength=n_src)
+                        ai = a1
+                    d1 = int(np.searchsorted(ev_del, p, side="right"))
+                    if d1 > di:
+                        counts -= np.bincount(ev_src_del[di:d1], minlength=n_src)
+                        di = d1
                     members = np.flatnonzero(counts)
                     if not members.size:
                         continue
@@ -677,6 +681,13 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                      + n_members).astype("<u4").tofile(f_toff)
                     n_tseg += run
                     n_members += run * row.size
+                # 本桶记录侧临时全放开,下一桶重读:峰值常驻只留事件数组与
+                # change(任务书 J6 ≤ 300 MB;不放开则跨桶累计 GB 级)
+                del rec, flat, order, st, en, src, en1, lo, hi, span, total
+                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+                if members.size:
+                    del row
+                del counts, members
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
             f.flush()
