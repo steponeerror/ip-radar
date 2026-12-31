@@ -61,7 +61,8 @@ jobs:
           #   last_affected 区间),升版修不了,故豁免。到期条件 = 上游出修复
           #   版(公告 last_affected 不再含现役版)即撤销豁免;本 workflow 对
           #   这些直接 exit 0、不会发信号,复查靠每月依赖体检(#1114 系列)
-          #   人工过一遍到期条件。迁移调研见 #1286。
+          #   人工过一遍到期条件。迁移调研见 #1286。名单与 ci.yml 的 pip-audit
+          #   步(--ignore-vuln 三条,#2268)保持一致,改一处要同步另一处。
           pip-audit --disable-pip --no-deps \
             --ignore-vuln PYSEC-2026-4406 \
             --ignore-vuln PYSEC-2026-4403 \
