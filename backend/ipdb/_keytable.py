@@ -393,6 +393,12 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
     与两个布隆的 (bits_per_key, k, nbits),供 build_table 写进 meta
     (布隆文件头只存 k / nbits,bits_per_key 建完复原不了)。"""
     lens = header_lens if header_lens is not None else [16] * len(sidecars)
+    # zip 对长度不符静默截断(#2280 r4 P3-1):多出的边车会被整份丢掉
+    # 而不报错,表少一个源——宁可炸,不许少算(「宁少算,勿多算」反面)。
+    if len(lens) != len(sidecars) or len(names) != len(sidecars):
+        raise ValueError(
+            f"merge_sidecars length mismatch: sidecars={len(sidecars)} "
+            f"header_lens={len(lens)} names={len(names)}")
     arrays = [load_sidecar(p, h) for p, h in zip(sidecars, lens)]
     cursors = [0] * len(arrays)
     # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention

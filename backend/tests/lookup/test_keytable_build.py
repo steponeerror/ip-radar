@@ -8,6 +8,7 @@ import json
 import os
 import struct
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -329,6 +330,17 @@ def test_merge_mixes_40_and_16_byte_headers(tmp_path):
     assert (tmp_path / "tbl" / "keys.bin").read_bytes() == expect
     assert [int(x) for x in kt.load_sidecar(p40, 40)] == \
         [0x10, 0x20, 0x30, 0x40, 0x50]
+
+
+def test_merge_sidecars_rejects_length_mismatch():
+    """zip 对长度不符静默截断(#2280 r4 P3-1):header_lens 或 names
+    与 sidecars 不等长时必须 raise,不许把多出的边车整份丢掉少一个源。"""
+    with pytest.raises(ValueError, match="length mismatch: sidecars=2 header_lens=1 names=2"):
+        kt.merge_sidecars([Path("a.u64"), Path("b.u64")], ["a", "b"],
+                          Path("tbl"), header_lens=[16])
+    with pytest.raises(ValueError, match="length mismatch: sidecars=2 header_lens=2 names=1"):
+        kt.merge_sidecars([Path("a.u64"), Path("b.u64")], ["a"],
+                          Path("tbl"), header_lens=[16, 16])
 
 
 def test_build_table_wires_sidecar_header_lens(tmp_path, monkeypatch):
