@@ -474,7 +474,6 @@ jobs:
       - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
-          pip install flask==0.12.2 # TEMP-VERIFY #2265: known-vulnerable pin to make pip-audit exit 1; revert in next commit
           set +e +o pipefail # GH Actions 默认 shell 带 -e -o pipefail,须先摘掉才能接退出码
           pip-audit --skip-editable | tee /tmp/pip-audit-output.txt
           code=${PIPESTATUS[0]}
