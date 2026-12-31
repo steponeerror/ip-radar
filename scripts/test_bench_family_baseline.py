@@ -639,8 +639,9 @@ def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
     samples = _samples_doc(reg)
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    # data.mdb 文件名才是 env 重开的判据(OCR-2240-r5-1)
     monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
-                        lambda registry: ["/fake/a.mdb"])
+                        lambda registry: ["/fake/a/data.mdb"])
     events = []
     from ipdb._sources import _lmdb as _lmdb_mod
     monkeypatch.setattr(_lmdb_mod, "open_env_read",
