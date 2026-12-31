@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -246,3 +247,177 @@ def test_writes_seen_counts_deletions(tmp_path, monkeypatch):
     assert rc == 1
     assert "writes_seen=1" in buf.getvalue()
     assert not (tmp_path / "e.json").exists()
+
+
+# ── T02 run:假时钟骨架(计时入口可替换)──────────────────────────
+
+
+class _Tick:
+    """假时钟:每次读都前进,lookup 可按样本再推进。"""
+
+    def __init__(self, start=0):
+        self.now = start
+
+    def read(self):
+        return self.now
+
+    def advance(self, ns):
+        self.now += ns
+
+
+def _mk_run_reg(hits=None):
+    """run 用的假注册表:lookup 按样本末字推进假时钟(毫秒数 = 末字)。"""
+    clock = _Tick()
+
+    class _RunReg:
+        def enabled_sources(self):
+            return []
+
+        def lookup(self, key):
+            clock.advance(int(key[-1]) * 1_000_000)
+            return []
+
+    return _RunReg(), clock
+
+
+_RUN_KEYS = {"miss": [{"key": f"10.0.0.{i}"} for i in range(5)],
+             "few": [{"key": "10.0.0.3"}],
+             "many": [{"key": "10.0.0.7"}]}
+
+
+def _run_cmd(tmp_path, monkeypatch, reg, samples, *, tiers="hot,first-touch",
+             arm="today", extra=(), out_name="r.json"):
+    """走 CLI 入口跑 run;cmd_run 缺省把 ipdb._registry 模块本身当注册表
+    用(reg.load_db() 后 registry = reg),所以把假注册表的方法顶到模块
+    上。数据目录里只放一个无关文件,不装真库。"""
+    import ipdb._registry as regmod
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "keep.bin").write_text("x")
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(data))
+    monkeypatch.setattr(regmod, "load_db", lambda: None)
+    monkeypatch.setattr(regmod, "enabled_sources",
+                        lambda: reg.enabled_sources())
+    if hasattr(reg, "lookup"):
+        monkeypatch.setattr(regmod, "lookup", reg.lookup)
+    sp = tmp_path / "samples.json"
+    sp.write_text(json.dumps(samples))
+    out = tmp_path / out_name
+    argv = ["run", "--data", str(data), "--samples", str(sp),
+            "--tiers", tiers, "--seed", "2220", "--out", str(out),
+            "--arm", arm, *extra]
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fb.main(argv)
+    return rc, buf.getvalue(), out
+
+
+def _samples_doc(reg):
+    """样本文件骨架:epochs_md5 用现算的,免得撞保鲜检查。"""
+    _, md5 = fb.be._epochs_fingerprint(reg)
+    return {"schema": fb.SCHEMA, "seed": 2220, "epochs_md5": md5,
+            "families": {"ipv4": dict(_RUN_KEYS),
+                         "ipv6": {"miss": [], "few": [], "many": []}}}
+
+
+# ── 6. 热态:只留后两轮 ──────────────────────────────────────────
+
+def test_run_hot_keeps_last_two_rounds(tmp_path, monkeypatch):
+    reg, clock = _mk_run_reg()
+    samples = _samples_doc(reg)
+    # _perf_ns 读同一只 lookup 推进的钟:墙钟差 = 每次 lookup 的推进量
+    monkeypatch.setattr(fb, "_perf_ns", lambda: clock.now)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: clock.now)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    # 样本 10.0.0.0..4 末字 0..4 → 每次 lookup 推进 i ms;5 样本两轮
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot",
+                              out_name="hot.json")
+    assert rc == 0, out_s
+    doc = json.loads(out.read_text())
+    hot = doc["results"]["ipv4"]["miss"]["hot"]
+    vals = sorted([0, 1, 2, 3, 4] * 2)
+    assert hot["n"] == 10
+    assert hot["p50_ms"] == vals[int(0.5 * len(vals))]
+    assert hot["cpu_p50_ms"] == hot["p50_ms"]
+    # 第 1 轮被吃掉:总时钟推进 = 3 轮 ×(miss 0+1+2+3+4 = 10ms
+    # + few 3ms + many 7ms) = 60ms
+    assert clock.now == 60 * 1_000_000
+
+
+# ── 7. 分母口径:--arm today 关 SEGTABLE,merged 不动 ─────────────
+
+def test_run_today_arm_forces_segtable_off(tmp_path, monkeypatch):
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    monkeypatch.setattr(fb, "_dir_fingerprint", lambda data: {})
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot", arm="today",
+                          out_name="today.json")
+    assert rc == 0
+    assert os.environ["IP_RADAR_SEGTABLE"] == "0"
+    doc = json.loads(out.read_text())
+    assert doc["env"]["IP_RADAR_SEGTABLE"] == "0"
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot", arm="merged",
+                          out_name="merged.json")
+    assert rc == 0
+    assert os.environ["IP_RADAR_SEGTABLE"] == "1"
+    assert json.loads(out.read_text())["env"]["IP_RADAR_SEGTABLE"] == "1"
+
+
+# ── 8. 首触:每查前清一次页缓存,缺页差值入均值 ───────────────────
+
+def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    drops = []
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
+                        lambda registry: ["/fake/a.mdb", "/fake/b.mdb"])
+    monkeypatch.setattr(fb.bqs, "_drop_page_cache",
+                        lambda paths: drops.append(list(paths)) or 2)
+    monkeypatch.setattr(fb.bqs, "_resident_stats",
+                        lambda paths: {"resident_ratio": 0.1})
+    io_counter = _Tick()
+
+    def fake_io():
+        io_counter.advance(2)
+        return {"majflt": io_counter.now, "minflt": 0,
+                "rchar": None, "read_bytes": None}
+
+    monkeypatch.setattr(fb.bqs, "_io_snapshot", fake_io)
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                              tiers="first-touch", out_name="ft.json")
+    assert rc == 0, out_s
+    doc = json.loads(out.read_text())
+    fam = doc["results"]["ipv4"]
+    # 每个样本查之前清一次:miss 5 + few 1 + many 1 = 7
+    assert len(drops) == 7
+    assert all(p == ["/fake/a.mdb", "/fake/b.mdb"] for p in drops)
+    ft_miss = fam["miss"]["first-touch"]
+    assert ft_miss["majflt_mean"] == 2.0
+    assert ft_miss["valid_ratio"] == 1.0
+
+
+# ── 9. 样本保鲜:纪元对不上退 2;带 --allow-epoch-drift 照跑 ──────
+
+def test_stale_samples_are_refused(tmp_path, monkeypatch):
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    samples["epochs_md5"] = "0" * 32
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot",
+                          out_name="stale.json")
+    assert rc == 2
+    assert not out.exists()
+    rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot",
+                          extra=("--allow-epoch-drift",),
+                          out_name="stale2.json")
+    assert rc == 0
+    assert json.loads(out.read_text())["epoch_drift"] is True

@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""五族基线量具第一步:IP 两族三格样本文件(#2220,父票 #2195「提速 100 倍」)。
+"""五族基线量具(五族三格样本 + 三档计时,#2220,父票 #2195「提速 100 倍」)。
 
 只读:数据目录零写入(writes_seen 自证,跑前后各记一遍每个文件的
-(mtime_ns, size),不一致退 1)。本票只做 `sample` 子命令——给 IPv4 /
-IPv6 各抽地址、逐启用源 query 分类,按「非富化源命中数」分成三格存一个
-JSON;计时(`run` 子命令)归 T02,T02 会往这个文件里加 `run`。
+(mtime_ns, size),不一致退 1)。`sample` 子命令给各族抽地址 / 键、
+分类分格存 JSON;`run` 子命令按今天逐源查询路径对样本计时。
+
+三档的含义(run --tiers,设计稿 §10):
+  hot         热态——样本连查 3 轮,只留第 2、3 轮(第 1 轮只负责把页
+              缓存焐热);
+  cache       缓存层档——保温轮跑完再清页缓存,每个样本只查一次
+              (服务器约 0.53 ms 一次缺页;开发机没有服务器的 SSD 缓存
+              层,这一档在开发机的数只能当上界参考);PR-B。
+  first-touch 首触——每个样本查之前把所有库的页缓存清光(服务器冷读,
+              约 31.3 ms 一次缺页)。
 
 三格规则(待裁点 R2 的(甲)口径,设计稿 §10 原文的「未命中 = 没有
 任何源持有证据」在本地数据上分不开——随机公网 IPv4 个个命中 4–5 个富化
@@ -32,6 +40,9 @@ _epochs_fingerprint / _git_head,只 import 不改;新写的只有「分类 + 分
   python3 bench_family_baseline.py sample --data <数据目录> \
       --families ipv4,ipv6 --n-miss 1000 --n-hit 60 --n-candidates 4000 \
       --seed 2220 --out samples.json
+  python3 bench_family_baseline.py run --data <数据目录> \
+      --samples samples.json --tiers hot,first-touch --limit 30 \
+      --seed 2220 --out result.json
 """
 from __future__ import annotations
 
@@ -40,6 +51,7 @@ import json
 import os
 import random
 import sys
+import time
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parent
@@ -51,6 +63,15 @@ import bench_query_speed as bqs  # noqa: E402  (复用抽样与 _key_to_ip)
 import bench_equiv as be  # noqa: E402  (复用 v6 抽样与纪元指纹)
 
 SCHEMA = "bench-family-baseline-samples-v1"
+RUN_SCHEMA = "bench-family-baseline-v1"
+
+# 计时入口做成模块级可替换,测试里 monkeypatch 成假时钟
+_perf_ns = time.perf_counter_ns
+_cpu_ns = time.process_time_ns
+
+# 三档固定顺序(doc 与打印都用它; tiers 参数可只取子集)
+TIER_ORDER = ("hot", "cache", "first-touch")
+CELL_ORDER = ("miss", "few", "many")
 
 # 富化源名单(设计稿 §3.1 封闭集合;裁决 R1。名单写进输出 dense_names)
 DENSE_NAMES = frozenset({
@@ -235,11 +256,199 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
     return 0
 
 
+# ── run:三档计时(T02)───────────────────────────────────────────
+
+
+def _host_section() -> dict:
+    import platform
+    mem_avail = None
+    try:
+        with open("/proc/meminfo") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    mem_avail = int(line.split()[1])
+                    break
+    except OSError:
+        pass
+    return {"nproc": os.cpu_count(), "mem_available_kb": mem_avail,
+            "platform": platform.platform()}
+
+
+def _env_section() -> dict:
+    return {k: os.environ[k] for k in sorted(os.environ)
+            if k.startswith("IP_RADAR_")}
+
+
+def _empty_stats() -> dict:
+    """空格(样本 0 个)的占位行:不查、字段全 None,报表照列。"""
+    return {"n": 0, "p50_ms": None, "p90_ms": None, "p99_ms": None,
+            "max_ms": None, "mean_ms": None, "cpu_p50_ms": None,
+            "majflt_mean": None, "read_kib_mean": None,
+            "valid_ratio": None}
+
+
+def _hot_tier(registry, keys: list[str], seed: int) -> dict:
+    """热态:连查 3 轮,每轮用 random.Random(seed) 打乱顺序;只留第 2、
+    3 轮过 _stats_from_ns(第 1 轮只负责焐热),CPU 另记一个 p50。"""
+    wall: list[int] = []
+    cpu: list[int] = []
+    for _round in range(3):
+        order = list(keys)
+        random.Random(seed).shuffle(order)
+        for key in order:
+            t0 = _perf_ns()
+            c0 = _cpu_ns()
+            registry.lookup(key)
+            c1 = _cpu_ns()
+            t1 = _perf_ns()
+            if _round >= 1:
+                wall.append(t1 - t0)
+                cpu.append(c1 - c0)
+    st = bqs._stats_from_ns(wall)
+    st["cpu_p50_ms"] = bqs._stats_from_ns(cpu)["p50_ms"]
+    return st
+
+
+def _cold_tier(registry, keys: list[str], paths, *,
+               warm_first: bool) -> dict:
+    """清缓存档的公共体(first-touch 与 PR-B 的 cache 共用;cache 先
+    保温再清,warm_first=True)。每个样本查之前 _drop_page_cache;
+    每 25 个样本抽 1 个在清完之后量一次常驻比例(≤0.5 才算有效,
+    口径照 bench_query_speed._cold_round_checks);前后各取一次
+    _io_snapshot,差值 = 这一查的主缺页和读字节。"""
+    if warm_first:
+        from ipdb import _warm
+        bqs._drop_page_cache(paths)
+        _warm.warm_files(paths)
+        bqs._drop_page_cache(paths)
+    wall: list[int] = []
+    majflts: list[int] = []
+    read_kib: list[float] = []
+    ratios: list[float] = []
+    for i, key in enumerate(keys):
+        bqs._drop_page_cache(paths)
+        if i % 25 == 0:
+            rs = bqs._resident_stats(paths)
+            if rs.get("resident_ratio") is not None:
+                ratios.append(rs["resident_ratio"])
+        io0 = bqs._io_snapshot()
+        t0 = _perf_ns()
+        registry.lookup(key)
+        t1 = _perf_ns()
+        io1 = bqs._io_snapshot()
+        wall.append(t1 - t0)
+        majflts.append(io1["majflt"] - io0["majflt"])
+        rb0, rb1 = io0.get("read_bytes"), io1.get("read_bytes")
+        if rb0 is not None and rb1 is not None:
+            read_kib.append((rb1 - rb0) / 1024)
+    st = bqs._stats_from_ns(wall)
+    st["majflt_mean"] = round(sum(majflts) / len(majflts), 4)
+    st["read_kib_mean"] = (round(sum(read_kib) / len(read_kib), 4)
+                           if read_kib else None)
+    st["valid_ratio"] = (round(sum(1 for r in ratios if r <= 0.5)
+                               / len(ratios), 4) if ratios else None)
+    return st
+
+
+def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
+            seed: int, out, arm: str = "today",
+            allow_epoch_drift: bool = False, registry=None) -> int:
+    data, samples_path, out = Path(data), Path(samples_path), Path(out)
+    tier_list = [t.strip() for t in tiers.split(",") if t.strip()]
+    unknown = [t for t in tier_list if t not in TIER_ORDER]
+    if unknown:
+        raise SystemExit(f"unknown tier(s) {unknown} (hot/cache/first-touch)")
+    # 分母口径:--arm today 缺省在 import 注册表之前关掉 SEGTABLE
+    # (设计稿 §10;--arm merged 原样不动,合并表臂以后用)
+    if arm == "today":
+        prev = os.environ.get("IP_RADAR_SEGTABLE")
+        if prev != "0":
+            print(f"bench-family-baseline: note IP_RADAR_SEGTABLE={prev!r} "
+                  "已按分母口径关掉")
+        os.environ["IP_RADAR_SEGTABLE"] = "0"
+    if registry is None:
+        os.environ["IP_RADAR_DATA_DIR"] = str(data)
+        from ipdb import _registry as reg
+        reg.load_db()
+        registry = reg
+
+    doc_in = json.loads(samples_path.read_text())
+    epochs, epochs_md5 = be._epochs_fingerprint(registry)
+    epoch_drift = doc_in.get("epochs_md5") != epochs_md5
+    if epoch_drift and not allow_epoch_drift:
+        print("样本文件的纪元和数据现算的不一致,数据纪元变了,重新 sample"
+              "(或带 --allow-epoch-drift)", file=sys.stderr)
+        return 2
+
+    fam_all = doc_in["families"]
+    if isinstance(families, str):
+        families = [f.strip() for f in families.split(",") if f.strip()]
+    fam_list = sorted(fam_all) if not families else \
+        [f for f in sorted(fam_all) if f in families]
+
+    before = _dir_fingerprint(data)
+    paths = bqs._active_data_mdb_paths(registry)
+    results: dict[str, dict] = {}
+    for fam in fam_list:
+        cells_doc = fam_all[fam]
+        results[fam] = {}
+        for cell in CELL_ORDER:
+            samples = cells_doc.get(cell) or []
+            if limit is not None:
+                samples = samples[:limit]
+            keys = [s["key"] for s in samples]
+            results[fam][cell] = {}
+            for tier in TIER_ORDER:
+                if tier not in tier_list:
+                    continue
+                if not keys:
+                    st = _empty_stats()
+                elif tier == "hot":
+                    st = _hot_tier(registry, keys, seed)
+                elif tier == "cache":
+                    st = _cold_tier(registry, keys, paths, warm_first=True)
+                else:
+                    st = _cold_tier(registry, keys, paths, warm_first=False)
+                results[fam][cell][tier] = st
+                print(f"bench-family-baseline: run {fam} {cell} {tier} "
+                      f"n={st['n']} p50={st['p50_ms']}ms "
+                      f"p90={st['p90_ms']}ms "
+                      + (f"majflt={st['majflt_mean']} "
+                         f"valid={st['valid_ratio']}"
+                         if "majflt_mean" in st else ""))
+
+    flat_sources = sum(1 for s in registry.enabled_sources()
+                       if getattr(s, "flat_array", None) is not None)
+    doc = {"schema": RUN_SCHEMA, "arm": arm, "tiers": tier_list,
+           "seed": seed, "git_head": be._git_head(), "epochs": epochs,
+           "epochs_md5": epochs_md5, "epoch_drift": epoch_drift,
+           "env": _env_section(), "host": _host_section(),
+           "flat_sources": flat_sources, "results": results}
+    # 只读自证,同 sample:不过不落盘(T03 拿去用的结果不能是脏的)
+    after = _dir_fingerprint(data)
+    writes_seen = (len(set(before) - set(after))
+                   + sum(1 for k, v in after.items() if before.get(k) != v))
+    doc["writes_seen"] = writes_seen
+    print(f"bench-family-baseline: run writes_seen={writes_seen}")
+    if writes_seen:
+        print("自证不过:数据目录有文件在跑期间被写入或删除,不许迁就",
+              file=sys.stderr)
+        return 1
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n")
+    os.replace(tmp, out)
+    print(f"bench-family-baseline: run done arm={arm} "
+          f"families={','.join(fam_list)} tiers={','.join(tier_list)} "
+          f"writes_seen={writes_seen} out={out}")
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="五族基线量具(#2220;sample 抽三格样本,run 归 T02)")
+        description="五族基线量具(#2220;sample 抽三格样本,run 三档计时)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    sp = sub.add_parser("sample", help="抽 IP 两族三格样本文件")
+    sp = sub.add_parser("sample", help="抽三格样本文件")
     sp.add_argument("--data", required=True, help="数据目录(只读)")
     sp.add_argument("--families", default="ipv4,ipv6",
                     help="逗号分隔,ipv4 / ipv6")
@@ -248,10 +457,31 @@ def main(argv=None) -> int:
     sp.add_argument("--n-candidates", type=int, default=4000)
     sp.add_argument("--seed", type=int, default=2220)
     sp.add_argument("--out", required=True, help="输出 JSON 路径")
-    a = ap.parse_args(argv)
-    fams = [f.strip() for f in a.families.split(",") if f.strip()]
-    return cmd_sample(a.data, fams, n_miss=a.n_miss, n_hit=a.n_hit,
-                      n_candidates=a.n_candidates, seed=a.seed, out=a.out)
+    rp = sub.add_parser("run", help="对样本文件按三档计时")
+    rp.add_argument("--data", required=True, help="数据目录(只读)")
+    rp.add_argument("--samples", required=True, help="sample 产出的样本文件")
+    rp.add_argument("--tiers", default="hot,first-touch",
+                    help="逗号分隔,hot / cache / first-touch")
+    rp.add_argument("--families", default=None,
+                    help="只跑样本文件里的这几族(缺省全跑)")
+    rp.add_argument("--limit", type=int, default=None,
+                    help="每格最多取 N 个样本(冒烟用)")
+    rp.add_argument("--seed", type=int, default=2220)
+    rp.add_argument("--arm", choices=("today", "merged"), default="today",
+                    help="分母口径;today 缺省把 SEGTABLE 关掉")
+    rp.add_argument("--allow-epoch-drift", action="store_true",
+                    help="样本纪元对不上也照跑(结果里记 epoch_drift)")
+    rp.add_argument("--out", required=True, help="输出 JSON 路径")
+    args = ap.parse_args(argv)
+    if args.cmd == "sample":
+        fams = [f.strip() for f in args.families.split(",") if f.strip()]
+        return cmd_sample(args.data, fams, n_miss=args.n_miss,
+                          n_hit=args.n_hit, n_candidates=args.n_candidates,
+                          seed=args.seed, out=args.out)
+    return cmd_run(args.data, args.samples, tiers=args.tiers,
+                   families=args.families, limit=args.limit, seed=args.seed,
+                   out=args.out, arm=args.arm,
+                   allow_epoch_drift=args.allow_epoch_drift)
 
 
 if __name__ == "__main__":
