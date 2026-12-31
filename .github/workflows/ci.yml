@@ -473,15 +473,16 @@ jobs:
       # (会与 #2264 在 scripts/merge_pr.py 的 NON_GATING_WORKFLOWS 打架)。
       - name: Dependency audit (pip-audit)
         run: |
-          pip install "pip-audit==2.10.1" # 钉版与 audit.yml 同一版本(#2265 r1 评审候选 2,两处口径一致)
           set +e +o pipefail # GH Actions 默认 shell 带 -e -o pipefail,须先摘掉才能接退出码
-          pip-audit --skip-editable | tee /tmp/pip-audit-output.txt
+          # 2>&1:pip-audit 2.10.1 的「Found N known vulnerabilities…」汇总行打在 stderr,
+          # 不合并就进不了 tee 的文件,漏洞分支永远走不到(r2 评审 P2-A)。
+          pip-audit --skip-editable 2>&1 | tee /tmp/pip-audit-output.txt
           code=${PIPESTATUS[0]}
-          # #2265 P2-1(r1 评审):不恢复 -e -o pipefail。恢复后 grep|head 的
-          # SIGPIPE(grep 匹配行 >3 时 head 先退,grep 收 SIGPIPE 退 141,pipefail
-          # 把码带出)会让 errexit 在 exit 0 之前杀掉步进程,backend 检查多一条
-          # 「Process completed with exit code 1.」注解(run 53014230621 实测)。
-          # 宽松模式保持到步末显式 exit 0,失败路径也恒退 0。
+          # #2265 P2-1(r2 评审订正归因):不恢复 -e -o pipefail。恢复后若文件里没有
+          # 「Found」行(非漏洞失败时 grep 从不匹配、退 1),errexit 会在 exit 0 之前
+          # 杀掉步进程,backend 检查多一条「Process completed with exit code 1.」注解
+          # (run 53014230621 实测)。宽松模式保持到步末显式 exit 0,漏洞路径实测退 0,
+          # 非漏洞路径只推演。pip-audit 版本由 requirements-dev.txt 钉定(与 audit.yml 同版)。
           if [ "$code" -ne 0 ]; then
             if grep -qE 'Found [0-9]+ known vulnerabilit' /tmp/pip-audit-output.txt; then
               n=$(grep -oE 'Found [0-9]+' /tmp/pip-audit-output.txt | head -1 | grep -oE '[0-9]+' || echo '?')
@@ -493,7 +494,7 @@ jobs:
               echo "### pip-audit: FAILED (non-gating)"
               echo ""
               echo '```'
-              (grep -E '^(WARNING|ERROR|Found|[0-9]+ vulnerab)' /tmp/pip-audit-output.txt | head -3) || true
+              (grep -E '^(Found |No known|[A-Za-z0-9_.-]+ +[0-9][^ ]* +(PYSEC|GHSA)-)' /tmp/pip-audit-output.txt | head -8) || true # r2 评审 P2-B:汇总行 + 表格行,head -8
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
