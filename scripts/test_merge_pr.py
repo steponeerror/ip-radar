@@ -203,6 +203,43 @@ def test_decide_all_cancelled_incomplete() -> None:
     assert "未过" not in reason, reason
 
 
+# ---------- #2263:不持门工作流(CodeQL)豁免(所有者裁决 2027-01-01 B)----------
+
+
+def test_decide_codeql_failure_not_gating(capsys: pytest.CaptureFixture[str]) -> None:
+    """(#2263)CodeQL 工作流的红不计入 bad,仍判可合,且输出明写「忽略」。
+    删掉豁免的实现必红。走真路径 decide → _check_classifications,不替身。"""
+    pr = _cancel_dedup_pr([
+        _check_run("codeql (python)", conclusion="FAILURE",
+                   workflow_name="CodeQL (weekly, non-gating)"),
+        _check_run("frontend", conclusion="SUCCESS", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+    assert "忽略" in capsys.readouterr().out
+
+
+def test_decide_other_workflow_failure_still_fails() -> None:
+    """(#2263)其他工作流的红照旧拒合——豁免名单只有 CodeQL 一条。
+    豁免误伤别的工作流(比如按「红=跳过」放宽)的实现必红。"""
+    pr = _cancel_dedup_pr([
+        _check_run("backend", conclusion="FAILURE", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "检查未过" in reason and "backend" in reason, reason
+
+
+def test_decide_codeql_success_ok() -> None:
+    """(#2263)CodeQL 绿灯正常计过,可合(豁免只对红生效)。"""
+    pr = _cancel_dedup_pr([
+        _check_run("codeql (python)", conclusion="SUCCESS",
+                   workflow_name="CodeQL (weekly, non-gating)"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+
+
 def test_decide_group_latest_failure_wins() -> None:
     """(#1367)同名最新一轮 FAILURE、旧的 SUCCESS:按最新判「未过」。
     取旧绿灯的实现会判可合,必红。"""

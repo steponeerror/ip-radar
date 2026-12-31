@@ -85,6 +85,12 @@ CHANGELOG = "doc/CHANGELOG.md"
 GOOD_CONCLUSIONS = {"SUCCESS", "SKIPPED", "NEUTRAL"}
 CONFLICT_STATES = {"CONFLICTING", "DIRTY"}
 
+# 不持门工作流豁免名单(按工作流身份,不按 job 名子串猜;#2263):
+# CodeQL(工作流文件 .github/workflows/codeql.yml 的 name:)红了只进
+# Code scanning,不挡合并(所有者裁决 2026-12-31 Q8 + 2027-01-01 选 B)。
+# 只有这一条;其余工作流失败照旧拒合。
+NON_GATING_WORKFLOWS = {"CodeQL (weekly, non-gating)"}
+
 # decide() 返回类别(P2-4:main 按类别分发,不按中文原因字符串 startswith)
 CAT_OK = "ok"
 CAT_CONFLICT = "conflict"
@@ -162,6 +168,10 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
             only_cancelled.append(name)
             continue
         if c.get("conclusion") not in GOOD_CONCLUSIONS:
+            # #2263:不持门工作流的红不计入 bad,明说出来而不是静默放行。
+            if c.get("workflowName") in NON_GATING_WORKFLOWS:
+                print(f"忽略了 CodeQL 的红(不持门):{name} = {c.get('conclusion')}")
+                continue
             bad.append(name)
     return incomplete, bad, only_cancelled
 
