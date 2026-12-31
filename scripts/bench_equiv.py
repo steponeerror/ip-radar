@@ -43,6 +43,12 @@ epochs, epochs_md5, pythonhashseed};#2230 起多三个字段:`keys_n` =
 ③ 库里肯定没有的规范哈希;两臂 = 留档开关关 / 开各查一遍,规范化后
 逐键比字段路径。另带变异(删留档边车一条 → 差异恰好 1)与去源对比
 (带 / 不带留档建的两张表,keys.bin 摘要集合差恰等于层 ②)。
+
+量具就位,真跑等接缝(review-2281-r1 P1-1):真代码上 `_load_registry`
+返回的是 `ipdb._registry` 模块(单例 `default` 的模块级转发),同进程
+两次加载是同一个对象、分不了两臂;`hashret-equiv` 遇两臂同一对象
+退 2。真跑读数等接缝票(T25 / T27)定两臂翻法(独立实例 / 子进程各
+dump / 每查读开关)后在 B 步补。
 """
 from __future__ import annotations
 
@@ -378,7 +384,7 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
 # ── 哈希三层两臂比对(#2278,设计稿 D5 / D6)──────────────────────
 
 # 键表读侧开关(设计稿 §13 排在 T25 / T27 的接缝票):master 今天没有
-# 这 environmental 变量、Registry 也不读它;量具按「开关在加载时读一次」
+# 这个环境变量、Registry 也不读它;量具按「开关在加载时读一次」
 # 的假说先写,两臂各加载一次注册表(§4.2);接缝票若定为每查读,这里
 # 改成查中翻环境变量,行为契约(退码 / 尾行)不变。
 _KEYTABLE_ENV = "IP_RADAR_KEYTABLE"
@@ -454,7 +460,8 @@ def cmd_hashret_samples(retention_root: Path, sidecar_dir: Path, table: Path,
     键库边车并集(任何现役源含有的摘要都不算「留档独有」,与 H1 归并
     的孤儿判定同口径);层 ① = 扫统计表每第 40 个不同摘要(与层 ② 不
     重叠,抽到层 ② 集合里的只归层 ②);层 ③ = gen_miss_keys 的规范
-    哈希。样本文件从此只读,后面三步都校验 sha256。"""
+    哈希。样本文件从此只读,后面读样本的两步(hashret-equiv /
+    hashret-desource)都校验 sha256。"""
     import proto_keytable as pkt
     retention_root, sidecar_dir, table = (Path(retention_root),
                                           Path(sidecar_dir), Path(table))
@@ -482,14 +489,21 @@ def cmd_hashret_samples(retention_root: Path, sidecar_dir: Path, table: Path,
     l2_seen: set[int] = set()
     idx = 0
     t0 = os.times()
-    for canonical, u64 in _scan_retention_canonicals(retention_root):
-        idx += 1
-        if u64 in l2_set:
-            rows.append({"layer": 2, "key": canonical, "digest": u64})
-            l2_seen.add(u64)
-        elif (idx % _HASHRET_SAMPLE_EVERY == 0 and l1_rows < n_l1):
-            rows.append({"layer": 1, "key": canonical, "digest": u64})
-            l1_rows += 1
+    try:
+        for canonical, u64 in _scan_retention_canonicals(retention_root):
+            idx += 1
+            if u64 in l2_set:
+                rows.append({"layer": 2, "key": canonical, "digest": u64})
+                l2_seen.add(u64)
+            elif (idx % _HASHRET_SAMPLE_EVERY == 0 and l1_rows < n_l1):
+                rows.append({"layer": 1, "key": canonical, "digest": u64})
+                l1_rows += 1
+    except (RuntimeError, ValueError) as e:
+        # 留档根没有 index.lmdb 现役指针 / 键字节不是规范哈希:与其它
+        # 前置不对同档退 2,不裸 traceback(review-2281-r1 P3-3)
+        print(f"hashret-samples: 留档扫描前置不对,{e},退 2",
+              file=sys.stderr)
+        return 2
     # 层 ② 集合里有、统计表扫描没见到的:边车与统计表不同纪元,样本
     # 会静默缺一块 → 退 2 不落盘(宁少算,勿多算)
     if l2_seen != l2_set:
@@ -512,9 +526,14 @@ def cmd_hashret_samples(retention_root: Path, sidecar_dir: Path, table: Path,
                   for r in rows) + "\n")
     per_layer = {l: sum(1 for r in rows if r["layer"] == l)
                  for l in (1, 2, 3)}
+    if per_layer[1] < n_l1:
+        # 层 ① 静默变短 = 留档里非层 ② 的摘要不够抽:警告不退,实际数
+        # 与请求数都进 summary 让调用方看见(review-2281-r1 P3-1)
+        print(f"警告:hashret-samples 层 ① 只抽到 {per_layer[1]} 条"
+              f"(请求 {n_l1})", file=sys.stderr)
     summary = {
         "schema": SCHEMA, "kind": "hashret-samples-summary",
-        "per_layer": per_layer,
+        "per_layer": per_layer, "n_l1": n_l1,
         "sha256": _file_sha256(out), "git_head": _git_head(), "seed": seed,
         "inputs": {p.name: _file_sha256(p)
                    for p in [ret_files[0], *active_files]},
@@ -557,8 +576,11 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
                       ledger_out: Path | None = None) -> int:
     """两臂逐键比对(#2278 §4.2 第 2 条):旧臂(开关关)与新臂(开,
     表目录经 IP_RADAR_KEYTABLE 环境变量)各加载一次注册表,逐键
-    lookup_key_with_input(...)[0] 规范化比对。退码:0 全同;1 有差异;
-    2 前置不对(样本 sha 不符 / covered=false / 两臂纪元不同 / 样本空)。"""
+    lookup_key_with_input(...)[0] 规范化比对。退码:0 全同;1 有差异
+    (over_5y 毛刺条数非 0 同样退 1,裁决 R4 甲);2 前置不对(样本
+    sha 不符 / covered=false / 两臂纪元不同 / 两臂同一注册表对象 /
+    样本空)。注意:真代码上两臂是同一个 `_registry` 单例,本命令会
+    退 2;量具真跑等接缝票 T25 / T27 定两臂翻法(见模块 docstring)。"""
     data, samples, samples_summary, table = (Path(data), Path(samples),
                                              Path(samples_summary),
                                              Path(table))
@@ -593,9 +615,19 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
 
     reg_old, md5_old = _load(False)
     reg_new, md5_new = _load(arm == "old-vs-new")
+    if reg_old is reg_new:
+        # 真代码上 _load_registry 返回 _registry 模块(单例 default 的
+        # 模块级转发),两次加载同一实例、第二臂把旧臂也翻成新状态,
+        # diff 与纪元 md5 恒等 → 假绿;宁可退 2 不出假等价
+        # (review-2281-r1 P1-1 / OCR-2281-1)
+        print("hashret-equiv: 两次加载返回同一个注册表对象"
+              "(_registry 单例),同进程分不了两臂,退 2", file=sys.stderr)
+        os.environ.pop(_KEYTABLE_ENV, None)  # 早退在 try/finally 前,顺手清
+        return 2
     if md5_old != md5_new:
         print("hashret-equiv: 两臂注册表纪元指纹不同,不是同一份副本,"
               "退 2", file=sys.stderr)
+        os.environ.pop(_KEYTABLE_ENV, None)  # 同上:早退在 try/finally 前
         return 2
 
     counter = _OpenCounter()
@@ -622,7 +654,8 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
                                                           json.loads(sn))]
             # over_5y 按 time.time() 现算(_registry 留档段),两臂相隔
             # 微秒、只有正好卡五年线的哈希会翻:立刻两臂各重跑一次,
-            # 重跑仍不同 = 真差异,重跑相同 = 时钟毛刺单列(R4 甲:判红)
+            # 重跑仍不同 = 真差异,重跑相同 = 时钟毛刺单列(R4 甲:
+            # 毛刺条数非 0 判红,见函数尾返回行)
             if paths and all(p.endswith("over_5y") for p in paths):
                 counter.pause = True
                 so2 = _canonical(reg_old.lookup_key_with_input(
@@ -645,9 +678,11 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
         Path(ledger_out).write_text(
             "\n".join(json.dumps(r, ensure_ascii=False, sort_keys=True)
                       for r in ledger) + "\n")
+    layer_of = {r["key"]: r["layer"] for r in rows}  # O(n) 一次建,
+    # 免去逐差异键全量扫 rows 的 O(diff × n)(OCR-2281-2)
     per_layer_diff = {l: 0 for l in (1, 2, 3)}
     for k in diff_keys:
-        per_layer_diff[next(r["layer"] for r in rows if r["key"] == k)] += 1
+        per_layer_diff[layer_of[k]] += 1
     n_l3 = sum(1 for r in rows if r["layer"] == 3)
     tail = (f"bench-equiv: hashret-equiv arm={arm} n={len(rows)} "
             f"diff={len(diff_keys)} "
@@ -664,7 +699,9 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
     if time_flakes:
         print(f"警告:over_5y 时钟毛刺 {time_flakes} 条(重跑后一致),"
               "判据要求 0,回报主会话", file=sys.stderr)
-    return 1 if diff_keys else 0  # 毛刺单列警告不计红(任务书判据)
+    # R4 甲(任务书 §8,主会话 2027-01-01 裁):宁多报红——毛刺条数
+    # 非 0 与 diff 非 0 同样退 1,不自行放宽(修 review-2281-r1 P2-1)
+    return 1 if (diff_keys or time_flakes) else 0
 
 
 def cmd_hashret_mutate(sidecar: Path, digest: int, out: Path) -> int:
@@ -691,14 +728,23 @@ def cmd_hashret_mutate(sidecar: Path, digest: int, out: Path) -> int:
 
 
 def cmd_hashret_desource(table_with: Path, table_without: Path,
-                         samples: Path) -> int:
+                         samples: Path,
+                         samples_summary: Path | None = None) -> int:
     """去源对比(#2278 §4.2 第 4 条,R2:在表内容层做,不读侧绕守卫):
     带 / 不带留档建的两张表各读 keys.bin 摘要集合,only_with 必须恰好
     等于样本层 ② 集合(留档只贡献「留档有、现役键库没有」那部分),
-    only_without 必须为 0。l2_match=false 或 only_without>0 → 退 1。"""
+    only_without 必须为 0。l2_match=false 或 only_without>0 → 退 1。
+    给了 --samples-summary 就先校验样本 sha256,不符退 2(同
+    hashret-equiv;review-2281-r1 P2-3)。"""
     import proto_keytable as pkt
     table_with, table_without, samples = (Path(table_with),
                                           Path(table_without), Path(samples))
+    if samples_summary is not None and (
+            json.loads(Path(samples_summary).read_text()).get("sha256")
+            != _file_sha256(samples)):
+        print("hashret-desource: 样本文件 sha256 与摘要不符,退 2",
+              file=sys.stderr)
+        return 2
     rows = [json.loads(l) for l in samples.read_text().splitlines()
             if l.strip()]
     l2_set = {r["digest"] for r in rows if r["layer"] == 2}
@@ -759,7 +805,8 @@ def main(argv=None) -> int:
     he = sub.add_parser(
         "hashret-equiv",
         help="键表两臂逐键等价门(#2278):开关关 / 开各查一遍,"
-             "规范化逐键比")
+             "规范化逐键比(量具就位;真代码上 registry 是单例、真跑等"
+             "T25 / T27 接缝定两臂翻法,两臂同对象退 2)")
     he.add_argument("--data", required=True, help="镜像副本目录(只读)")
     he.add_argument("--samples", required=True,
                     help="hashret-samples 的样本 jsonl")
@@ -771,7 +818,8 @@ def main(argv=None) -> int:
                     help="old-vs-old = 两臂都关,自检必须 diff=0")
     he.add_argument("--only-layer", type=int, choices=(1, 2, 3), default=None)
     he.add_argument("--limit", type=int, default=None,
-                    help="只跑前 K 条(每键耗时外推用)")
+                    help="只跑排序后前 K 条(每键耗时外推用;样本按键升"
+                         "序,K 条偏向一类键,外推不是全程均值)")
     he.add_argument("--ledger-out", default=None,
                     help="逐键台账 jsonl(证据不灭失)")
     hm = sub.add_parser(
@@ -789,6 +837,8 @@ def main(argv=None) -> int:
     hd.add_argument("--table-without", required=True,
                     help="不带留档建的表目录")
     hd.add_argument("--samples", required=True, help="样本 jsonl")
+    hd.add_argument("--samples-summary", default=None,
+                    help="样本摘要 json(可选;给了就校验样本 sha256)")
     a = ap.parse_args(argv)
     if a.cmd == "dump":
         if a.only == "keys" and a.keys_n is None:
@@ -811,7 +861,10 @@ def main(argv=None) -> int:
         return cmd_hashret_mutate(Path(a.sidecar), a.digest, Path(a.out))
     if a.cmd == "hashret-desource":
         return cmd_hashret_desource(Path(a.table_with),
-                                    Path(a.table_without), Path(a.samples))
+                                    Path(a.table_without), Path(a.samples),
+                                    samples_summary=(Path(a.samples_summary)
+                                                     if a.samples_summary
+                                                     else None))
     return cmd_compare(Path(a.a), Path(a.b))
 
 

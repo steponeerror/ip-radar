@@ -4,10 +4,15 @@
 跑法:cwd=scripts(或 backend 跑 pytest ../scripts)。
 """
 import importlib.util
+import hashlib
 import json
+import os as _os
 import random
+import struct as _struct
 import sys
 from pathlib import Path
+
+import numpy as np
 
 import pytest
 
@@ -491,13 +496,6 @@ def test_dump_ip_only_skips_key_sampling(monkeypatch, tmp_path):
 
 # ── 哈希三层两臂比对(#2278,设计稿 D5/D6)──────────────────────
 
-import hashlib
-import os as _os
-import struct as _struct
-
-import numpy as np
-
-
 def _write_sidecar(path, values):
     """16 字节零头 + 小端 u64(同 H1 留档小文件的落盘形状,锚值本票不比)。"""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -600,9 +598,11 @@ class _ArmRegistry:
         return []
 
     def _base(self):
+        # over_5y 真值是 bool(retention_block / apply_retention 同口),
+        # 假体形状照真返回(review-2281-r1 P3-6)
         return {"sources": ["s"],
                 "extra": {"retention": {"covered": True,
-                                        "over_5y": "2020-01-01"}}}
+                                        "over_5y": False}}}
 
     def lookup_key_with_input(self, key, asof=None, enforce_key_types=False):
         # 开关是加载期读的(T25/T27 接缝前的假说):臂属性由加载器在
@@ -619,7 +619,7 @@ class _ArmRegistry:
         if self.mode == "flaky" and n > 1:
             return (self._base(), None, [])
         r = self._base()
-        r["extra"]["retention"]["over_5y"] = "2026-01-01"
+        r["extra"]["retention"]["over_5y"] = True
         return (r, None, [])
 
 
@@ -715,14 +715,35 @@ def test_hashret_equiv_old_vs_old_exit_0(tmp_path, monkeypatch):
     assert rc == 0
 
 
+def test_hashret_equiv_same_registry_object_exit_2(tmp_path, monkeypatch):
+    """两臂同一注册表对象 = 同进程分不了两臂,退 2 不落 ledger
+    (review-2281-r1 P1-1:真代码上 _load_registry 返回 _registry 模块
+    单例,测试替身每次 new 假体把这条盖住了;loader 返回同一对象钉住)。"""
+    fake = _ArmRegistry("missing")
+
+    def loader(data):
+        fake.is_new = _os.environ.get(bench_equiv._KEYTABLE_ENV) is not None
+        return fake
+    monkeypatch.setattr(bench_equiv, "_load_registry", loader)
+    keys = [_canon_of(i) for i in range(1, 4)]
+    p, summ = _write_samples(tmp_path, _hash_rows(keys))
+    ledger_out = tmp_path / "ledger.jsonl"
+    rc = bench_equiv.cmd_hashret_equiv(tmp_path, p, summ,
+                                       _equiv_table(tmp_path),
+                                       ledger_out=ledger_out)
+    assert rc == 2
+    assert not ledger_out.exists()
+    assert _os.environ.get(bench_equiv._KEYTABLE_ENV) is None  # 收尾要清
+
+
 def test_hashret_equiv_over5y_flake_single_column(tmp_path, monkeypatch):
-    """首查不同、重跑一致:over_5y 时钟毛刺单列,不计入 diff(R4 甲
-    仍判红是「毛刺条数 > 0」;单条毛刺重跑一致时 diff=0、exit 0 由
-    判据「diff 与 time_flakes 都要 0」在真跑数里人工核,量具分开报)。"""
+    """首查不同、重跑一致 = over_5y 时钟毛刺:单列不计 diff,但毛刺
+    条数非 0 同样退 1(R4 甲:宁多报红,主会话 2027-01-01 裁,修
+    review-2281-r1 P2-1);一直不同 = 真差异,也退 1。"""
     keys = [_canon_of(i) for i in range(1, 4)]
     rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("flaky"),
                        _hash_rows(keys))
-    assert rc == 0
+    assert rc == 1
     rc1, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("persistent"),
                         _hash_rows(keys))
     # 一直不同 = 真差异,退 1
@@ -813,3 +834,20 @@ def test_hashret_desource_only_without_exit_1(tmp_path):
     d1, d2 = _desource_tables(tmp_path, l2 + [10**6], [10**6, 10**6 + 2])
     rc = bench_equiv.cmd_hashret_desource(d1, d2, p)
     assert rc == 1
+
+
+def test_hashret_desource_samples_sha_mismatch_exit_2(tmp_path):
+    """给了 --samples-summary 就校验样本 sha256,不符退 2(review-
+    2281-r1 P2-3:样本被改过 / 拿错批次时 l2_match 无意义)。"""
+    l2 = [_u64_of(_canon_of(i)) for i in range(1, 6)]
+    rows = [{"layer": 2, "key": _canon_of(i), "digest": d}
+            for i, d in enumerate(l2, 1)]
+    p, summ = _write_samples(tmp_path, rows)
+    summ.write_text(json.dumps({"sha256": "0" * 64}))
+    d1, d2 = _desource_tables(tmp_path, l2, [])
+    rc = bench_equiv.cmd_hashret_desource(d1, d2, p,
+                                          samples_summary=summ)
+    assert rc == 2
+    # 不给 summary 行为不变(可选参数)
+    rc2 = bench_equiv.cmd_hashret_desource(d1, d2, p)
+    assert rc2 == 0
