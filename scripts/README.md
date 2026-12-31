@@ -148,8 +148,6 @@
 - `probe-egress.sh` — 出口探测
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
 - `proto_keytable.py` — 键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆;读侧 + verify + bench(T15))
-- `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘)
-- `proto_keytable.py` — 键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆)
 - `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘,build = 第 2 遍写段轴 / 稀疏索引 / 富化位图(T10 补成员表))
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)

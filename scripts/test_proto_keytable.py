@@ -185,13 +185,14 @@ def test_bits_per_key_rejects_non_positive_or_non_finite():
 
 def test_miss_ratio_rejects_out_of_open_unit_interval(capsys):
     """review-2256-r2 P3 结转:--miss-ratio 是比例,合法域 (0, 1) 开
-    区间;0 / 1 / >1 都要被 argparse 拒掉退 2,不 traceback。"""
+    区间;0 / 1 / >1 都要被 argparse 拒掉退 2,不 traceback。
+    review-2256-r3 P3:退出码与每个值的报错各自钉住,不只验「抛了 SystemExit」。"""
     import pytest
     for v in ("0", "1", "1.5", "-0.1"):
-        with pytest.raises(SystemExit):
+        with pytest.raises(SystemExit) as ei:
             pk.main(["bench", "--table", "x", "--miss-ratio", v])
-    err = capsys.readouterr().err
-    assert "must be > 0 and < 1" in err
+        assert ei.value.code == 2, f"--miss-ratio {v} 应由 argparse 拒掉退 2"
+        assert "must be > 0 and < 1" in capsys.readouterr().err, f"--miss-ratio {v} 应打印合法域报错"
 
 
 # ---- 读侧 + verify + bench(T15;先红后绿) ----
