@@ -467,10 +467,28 @@ jobs:
         run: ../scripts/ci_bitidentity_smoke.sh
       # #304③ 的全量单进程参考跑和 SKIP 计数摘要,#1172 起在独立夜间 workflow
       # .github/workflows/backend-reference.yml(每天一次,可手动触发):本 job 只留持门步骤与 pip-audit。
+      # #2265:失败可见但不持门(与 CodeQL 裁法一致)。continue-on-error 保留
+      # 不持门性质;步内接住退出码,非 0 时打 ::error 注解 + 把发现写入
+      # $GITHUB_STEP_SUMMARY(run 页可见),退 0 安静。不挪成独立 job
+      # (会与 #2264 在 scripts/merge_pr.py 的 NON_GATING_WORKFLOWS 打架)。
       - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
-          pip-audit --skip-editable
+          set +e +o pipefail # GH Actions 默认 shell 带 -e -o pipefail,须先摘掉才能接退出码
+          pip-audit --skip-editable | tee /tmp/pip-audit-output.txt
+          code=${PIPESTATUS[0]}
+          set -e -o pipefail
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=pip-audit::pip-audit exited $code — vulnerable dependencies found (informative, non-gating; see step summary)"
+            {
+              echo "### pip-audit: FAILED (non-gating)"
+              echo ""
+              echo '```'
+              grep -E '^(WARNING|ERROR|Found|[0-9]+ vulnerab)' /tmp/pip-audit-output.txt | head -3
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit 0
         continue-on-error: true # informative for a security tool, does not gate
 
   # #427:两套此前不在任何持门步里的测试进 CI,各自成 job、与 frontend/backend 并行,
