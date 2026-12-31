@@ -669,7 +669,7 @@ def test_members_table_matches_brute_force(tmp_path, monkeypatch):
 def test_members_scan_matches_pair_lexsort_reference(tmp_path):
     """扫段式成员表(T19 #2259)与独立暴力参照逐字节相同:参照不用产线
     代码,自己按「物化 (段, 源) 对再排序」的旧口径用 bisect 收集——夹具
-    含 4 桶位宽、跨桶延续、桶尾真终点、下一桶同点开始、同源重叠、密集源。"""
+    含 bits=1 两桶、跨桶延续、桶尾真终点、下一桶同点开始、同源重叠、密集源。"""
     import bisect
 
     rng = np.random.default_rng(19)
