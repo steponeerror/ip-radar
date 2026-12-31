@@ -82,6 +82,11 @@ def test_count_axis_points_small_examples():
     a = _src("a", [(10, 20)])
     b = _src("b", [(10, 20)])
     assert proto_merged.count_axis_points([a, b], width_bits=16) == 2
+    # 字节步长钉子(#2241 一轮评审 P2-1):位图下标按字节寻址(idx >> 3),
+    # 三个相邻字节各置一个位 → 起点 {0,8,16} ∪ 终点+1 {8,16,24} 去重 = 4;
+    # 步长若错成按 16 位字寻址(>> 4),此例只聚出 2 个置位字节
+    s3 = _src("c", [(0, 7), (8, 15), (16, 23)])
+    assert proto_merged.count_axis_points([s3], width_bits=32) == 4
 
 
 # ── 4. CLI synth:注入小基源,打印计数且不写文件 ─────────────────
