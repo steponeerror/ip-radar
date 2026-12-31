@@ -233,6 +233,16 @@ def test_compare_sample_sequence_mismatch_exit_2(tmp_path):
     assert rc == 2 and "样本序列不一致" in out
 
 
+def test_compare_length_and_sequence_mismatch_exit_2(tmp_path):
+    # 长度不同且共同前缀的 (type, key) 序列也不同 → 退 2:按型计数靠按行
+    # 配对,序列错位时计数失真,序列检查必须先于长度检查(评审 #2239 r2 P2)。
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    _write_dump(a, [_rec("1.1.1.1", 1)])
+    _write_dump(b, [_rec("9.9.9.9", 1), _rec("2.2.2.2", 2)])
+    rc, out = _run_compare(a, b)
+    assert rc == 2 and "样本序列不一致" in out
+
+
 def test_compare_double_none_asof_exit_2(tmp_path):
     # 两份 dump 都没钉 asof → 退 2 提示加 --asof(R2-5/OCR-2197-3):
     # 双 None 相等检查照过,墙钟衰减差会被报成不一致,缺省路径不能走通。
@@ -383,6 +393,21 @@ def test_dump_miss_keys_are_canonical_and_counted(monkeypatch, tmp_path):
         monkeypatch, tmp_path / "out2.jsonl", only="keys", keys_n=300,
         miss_keys=30, key_result=_key_result(100))
     assert out2.read_text() == out.read_text()
+
+
+def test_dump_miss_keys_below_three_skips_insertion(monkeypatch, tmp_path):
+    # miss_keys=2:三型各 2 // 3 = 0,不掺任何未收录键(#2230):退 0、
+    # stderr 提示、per_type 不变、摘要 miss_keys 记 0(评审 #2239 r2 P3)。
+    rc, out, text, cap = _run_dump(
+        monkeypatch, tmp_path, only="keys", keys_n=300, miss_keys=2,
+        key_result=_key_result(100))
+    assert rc == 0
+    assert "不会掺任何未收录键" in text
+    recs = _records(out)
+    for t in ("domain", "url", "hash"):
+        assert _summary(out)["per_type"][t] == 100
+        assert sum(1 for r in recs if r["type"] == t) == 100
+    assert _summary(out)["miss_keys"] == 0
 
 
 def test_dump_keys_only_without_key_data_exits_2(monkeypatch, tmp_path):

@@ -27,7 +27,8 @@ scan_equiv_check.py 要求同一个 asof、同一个 PYTHONHASHSEED 分两步跑
 separators=(",", ":")),浮点走 repr(默认),按 (type, key) 排序;
 末行摘要 {schema, kind, n, sha256, per_type, seed, git_head, asof,
 epochs, epochs_md5, pythonhashseed};#2230 起多三个字段:`keys_n` =
-命中键样本总数(缺省 = n × 10%),`miss_keys` = 掺入的未收录键实际
+请求的命中键样本上限(缺省 = n × 10%,实际数看 per_type),
+`miss_keys` = 掺入的未收录键实际
 总数(缺省 0;.invalid 保留顶级域,库里肯定没有),`only` = 样本面
 ("all" / "ip" / "keys")。
 
@@ -198,7 +199,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
 
     hit_ips, _sources, _fallback = (
         bqs.sample_hit_ips(registry, rng, total=n_hit) if n_hit
-        else ([], [], False))  # OCR-2239-1:total=0 仍会全库游标白扫
+        else ([], [], False))  # total=0 仍会全库游标白扫(#2230)
     per_type["ip_hit"] = len(hit_ips)
     records += [{"type": "ip_hit", "key": ip} for ip in hit_ips]
 
@@ -227,10 +228,10 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
             print("equiv: --only keys 但三型键样本都是 0,退 2")
             return 2
 
-    if miss_keys > 0 and only != "ip":  # OCR-2239-2:only ip 不掺键
+    if miss_keys > 0 and only != "ip":  # only ip 不掺键(#2230)
         if miss_keys < 3:
-            # OCR-2239-1:三型各 miss_keys // 3,1 或 2 时为 0,不掺任何
-            # 未收录键;摘要与退码不动,只提一句免得看着像漏做
+            # 三型各 miss_keys // 3,1 或 2 时为 0,不掺任何未收录键(#2230);
+            # 摘要与退码不动,只提一句免得看着像漏做
             print(f"equiv: --miss-keys {miss_keys} 三型各 "
                   f"{miss_keys // 3} = 0,不会掺任何未收录键",
                   file=sys.stderr)
