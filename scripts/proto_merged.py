@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
+import lmdb
 import numpy as np
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
@@ -138,7 +139,6 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
 def cmd_synth(args) -> int:
     t0 = time.monotonic()
     try:
-        import lmdb
         base = load_base_sources(args.data, args.family)
     except (OSError, ValueError, lmdb.Error) as e:
         # lmdb.Error 不是 OSError 子类(_base/_hashretention 同款口径),坏数据目录
