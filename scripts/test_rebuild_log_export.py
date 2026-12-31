@@ -182,6 +182,20 @@ def _run_export_lanes(log: str, tmp_path: Path, lanes: str):
     return json.loads(out.read_text(encoding="utf-8")), md.read_text(encoding="utf-8")
 
 
+def test_loose_since_date_is_normalized_not_silent(tmp_path):
+    # strptime 收非定宽「2026-1-5」;必须归一到定宽再去字典序筛,
+    # 否则 2026-01-06 的行会被静默丢掉(OCR-2238-r2-1)
+    line = json.dumps({"event": "committed", "source": "n", "store": "n.lmdb", "run": 1.0,
+                       "family": 4, "epoch": 1, "records": 1, "keys": 1,
+                       "ts": _ts_utc(2026, 1, 6, 12),
+                       "elapsed_s": 10.0, "build_s": 6.0, "commit_s": 2.0})
+    log = _write_log(tmp_path, [line])
+    out = tmp_path / "o.json"
+    rle.main(["summary", "--log", log, "--tz", "UTC",
+              "--since", "2026-1-5", "--out", str(out)])
+    assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 1
+
+
 def test_non_object_and_null_event_lines_counted_bad(tmp_path):
     # 合法 JSON 但非对象(null / 数字)、event 为 null:计 bad_lines,不许崩
     log = _write_log(tmp_path, ["null", "42", '{"event": null}'])

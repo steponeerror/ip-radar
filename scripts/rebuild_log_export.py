@@ -288,9 +288,9 @@ def main(argv=None) -> int:
         v = getattr(args, flag)
         if v is not None:
             try:
-                # 严格 %Y-%m-%d:fromisoformat 在 3.11+ 还收 20261231 / 2026-W01-1,
-                # 而 summarize 拿原始字符串和 %Y-%m-%d 比字典序,必须挡掉(OCR-2238-r2-1)
-                datetime.strptime(v, "%Y-%m-%d")
+                # 严格定宽 %Y-%m-%d:strptime 对 %m/%d 宽松(2026-1-5 也过),
+                # 而 summarize 拿原始字符串比字典序,必须归一后再回写(OCR-2238-r2-1)
+                setattr(args, flag, datetime.strptime(v, "%Y-%m-%d").strftime("%Y-%m-%d"))
             except ValueError:
                 print(f"rebuild-log-export: --{flag} 要 YYYY-MM-DD,得到 {v!r}",
                       file=sys.stderr)
