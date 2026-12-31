@@ -320,8 +320,13 @@ def _cold_tier(registry, keys: list[str], paths, *,
     每次清页缓存前先 close_read_envs(OCR-2240-1,同
     bench_query_speed._run_cold_round 的冷态口径):load_db 挂着的只读
     LMDB env 一直 mmap 着,不先解映射 fadvise DONTNEED 逐不掉热页,
-    first-touch 会量成「热页零缺页」;关掉后下一次 lookup 走重开,开销
-    在 t0 之前。"""
+    first-touch 会量成「热页零缺页」。
+
+    关掉之后不能让重开落在计时窗里(OCR-2240-r2-1):lookup 内部的
+    open_env_read 复活路径会冷读全部现役库的 meta 页,每样本一次都算
+    进 wall / majflt;生产语义是「env 常开、数据页冷」,所以每样本在
+    io0 / t0 之前把现役 env 重开好(只碰 meta 页),与 _run_cold_round
+    整批只付一次重开的口径对齐。"""
     from ipdb._sources import _lmdb as _l
     if warm_first:
         from ipdb import _warm
@@ -341,6 +346,8 @@ def _cold_tier(registry, keys: list[str], paths, *,
             rs = bqs._resident_stats(paths)
             if rs.get("resident_ratio") is not None:
                 ratios.append(rs["resident_ratio"])
+        for p in paths:
+            _l.open_env_read(Path(p).parent)
         io0 = bqs._io_snapshot()
         t0 = _perf_ns()
         registry.lookup(key)

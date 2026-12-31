@@ -383,6 +383,8 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     from ipdb._sources import _lmdb as _lmdb_mod
     monkeypatch.setattr(_lmdb_mod, "close_read_envs",
                         lambda: events.append("close") or 0)
+    monkeypatch.setattr(_lmdb_mod, "open_env_read",
+                        lambda p: events.append("open"))
     monkeypatch.setattr(fb.bqs, "_drop_page_cache",
                         lambda paths: events.append("drop") or 2)
     monkeypatch.setattr(fb.bqs, "_resident_stats",
@@ -405,7 +407,9 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     drops = [i for i, e in enumerate(events) if e == "drop"]
     assert len(drops) == 7
     assert all(events[i - 1] == "close" for i in drops)
-    assert all(e in ("close", "drop") for e in events)
+    # 每样本 close → drop → 重开两个现役 env(meta 页,不进计时窗)→
+    # 查(OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页冷读算进 wall)
+    assert events == ["close", "drop", "open", "open"] * 7
     ft_miss = fam["miss"]["first-touch"]
     assert ft_miss["majflt_mean"] == 2.0
     assert ft_miss["valid_ratio"] == 1.0
