@@ -325,10 +325,15 @@ def test_lane_mat_s_slot_take_then_clear(tmp_path):
     打点旗标是「本轮一次」:本用例消费后旗标保持已打、起点未再设 →
     后续进程内用例的打点被抑制(done 行无 mat_s = 既有口径),互不串账;
     子进程车道不受影响(孩子在别的进程,模块状态全新)。修批 P1-1 后
-    起点/旗标线程本地(S-8,#930 评审):本用例跑在主线程,残留只影响
-    主线程且每轮 set_rebuild_origin 复位,无害。"""
+    起点/旗标线程本地(S-8,#930 评审):本用例跑在测试线程,同线程上
+    别的文件可能留读数(tests/core/test_strkeys.py 的
+    test_rebuild_child_main_lane_writes_key_store 在测试线程里进程内直调
+    _rebuild_child._main,起点设了旗标没打,之后的重建会写入 mat_s 而没人
+    取;xdist --dist loadfile 下每个 worker 的前序文件不同,残留会变成
+    假红)——进场先取一次丢掉残留,再断言无打点返回 None。"""
     from ipdb._sources._lmdb import set_rebuild_origin, take_lane_mat_s
-    assert take_lane_mat_s() is None
+    take_lane_mat_s()                      # 丢掉同线程前序文件残留(见 docstring)
+    assert take_lane_mat_s() is None       # 无打点返回 None 不写 0 冒充
     set_rebuild_origin(time.monotonic())
     raw = tmp_path / "greensnow.txt"
     raw.write_text("1.2.3.4\n5.6.7.8\n")

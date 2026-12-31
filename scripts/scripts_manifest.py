@@ -39,7 +39,7 @@ MANIFEST = {
     "resolve_changelog_conflict.py": {"cat": "gate", "use": "合并时只解 CHANGELOG 冲突", "callers": ["hook:pre-commit/pre-push/post-merge(经 merge_pr.py 与钩子链)", "docs-agents"], "tests": ["test_resolve_changelog_conflict.py"]},
     "secret_scan.py": {"cat": "gate", "use": "密钥扫描门(dist_gates)", "callers": ["ci:dist_gates job", "docs-agents"], "tests": ["test_secret_scan.py"]},
     "sync_github_about.py": {"cat": "gate", "use": "合并后同步 GitHub About 档", "callers": ["scripts:merge_pr.py(subprocess 点名)", "hook", "docs-agents"], "tests": ["test_sync_github_about.py"]},
-    # ---- test:scripts/ 自己的测试(pytest 收 55 个 .py;dist_gates 的 node --test 收 5 个 .mjs) ----
+    # ---- test:scripts/ 自己的测试(pytest 收 63 个 .py;dist_gates 的 node --test 收 5 个 .mjs) ----
     "test_audit_sample_vs_ingest.py": {"cat": "test", "use": "audit_sample_vs_ingest 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_backup_rehearsal.py": {"cat": "test", "use": "backup_rehearsal 的测试", "callers": ["ci:repo_gates pytest ../scripts", "backend"], "tests": []},
     "test_bash_tool_reminder.mjs": {"cat": "test", "use": "bash 工具提醒文案测试(node --test 点名)", "callers": ["ci:dist_gates job"], "tests": []},
@@ -96,6 +96,7 @@ MANIFEST = {
     "test_proto_merged.py": {"cat": "test", "use": "proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_psl_update_check.py": {"cat": "test", "use": "psl_update_check 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_pytest_ipradar_wrapper.py": {"cat": "test", "use": "pytest_ipradar.sh 包装器的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_rebuild_log_export.py": {"cat": "test", "use": "rebuild_log_export 的行为钉子测试(#2220)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_reject_roster_shape.py": {"cat": "test", "use": "名册形状负例的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_render_readme_diagrams.mjs": {"cat": "test", "use": "README 图表渲染的测试(node --test)", "callers": ["ci:dist_gates job"], "tests": []},
     "test_resolve_changelog_conflict.py": {"cat": "test", "use": "CHANGELOG 冲突解决的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
@@ -162,6 +163,7 @@ MANIFEST = {
     "psl_update_check.py": {"cat": "tool", "use": "PSL 更新核查(部署与运营链)", "callers": ["deploy", "ops", "doc"], "tests": ["test_psl_update_check.py"]},
     "pull_server_bundle.sh": {"cat": "tool", "use": "从服务器拉取证包", "callers": ["backend", "docs-agents", "scripts"], "tests": "无归属测试:迁移/取证辅助,docs-agents 流程点名"},
     "pytest_ipradar.sh": {"cat": "tool", "use": "pytest 包装器(网络标记缺省跳过)", "callers": ["backend", "scripts"], "tests": ["test_pytest_ipradar_wrapper.py"]},
+    "rebuild_log_export.py": {"cat": "tool", "use": "重建日志导出(#2220,只量不改;每源三段秒数、逐日分桶、J8 的 43,200 秒线对照)", "callers": ["scripts"], "tests": ["test_rebuild_log_export.py"]},
     "render_social_preview.py": {"cat": "tool", "use": "社交预览图渲染", "callers": ["doc", "pi-skills", "scripts"], "tests": "无归属测试:export/upload 家族配套"},
     "replay_download_gate.py": {"cat": "tool", "use": "下载重放门", "callers": ["零活引用"], "tests": "无归属测试:零活引用,清理候选(任务书 §17)"},
     "review_pack.py": {"cat": "tool", "use": "评审件打包", "callers": ["docs-agents", "scripts"], "tests": ["test_review_pack.py"]},

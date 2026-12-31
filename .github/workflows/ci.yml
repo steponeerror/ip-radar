@@ -413,17 +413,19 @@ jobs:
         run: |
           git fetch --depth=1 origin master:refs/remotes/origin/master || true
           python ../scripts/check_patch_baseline.py --base-ref refs/remotes/origin/master
-      # #557/#614 起 tests/core 一个进程整目录合跑并挡门:逐文件各起进程的跑法
-      # 看不见跨文件污染(#17、#606 取证;test_rebuild_subprocess 的进场断言只
-      # 有整目录合跑才守得住),挡门口径换成整目录。逐文件循环和不挡门的全量单进程
-      # 跑、SKIP 摘要在 .github/workflows/backend-reference.yml(#1172 起:夜里每天
-      # 一次,可手动触发),只用来排查整目录才出现的红。
-      # #1172:「Tests — remaining suites whole-dir」步(现在 backend_toplevel job
-      # 里,#2232 搬过去的)用 xdist 并行(-n auto --dist loadfile,每个文件在
-      # 同一 worker 从头跑到尾)。core 不开并行,保住整目录合跑的跨文件污染观察;
-      # 退法 = 删掉那一步命令末尾的「-n auto --dist loadfile」两个参数。
+      - name: Runner facts (#2232)
+        run: echo "nproc=$(nproc) mem_total_kB=$(awk '/MemTotal/{print $2}' /proc/meminfo)"
+      # #557/#614 起 tests/core 整目录合跑并挡门:逐文件各起进程的跑法看不见
+      # 跨文件污染(#17、#606 取证),挡门口径是整目录。#2232 起这一步开 xdist
+      # (-n auto --dist loadfile):同一文件始终在同一个 worker,worker 内按
+      # 字母序合跑;跨 worker 的残留看不见了,每条测试后面的 no_inflight_leaks /
+      # background_threads_teardown 夹具(backend/tests/conftest.py)仍抓泄漏。
+      # 整目录单进程(python -m pytest tests/core -q)与逐文件两种跑法在夜间
+      # .github/workflows/backend-reference.yml(参考跑,不挡合并),只用来排查
+      # 整目录才出现的红。
+      # 退法 = 删掉本步命令里的「-n auto --dist loadfile」两个参数(命令末尾是 --durations=15,别删错)。
       - name: Tests — core/ whole-dir (#557)
-        run: python -m pytest tests/core -q --durations=15   # --durations=#1277:单条最慢用例榜进日志,零运行时成本
+        run: python -m pytest tests/core -q -n auto --dist loadfile --durations=15   # --durations=#1277:单条最慢用例榜进日志,零运行时成本
       # 管理后台导出的扫描脚本(deploy/blocklist/,#2135 U1b):建表语句
       # 从本包 ipdb._units_export 导入,测试自算相对路径指到 backend,
       # 目录在 backend 外一层的 ../deploy。
@@ -552,7 +554,7 @@ jobs:
       - run: pip install -c constraints.txt -r requirements-dev.txt
       # #2232:从 backend job 搬来,命令逐字未改(backend job 的两步 pytest 只剩 core 步,关键路径短约 214 秒)。本 job 已有 pip /
       # IP_RADAR_E2E_NETWORK;这一步不用 rg 和 node(rg 只有 tests/ops 步用,装在本步之后)。行尾说的退法与 --durations 见 backend
-      # job 的 core 步(上方 #1172 注释讲退法,run 行尾讲 --durations);退法 = 删命令末尾 -n auto --dist loadfile。
+      # job 的 core 步(上方 core 步注释讲退法,run 行尾讲 --durations);退法 = 删命令里的 -n auto --dist loadfile 两个参数。
       - name: Tests — remaining suites whole-dir
         # -rs：skip 原因（含 #1920 镜像指纹守卫用例的完整 skip 理由：源、
         # 镜像文件、冻结/现读指纹、重冻命令）必须在 CI 日志可见（review-r2

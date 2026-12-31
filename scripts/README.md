@@ -26,7 +26,7 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:pytest 收 56 个 .py,dist_gates 的 node --test 收 5 个 .mjs(61)
+## 测试:pytest 收 63 个 .py,dist_gates 的 node --test 收 5 个 .mjs(68)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
@@ -84,6 +84,7 @@
 - `test_psl_update_check.py` — psl_update_check 的测试
 - `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘)
 - `test_pytest_ipradar_wrapper.py` — pytest_ipradar.sh 包装器的测试
+- `test_rebuild_log_export.py` — rebuild_log_export 的行为钉子测试(#2220)
 - `test_reject_roster_shape.py` — 名册形状负例的测试
 - `test_render_readme_diagrams.mjs` — README 图表渲染的测试(node --test)
 - `test_resolve_changelog_conflict.py` — CHANGELOG 冲突解决的测试
@@ -148,6 +149,7 @@
 - `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘)
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
+- `rebuild_log_export.py` — 重建日志导出(#2220,只量不改;每源三段秒数、逐日分桶、J8 线对照)
 - `render_social_preview.py` — 社交预览图渲染
 - `replay_download_gate.py` — 下载重放门
 - `review_pack.py` — 评审件打包
