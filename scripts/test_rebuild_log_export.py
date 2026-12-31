@@ -1,6 +1,9 @@
 """rebuild_log_export 的行为钉子测试(#2220):两族配对取主腿、无 event
-老式行按 committed、失败事件只计数不进源、时区分桶、坏行忽略、空日志
-报零并带 J8 线。
+老式行按 committed、失败事件只计数不进源、时区分桶(--tz 坏值退 2、负偏移
+分桶)、坏行忽略(半行 / 非对象 / event null 计 bad_lines)、空日志报零并带
+J8 线(stdout 也带「j8_ok=None(无数据)」)、--lanes 非正退 2、stdout 每车道
+ratio 与 JSON 的 peak_day_ratio 两个量、--since/--until 严格 %Y-%m-%d 校验退 2
+与非定宽日期归一后再筛、--until 一侧同样有钉。
 
 跑法:cwd=backend(或仓根跑 pytest scripts)。
 """
@@ -52,11 +55,14 @@ def _fixture_lines() -> list:
     ]
 
 
-def _run_export(log: str, tmp_path: Path, tz: str = "UTC"):
+def _run_export(log: str, tmp_path: Path, tz: str = "UTC", lanes: str | None = None):
     out = tmp_path / "export.json"
     md = tmp_path / "export.md"
-    rle.main(["summary", "--log", log, "--tz", tz,
-              "--out", str(out), "--md", str(md)])
+    argv = ["summary", "--log", log, "--tz", tz]
+    if lanes is not None:
+        argv += ["--lanes", lanes]
+    argv += ["--out", str(out), "--md", str(md)]
+    rle.main(argv)
     return json.loads(out.read_text(encoding="utf-8")), md.read_text(encoding="utf-8")
 
 
@@ -107,14 +113,16 @@ def test_bad_lines_counted_and_ignored(tmp_path):
     assert "e" not in summary["sources"]
 
 
-def test_empty_log_reports_zero_and_j8_line(tmp_path):
-    # 无数据不许报清白(AGENTS 原语 2):j8_ok = None,不是 True
+def test_empty_log_reports_zero_and_j8_line(tmp_path, capsys):
+    # 无数据不许报清白(AGENTS 原语 2):j8_ok = None,不是 True;stdout 的
+    # 回退文案要带「(无数据)」括注,不许裸打 None
     log = _write_log(tmp_path, [])
     summary, md = _run_export(log, tmp_path)
     assert summary["runs"] == 0 and summary["sources"] == {}
     assert summary["peak_day_ratio"] == 0.0
     assert summary["j8_ok"] is None
     assert "43,200" in md
+    assert "j8_ok=None(无数据)" in capsys.readouterr().out
 
 
 def test_lanes_rejects_non_positive(tmp_path):
@@ -148,14 +156,16 @@ def test_bad_tz_exits_2_and_negative_offset_buckets(tmp_path):
 
 
 def test_bad_since_exits_2(tmp_path):
+    # --since 与 --until 走同一个校验循环,两侧都得有钉
     log = _write_log(tmp_path, [])
     out = tmp_path / "o.json"
-    for bad in ("2026/12/01", "20261231", "2026-W01-1"):
-        # 严格 %Y-%m-%d:紧凑式 / 周日期不许静默穿透去和 %Y-%m-%d 字符串比字典序
-        with pytest.raises(SystemExit) as ei:
-            rle.main(["summary", "--log", log, "--tz", "UTC",
-                      "--since", bad, "--out", str(out)])
-        assert ei.value.code == 2
+    for flag in ("--since", "--until"):
+        for bad in ("2026/12/01", "20261231", "2026-W01-1"):
+            # 严格 %Y-%m-%d:紧凑式 / 周日期不许静默穿透去和 %Y-%m-%d 字符串比字典序
+            with pytest.raises(SystemExit) as ei:
+                rle.main(["summary", "--log", log, "--tz", "UTC",
+                          flag, bad, "--out", str(out)])
+            assert ei.value.code == 2
 
 
 def test_stdout_ratio_is_per_lane_and_matches_json(tmp_path, capsys):
@@ -166,20 +176,12 @@ def test_stdout_ratio_is_per_lane_and_matches_json(tmp_path, capsys):
                       "ts": _ts_utc(2026, 12, 8, 12), "elapsed_s": 60000.0,
                       "build_s": 1000.0, "commit_s": 500.0})
     log = _write_log(tmp_path, [big])
-    summary, _md = _run_export_lanes(log, tmp_path, lanes="2")
+    summary, _md = _run_export(log, tmp_path, lanes="2")
     text = capsys.readouterr().out
     want = 60000.0 / 2 / 43200.0
     assert f"peak_per_lane_ratio={want:.3f}" in text
     assert "j8_ok=True" in text
     assert summary["peak_day_ratio"] == 60000.0 / 43200.0
-
-
-def _run_export_lanes(log: str, tmp_path: Path, lanes: str):
-    out = tmp_path / "export.json"
-    md = tmp_path / "export.md"
-    rle.main(["summary", "--log", log, "--tz", "UTC", "--lanes", lanes,
-              "--out", str(out), "--md", str(md)])
-    return json.loads(out.read_text(encoding="utf-8")), md.read_text(encoding="utf-8")
 
 
 def test_loose_since_date_is_normalized_not_silent(tmp_path):
@@ -194,6 +196,12 @@ def test_loose_since_date_is_normalized_not_silent(tmp_path):
     rle.main(["summary", "--log", log, "--tz", "UTC",
               "--since", "2026-1-5", "--out", str(out)])
     assert json.loads(out.read_text(encoding="utf-8"))["runs"] == 1
+    # --until 同样要归一(行 ts = 2026-01-06,被 01-05 的 until 筛掉 → 0,
+    # 不归一会被字典序静默放行 → 1)
+    out2 = tmp_path / "o2.json"
+    rle.main(["summary", "--log", log, "--tz", "UTC",
+              "--until", "2026-1-5", "--out", str(out2)])
+    assert json.loads(out2.read_text(encoding="utf-8"))["runs"] == 0
 
 
 def test_non_object_and_null_event_lines_counted_bad(tmp_path):
