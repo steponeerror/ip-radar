@@ -548,8 +548,15 @@ def cmd_build(args) -> int:
         stats, n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
                                      n_buckets_bits=args.bucket_bits)
     except (OSError, ValueError) as e:
-        # 缺键 / 桶文件长度不是 12 的倍数 = 坏输入退 1;目录读不到走上面的 2
+        # 缺键 / 桶文件长度不是 12 的倍数 / 桶内记录越界 = 坏输入退 1;
+        # 目录读不到走上面的 2。中途失败清掉本次新建的输出件,免得重跑
+        # 撞「out dir not empty」(进 out 时已确保为空,删这几个名字安全)
         print(f"proto-merged: {e}", file=sys.stderr)
+        for name in ("starts.u32", "sparse.idx", "enrich.u8",
+                     "build.partial.json"):
+            q = out_dir / name
+            if q.exists():
+                q.unlink()
         return 1
     print(
         f"proto-merged: build v4 sources={stats.sources} nseg={stats.nseg}"

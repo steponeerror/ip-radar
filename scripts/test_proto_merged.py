@@ -626,3 +626,19 @@ def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
         "--bucket-bits", "1", "--dense-names", ""])
     assert rc == 1
     assert "outside bucket" in capsys.readouterr().err
+
+
+def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
+    # 桶内记录越界退 1 时清掉半成品输出件,重跑不再撞「out dir not empty」
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+    assert proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""]) == 1
+    assert not any(out.iterdir())
+    # 清场后改对位宽即可重跑成功
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
