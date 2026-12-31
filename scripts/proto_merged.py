@@ -846,12 +846,9 @@ class MergedTable:
         self._axis_pages += 1
         return base + idx
 
-    def members(self, addr: int) -> list[int]:
-        """来源号升序去重:位图行 ∪ 成员表(布隆说有才走成员表,且 tseg
-        二分必须真命中——布隆假阳性只多一次二分,不多回成员)。"""
-        idx = self.locate(addr)
-        if idx is None:
-            return []
+    def _members_at(self, idx: int) -> list[int]:
+        """已知段号的成员来源号(locate 之外的部分);cmd_query 用它避免
+        对同一地址 locate 两次、把 axis_pages_read 多计一页。"""
         out: set[int] = set()
         if self.nb_dense:
             row = self._enrich[idx * self.nb_dense:(idx + 1) * self.nb_dense]
@@ -864,6 +861,12 @@ class MergedTable:
                 out.update(
                     self._members[self._toff[i]:self._toff[i + 1]])
         return sorted(out)
+
+    def members(self, addr: int) -> list[int]:
+        """来源号升序去重:位图行 ∪ 成员表(布隆说有才走成员表,且 tseg
+        二分必须真命中——布隆假阳性只多一次二分,不多回成员)。"""
+        idx = self.locate(addr)
+        return [] if idx is None else self._members_at(idx)
 
     def member_names(self, addr: int) -> list[str]:
         return [self.names[i] for i in self.members(addr)]
@@ -890,8 +893,9 @@ def cmd_query(args) -> int:
     try:
         for a in args.addr:
             ip = int(ipaddress.IPv4Address(a))
-            names = mt.member_names(ip)
             seg = mt.locate(ip)
+            names = [] if seg is None else [
+                mt.names[i] for i in mt._members_at(seg)]
             seg_s = "none" if seg is None else str(seg)
             print(f"proto-merged: query addr={a} seg={seg_s}"
                   f" members={len(names)} names={",".join(names)}")
