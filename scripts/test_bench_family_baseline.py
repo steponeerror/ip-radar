@@ -691,7 +691,9 @@ def test_report_rows_denominators_and_split_files(tmp_path):
     # 分母:ipv4 = 248 → 2.48 / 8.27(手算);hash 257 带「暂定」
     assert any("| ipv4 |" in r and "| 248|2.48|8.27 |" in r for r in rows)
     assert any("| hash |" in r and "257(暂定)" in r for r in rows)
-    assert any("| ipv6 |" in r and "无基线" in r for r in rows)
+    assert any("| ipv6 |" in r and "无基线|—|—" in r for r in rows)
+    # 每行 10 列(11 个竖杠):无基线行也补齐三格,不然 pandas / awk 读表错位
+    assert all(r.count("|") == 11 for r in rows)
     # 拆两份、同族后覆盖先:再来一份新的 ipv4(p50=9.5),行数不变且用新值
     c = tmp_path / "c.json"
     doc_c = _result_doc(["ipv4"])
@@ -711,3 +713,23 @@ def test_report_rows_denominators_and_split_files(tmp_path):
                text2.splitlines())
     assert not any("| ipv4 |" in r and "| 0.50 |" in r for r in
                    text2.splitlines())
+
+
+def test_report_meta_follows_last_file(tmp_path):
+    # 后面的文件没带 sample_meta 就清空 short,不借前一份的说明
+    # (OCR-2245-r2-3:混用 PR-A 旧结果时不把旧 n 贴错 short)
+    a = tmp_path / "a.json"
+    doc_a = _result_doc(["domain"])
+    doc_a["results"]["domain"]["sample_meta"] = {"short": {"few": "候选不够"}}
+    a.write_text(json.dumps(doc_a))
+    b = tmp_path / "b.json"
+    b.write_text(json.dumps(_result_doc(["domain"])))
+    md = tmp_path / "r.md"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fb.cmd_report([str(a), str(b)], md=str(md))
+    assert rc == 0
+    rows = [l for l in md.read_text().splitlines()
+            if l.startswith("| ") and "---" not in l
+            and not l.startswith("| 族 |")]
+    assert not any("候选不够" in r for r in rows)

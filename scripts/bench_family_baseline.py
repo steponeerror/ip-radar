@@ -316,9 +316,18 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
             _record(classify_one(key))
         n_random = len(random_keys)
         if fam in KEY_FAMILIES:
-            cand_block = _keytype_cands().get(fam) or {}
+            kt = _keytype_cands()
+            cand_block = kt.get(fam) or {}
             candidates = list(cand_block.get("keys") or [])
+            # 候选不够时要把原因写进 short,坏源与没带键源分得开
+            # (OCR-2245-r2-4/5)
+            cand_reason = kt.get(f"{fam}_reason")
+            kerr = kt.get("key_source_errors") or []
+            if kerr:
+                cand_reason = (f"{cand_reason}"
+                               f"(坏源: {','.join(e['source'] for e in kerr)})")
         else:
+            cand_reason = None
             candidates = scan_candidate_ips(registry, fam)[:n_candidates]
         n_cand_classified = 0
         for key in candidates:
@@ -330,8 +339,9 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
         for cellname in ("few", "many"):
             got = len(cells[cellname])
             if got < n_hit:
+                tail = f";{cand_reason}" if cand_reason else ""
                 short[cellname] = (f"候选 {len(candidates)} 个用完,"
-                                   f"只凑到 {got}/{n_hit}")
+                                   f"只凑到 {got}/{n_hit}{tail}")
         fam_docs[fam] = {
             "miss": cells["miss"], "few": cells["few"], "many": cells["many"],
             "classified": {"random": n_random,
@@ -692,8 +702,9 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
                       f"都出现,用后面的({Path(rp).name})")
             merged[fam] = cells
         for fam, cells in doc.get("results", {}).items():
-            if "sample_meta" in cells:
-                meta[fam] = cells["sample_meta"]
+            # 与 merged 同步覆盖:后面的文件没带 short 就清空,不借前一份的
+            # 说明(OCR-2245-r2-3;混用 PR-A 旧结果时不把旧 n 贴错 short)
+            meta[fam] = cells.get("sample_meta") or {}
     lines = [
         "# 五族基线对照表(bench-family-baseline run 结果)", "",
         "| 族 | 格 | 档 | n | p50 ms | p90 ms | 主缺页/查 |"
@@ -704,7 +715,9 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
     for fam in sorted(merged):
         d = denom.get(fam)
         if d is None:
-            denom_cell = "无基线"
+            # 补齐三格:列数不齐的表在部分渲染器 / awk、pandas 读表时会错位
+            # (OCR-2245-r2-2)
+            denom_cell = "无基线|—|—"
         else:
             note = "(暂定)" if fam == "hash" else ""
             denom_cell = f"{d}{note}|{d / 100:.2f}|{d / 30:.2f}"
