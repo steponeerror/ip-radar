@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import array
+import json
 import struct
 import sys
 from pathlib import Path
@@ -58,6 +59,8 @@ def test_merge_dedups_and_records_extra(tmp_path: Path):
     assert stats["n_keys"] == 5
     assert stats["n_extra"] == 3
     assert stats["n_extra_digests"] == 2
+    assert stats["n_by_source"] == [3, 2, 3]
+    assert stats["extra_by_source"] == [0, 1, 2]
 
 
 def test_sparse_index_covers_every_page(tmp_path: Path):
@@ -106,6 +109,31 @@ def test_build_table_is_byte_identical_twice(tmp_path: Path):
     assert pk.content_digest(outs[0]) == pk.content_digest(outs[1])
 
 
+def test_build_table_meta_has_bloom_params_and_source_counts(
+        tmp_path: Path, monkeypatch):
+    """meta.json 的键集合钉子:布隆参数(bits_per_key 文件头不存,
+    建完复原不了)、逐源条数/例外数、sidecar_seconds 都得在
+    (评审 #2249 r1 P1-1 / P2-4 / P2-3)。"""
+    s1 = _write_sidecar(tmp_path / "s1.u64", [1, 2])
+    s2 = _write_sidecar(tmp_path / "s2.u64", [2, 3])
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="a", base=tmp_path / "a"),
+        pk.KeySource(name="b", base=tmp_path / "b")])
+    monkeypatch.setattr(pk, "ensure_sidecars",
+                        lambda sources, d: ([s1, s2], [7, 8], 0.5))
+    pk.build_table(tmp_path / "data", tmp_path / "out")
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text())
+    assert set(meta["bloom"]) == {"bits_per_key", "k", "nbits"}
+    assert meta["bloom"]["bits_per_key"] == 10.0 and meta["bloom"]["k"] == 5
+    assert meta["bloom"]["nbits"] > 0
+    assert set(meta["ebloom"]) == {"bits_per_key", "k", "nbits"}
+    assert meta["ebloom"]["bits_per_key"] == 10.0
+    assert meta["n_by_source"] == {"a": 2, "b": 2}
+    assert meta["extra_by_source"] == {"a": 0, "b": 1}
+    assert meta["sidecar_seconds"] == 0.5
+    assert "build_seconds" in meta and "content_digest" in meta
+
+
 def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
                                                    monkeypatch):
     from ipdb import _strkeys_negidx
@@ -125,14 +153,19 @@ def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
     monkeypatch.setattr(_strkeys_negidx, "side_path",
                         lambda base, epoch: side)
 
-    paths, epochs = pk.ensure_sidecars([src], tmp_path / "neg")
+    paths, epochs, sidecar_secs = pk.ensure_sidecars([src], tmp_path / "neg")
     assert calls["build"] == 0
-    assert paths == [side] and epochs == [3]
+    assert paths == [side] and epochs == [3] and sidecar_secs >= 0
 
-    # load 回 None(边车过期)→ 现做一次;纪元与路径取 build 的返回
+    # load 回 None(边车过期)→ 现做恰好一次;纪元与路径取 build 的返回
     monkeypatch.setattr(_strkeys_negidx, "load", lambda base: None)
-    monkeypatch.setattr(_strkeys_negidx, "build",
-                        lambda base, out_dir: {"epoch": 4, "n": 1})
-    paths, epochs = pk.ensure_sidecars([src], tmp_path / "neg")
-    assert calls["build"] == 0          # 上面 boom 已换桩,这里不再自增
-    assert epochs == [4] and paths == [side]
+    built = {"n": 0}
+
+    def fake_build(base, out_dir):
+        built["n"] += 1
+        return {"epoch": 4, "n": 1}
+
+    monkeypatch.setattr(_strkeys_negidx, "build", fake_build)
+    paths, epochs, sidecar_secs = pk.ensure_sidecars([src], tmp_path / "neg")
+    assert built["n"] == 1         # 恰好一次,不是「至少一次」(P2-5)
+    assert epochs == [4] and paths == [side] and sidecar_secs >= 0

@@ -16,11 +16,18 @@ build:对本地每个键库(``*.strkeys.lmdb``)先做(或复用)摘要边车
 - ``kbloom.bin``:全部出现过的摘要的布隆(``ipdb._bloom.Bloom``,逐键 add;
   T10 的 numpy 批量加法不借用——文件不相交是本批硬要求,任务书 §3);
 - ``ebloom.bin``:例外表里出现过的摘要的小布隆;
-- ``meta.json``:口径与读数(源名、纪元、条数、布隆参数、耗时、摘要)。
+- ``meta.json``:口径与读数(源名、纪元、逐源条数与例外数、布隆参数、
+  耗时、摘要)。
 
 只读数据目录;边车写进 ``--out`` 下的 ``negidx/``,不碰 ``backend/data``。
-内存 = 边车 mmap 级读取 + 小输出缓冲,不整表进内存(J6,任务书 §5)。
-本文件独立,不 import ``scripts/proto_merged.py``(并行票 T08–T12 在改它)。
+内存口径(实测,非设计稿 §5.2 的「mmap 级」):全部边车整份进内存
+(``load_sidecar`` 用 ``read_bytes``),峰值 ≈ Σ 边车字节 + 流式重读缓冲
++ 两个布隆;1000 源外推要压进 J6 预算得分块读边车 + fadvise,归 T23
+(评审 2026-12-31,#2249 r1)。耗时两个口径:``sidecar_seconds`` = 各源
+边车现做/复用耗时之和;``build_seconds`` = ``ensure_sidecars`` 之后到
+meta 落盘前的归并 + 索引 + 布隆 + 摘要。
+本文件独立,不 import ``scripts/proto_merged.py``(并行票 T08–T12 在改它;
+``_bounded_int`` 系照抄其同名助手)。
 """
 
 from __future__ import annotations
@@ -71,15 +78,17 @@ def collect_key_sources(data_dir: Path) -> list[KeySource]:
 
 
 def ensure_sidecars(sources: list[KeySource],
-                    sidecar_dir: Path) -> tuple[list[Path], list[int]]:
+                    sidecar_dir: Path) -> tuple[list[Path], list[int], float]:
     """每个键库取现役纪元边车(任务书 §4.2:load 非 None 复用,None 就
-    build);边车目录由 ``_strkeys_negidx.DIR_VAR`` 指到表目录下。"""
+    build);边车目录由 ``_strkeys_negidx.DIR_VAR`` 指到表目录下。
+    第三返回值 = 各源边车耗时之和(meta 的 ``sidecar_seconds``)。"""
     from ipdb import _strkeys_negidx
     from ipdb._sources import _lmdb
     sidecar_dir.mkdir(parents=True, exist_ok=True)
     os.environ[_strkeys_negidx.DIR_VAR] = str(sidecar_dir)
     paths: list[Path] = []
     epochs: list[int] = []
+    total_seconds = 0.0
     for src in sources:
         t0 = time.monotonic()
         reused = _strkeys_negidx.load(src.base) is not None
@@ -98,10 +107,11 @@ def ensure_sidecars(sources: list[KeySource],
             n = (p.stat().st_size - 16) // 8
             epochs.append(epoch)
             paths.append(p)
+        total_seconds += time.monotonic() - t0
         print(f"proto-keytable: sidecar {src.base.name} n={n} "
               f"seconds={time.monotonic() - t0:.1f} reused={1 if reused else 0}",
               flush=True)
-    return paths, epochs
+    return paths, epochs, total_seconds
 
 
 def load_sidecar(path: Path) -> np.ndarray:
@@ -119,20 +129,40 @@ def _flush(buf: list[bytes], f) -> None:
         buf.clear()
 
 
-def _write_sparse_index(out_dir: Path, name: str, n: int, digest_at) -> None:
-    """每 400 条一项的稀疏索引 + 末项哨兵(记录号 = n,摘要 0)。"""
+def _write_sparse_index(out_dir: Path, name: str, n: int,
+                        data_path: Path) -> None:
+    """每 400 条一项的稀疏索引 + 末项哨兵(记录号 = n,摘要 0);
+    摘要从 ``data_path`` 逐条 seek 读,整个索引只开一次文件。"""
     items = bytearray()
-    for i in range(0, n, SPARSE_EVERY):
-        items += struct.pack(IDX_FMT, digest_at(i), i)
+    with open(data_path, "rb") as f:
+        for i in range(0, n, SPARSE_EVERY):
+            f.seek(i * RECORD_SIZE)
+            digest = struct.unpack(">Q", f.read(8))[0]
+            items += struct.pack(IDX_FMT, digest, i)
     items += struct.pack(IDX_FMT, 0, n)
     (out_dir / name).write_bytes(bytes(items))
 
 
-def _sidecar_path_at(path: Path, rec: int) -> int:
-    """第 rec 条 10 字节记录的摘要(大端 u64)。"""
+def _iter_record_digests(path: Path):
+    """流式产出 10 字节记录文件里的摘要(按落盘序;extra.bin 按 (摘要,
+    源号) 升序,keys.bin 按摘要升序)。文件长是 RECORD_SIZE 的整倍数,
+    末段短读也是整倍数,记录不会跨块裂开。"""
+    rec = np.dtype([("d", ">u8"), ("s", ">u2")])
     with open(path, "rb") as f:
-        f.seek(rec * RECORD_SIZE)
-        return struct.unpack(">Q", f.read(8))[0]
+        while chunk := f.read(RECORD_SIZE * 65536):
+            for d in np.frombuffer(chunk, dtype=rec)["d"]:
+                yield int(d)
+
+
+def _count_unique_digests(path: Path) -> int:
+    """数升序记录文件里的不同摘要个数(流式,不攒集合)。"""
+    n = 0
+    prev = -1
+    for d in _iter_record_digests(path):
+        if d != prev:
+            n += 1
+            prev = d
+    return n
 
 
 def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
@@ -140,14 +170,18 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
     """归并去重(设计稿 §5.2):每源一个升序数组 + 游标,循环取当前最小
     摘要,``np.searchsorted`` 一次切出该源的整个同摘要游程(任务书 §4.2,
     不逐键进 Python 堆);同摘要取最小源号为首源号,其余进例外表。
-    逐条流式写 keys.bin / extra.bin,不攒整表;键布隆在落盘后按
-    n_keys 定尺、从 keys.bin 重读摘要逐键 add(布隆尺寸要去重后条数)。"""
+    逐条流式写 keys.bin / extra.bin,不攒整表;两个布隆都在落盘后按条数
+    定尺、流式重读记录文件逐键 add(布隆尺寸要去重后条数;例外摘要
+    不攒集合——例外比例没读数,集合是外推内存里最没底的一项,
+    评审 #2249 r1 P2-2)。返回里带逐源条数/例外数与两个布隆的
+    (bits_per_key, k, nbits),供 build_table 写进 meta(布隆文件头
+    只存 k / nbits,bits_per_key 建完复原不了)。"""
     arrays = [load_sidecar(p) for p in sidecars]
     cursors = [0] * len(arrays)
     out_dir.mkdir(parents=True, exist_ok=True)
     kb_buf: list[bytes] = []
     eb_buf: list[bytes] = []
-    extra_digests: set[int] = set()
+    extra_by_source = [0] * len(arrays)
     n_keys = 0
     n_extra = 0
     with open(out_dir / "keys.bin", "wb") as kf, \
@@ -168,7 +202,7 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
                 end = int(np.searchsorted(arr[c:], digest, side="right")) + c
                 if s != first:
                     eb_buf.append(struct.pack(RECORD_FMT, digest, s))
-                    extra_digests.add(digest)
+                    extra_by_source[s] += 1
                     n_extra += 1
                 cursors[s] = end
             if len(kb_buf) >= 65536:
@@ -178,22 +212,27 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
         _flush(kb_buf, kf)
         _flush(eb_buf, ef)
     kbloom = _make_bloom(n_keys, bits_per_key)
-    rec = np.dtype([("d", ">u8"), ("s", ">u2")])
-    with open(out_dir / "keys.bin", "rb") as f:
-        while chunk := f.read(RECORD_SIZE * 65536):
-            for d in np.frombuffer(chunk, dtype=rec)["d"]:
-                kbloom.add(int(d))
-    ebloom = _make_bloom(max(len(extra_digests), 1), 10.0)
-    for d in extra_digests:
+    for d in _iter_record_digests(out_dir / "keys.bin"):
+        kbloom.add(d)
+    # 例外布隆固定 10.0 位/键:任务书 §4.2 的规格本身,不是归并参数
+    n_extra_digests = _count_unique_digests(out_dir / "extra.bin")
+    ebloom = _make_bloom(max(n_extra_digests, 1), 10.0)
+    for d in _iter_record_digests(out_dir / "extra.bin"):
         ebloom.add(d)
     (out_dir / "kbloom.bin").write_bytes(kbloom.to_bytes())
     (out_dir / "ebloom.bin").write_bytes(ebloom.to_bytes())
     _write_sparse_index(out_dir, "sparse.idx", n_keys,
-                        lambda i: _sidecar_path_at(out_dir / "keys.bin", i))
+                        out_dir / "keys.bin")
     _write_sparse_index(out_dir, "eidx", n_extra,
-                        lambda i: _sidecar_path_at(out_dir / "extra.bin", i))
+                        out_dir / "extra.bin")
     return {"n_keys": n_keys, "n_extra": n_extra,
-            "n_extra_digests": len(extra_digests)}
+            "n_extra_digests": n_extra_digests,
+            "n_by_source": [int(a.size) for a in arrays],
+            "extra_by_source": extra_by_source,
+            "kbloom": {"bits_per_key": bits_per_key,
+                       "k": kbloom.k, "nbits": kbloom.nbits},
+            "ebloom": {"bits_per_key": 10.0,
+                       "k": ebloom.k, "nbits": ebloom.nbits}}
 
 
 def _make_bloom(n: int, bits_per_key: float):
@@ -210,8 +249,13 @@ def content_digest(out_dir: Path) -> str:
     ``"<文件名>:<hex>\\n"`` 再 sha256;meta.json 不算。"""
     h = hashlib.sha256()
     for name in sorted(_DATA_FILES):
-        fh = hashlib.sha256((out_dir / name).read_bytes()).hexdigest()
-        h.update(f"{name}:{fh}\n".encode("utf-8"))
+        # 分块读(1 MB),不整文件进内存——外推 1.11 亿键时 keys.bin
+        # 约 1 GB;分块喂 sha256 输出不变(评审 #2249 r1 P2-2)
+        fh = hashlib.sha256()
+        with open(out_dir / name, "rb") as f:
+            while chunk := f.read(1 << 20):
+                fh.update(chunk)
+        h.update(f"{name}:{fh.hexdigest()}\n".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -226,7 +270,8 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
     if not sources:
         raise RuntimeError(f"{data_dir}: 没有键库(*.strkeys.lmdb)")
     names = [s.name for s in sources]
-    sidecars, epochs = ensure_sidecars(sources, out_dir / "negidx")
+    sidecars, epochs, sidecar_seconds = ensure_sidecars(
+        sources, out_dir / "negidx")
     t0 = time.monotonic()
     stats = merge_sidecars(sidecars, names, out_dir, bits_per_key)
     seconds = time.monotonic() - t0
@@ -241,9 +286,14 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
         "n_keys": stats["n_keys"],
         "n_extra": stats["n_extra"],
         "n_extra_digests": stats["n_extra_digests"],
+        "n_by_source": dict(zip(names, stats["n_by_source"])),
+        "extra_by_source": dict(zip(names, stats["extra_by_source"])),
+        "bloom": stats["kbloom"],
+        "ebloom": stats["ebloom"],
         "sparse_every": SPARSE_EVERY,
         "byte_order": sys.byteorder,
         "sidecar_bytes": sidecar_bytes,
+        "sidecar_seconds": round(sidecar_seconds, 3),
         "build_seconds": round(seconds, 3),
         "content_digest": digest,
     }
@@ -271,9 +321,31 @@ def cmd_inspect(args) -> None:
     meta = json.loads((table / "meta.json").read_text())
     for k, v in meta.items():
         print(f"{k}: {v}")
+    n_by = meta.get("n_by_source", {})
+    e_by = meta.get("extra_by_source", {})
+    for name in meta.get("names", []):
+        print(f"source {name}: n={n_by.get(name)} extra={e_by.get(name)}")
     for name in _DATA_FILES:
         p = table / name
         print(f"{name}: {p.stat().st_size if p.exists() else 'missing'}")
+
+
+def _bounded_int(lo: int):
+    """argparse type:拒绝小于 lo 的整数(照抄 proto_merged 同名助手,
+    本文件不 import 它)。"""
+    def parse(v: str) -> int:
+        n = int(v)
+        if n < lo:
+            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        return n
+    return parse
+
+
+def _positive_float(v: str) -> float:
+    f = float(v)
+    if f <= 0:
+        raise argparse.ArgumentTypeError("must be > 0")
+    return f
 
 
 def main(argv=None) -> None:
@@ -282,8 +354,8 @@ def main(argv=None) -> None:
     ps = sub.add_parser("build", help="键表建表(边车归并去重,只量不改)")
     ps.add_argument("--data-dir", required=True, help="数据目录(含各键库)")
     ps.add_argument("--out", required=True, help="表目录(边车写其下 negidx/)")
-    ps.add_argument("--limit-sources", type=int, default=None)
-    ps.add_argument("--bits-per-key", type=float, default=10.0)
+    ps.add_argument("--limit-sources", type=_bounded_int(1), default=None)
+    ps.add_argument("--bits-per-key", type=_positive_float, default=10.0)
     ps.set_defaults(fn=cmd_build)
     pi = sub.add_parser("inspect", help="打印表目录 meta 与各数据文件字节数")
     pi.add_argument("--table", required=True)

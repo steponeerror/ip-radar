@@ -147,8 +147,8 @@
 - `probe-egress.sh` — 出口探测
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
 - `proto_keytable.py` — 键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆)
-- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221)
 - `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成 1000 源记录流并数段轴点数)
+- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221)
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
 - `rebuild_log_export.py` — 重建日志导出(#2220,只量不改;每源三段秒数、逐日分桶、J8 线对照)
