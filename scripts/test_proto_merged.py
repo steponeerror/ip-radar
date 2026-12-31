@@ -667,6 +667,70 @@ def test_members_table_matches_brute_force(tmp_path, monkeypatch):
         - {seg for seg, _ in pairs_seen})
 
 
+def test_members_scan_matches_pair_lexsort_reference(tmp_path):
+    """扫段式成员表(T19 #2259)与独立暴力参照逐字节相同:参照不用产线
+    代码,自己按「物化 (段, 源) 对再排序」的旧口径用 bisect 收集——夹具
+    含 bits=1 两桶、跨桶延续、桶尾真终点、下一桶同点开始、同源重叠、密集源。"""
+    import bisect
+
+    rng = np.random.default_rng(19)
+    sources = [_src("d0", [(100, 2**31 + 5000)]), _src("d1", [(0, 2**32 - 1)])]
+    for i, name in enumerate(("s0", "s1", "s2")):
+        st = np.sort(rng.integers(0, 2**31 - 10, size=700)).astype(np.uint32)
+        en = st + rng.integers(1, 40_000, size=700).astype(np.uint32)
+        pairs = list(zip(st.tolist(), en.tolist()))
+        if i == 1:
+            # 桶尾真终点 + 跨桶延续 + 下一桶同点开始 + 同源重叠记录
+            pairs += [(2**31 - 4, 2**31 + 3), (2**31, 2**31 + 9),
+                      (pairs[0][0], pairs[0][1] + 5)]
+        sources.append(_src(name, pairs))
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    stats, _ = proto_merged.build_table(bdir, out, {"d0", "d1"}, n_buckets_bits=1)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    dense_ids = {i for i, s in enumerate(sources) if s.name.startswith("d")}
+    pairs_seen = set()
+    for si, s in enumerate(sources):
+        if si in dense_ids:
+            continue
+        for st, en in zip(s.st.tolist(), s.en.tolist()):
+            lo = bisect.bisect_right(starts, st) - 1
+            hi = bisect.bisect_right(starts, en) - 1
+            pairs_seen.update((seg, si) for seg in range(lo, hi + 1))
+    by_seg = {}
+    for seg, si in pairs_seen:
+        by_seg.setdefault(seg, []).append(si)
+    tseg_ref = sorted(by_seg)
+    members_ref, toff_ref = [], []
+    for seg in tseg_ref:
+        toff_ref.append(len(members_ref))
+        members_ref.extend(sorted(by_seg[seg]))
+    toff_ref.append(len(members_ref))
+    assert np.asarray(members_ref, dtype="<u2").tobytes() == \
+        (out / "members.u16").read_bytes()
+    assert np.asarray(tseg_ref, dtype="<u4").tobytes() == \
+        (out / "tseg.u32").read_bytes()
+    assert np.asarray(toff_ref, dtype="<u4").tobytes() == \
+        (out / "toff.u32").read_bytes()
+    assert stats.n_tseg == len(tseg_ref) and stats.n_members == len(members_ref)
+
+
+def test_members_scan_handles_bucket_tail(tmp_path):
+    """记录恰在桶尾结束、下一桶同点开始:成员不漏不多(T19;P1-1 语义,
+    手算期望值钉死)。s0 桶尾裁边后真终点 2**31 由桶 1 的裁后记录补回轴点;
+    s0 覆盖段 0、1(桶 1 裁片 2**31..2**31),s1 覆盖段 1、2。"""
+    sources = [_src("s0", [(2**31 - 4, 2**31)]), _src("s1", [(2**31, 2**31 + 5)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    stats, _ = proto_merged.build_table(bdir, out, set(), n_buckets_bits=1)
+    assert np.fromfile(out / "starts.u32", dtype="<u4").tolist() == [
+        2**31 - 4, 2**31, 2**31 + 1, 2**31 + 6]
+    assert np.fromfile(out / "members.u16", dtype="<u2").tolist() == [0, 0, 1, 1]
+    assert np.fromfile(out / "tseg.u32", dtype="<u4").tolist() == [0, 1, 2]
+    assert np.fromfile(out / "toff.u32", dtype="<u4").tolist() == [0, 1, 3, 4]
+    assert stats.n_tseg == 3 and stats.n_members == 4
+
+
 def test_bloom_add_many_equals_pure_add_and_has_no_false_negative(tmp_path):
     from ipdb import _bloom
 
