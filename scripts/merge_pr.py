@@ -146,7 +146,7 @@ def _latest_runs(rollup: list[dict]) -> list[dict]:
     return passthrough + picked
 
 
-def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], list[str]]:
+def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], list[str], bool]:
     """归一化后的逐条分类(#1383 抽出,decide 与 BLOCKED 点名共用):
     返回 (未完成, 未过, 只有被取消的旧运行, 是否见过持门条目)。
     gating_seen(#2263 r5 P3-3):只要出现任何非豁免的 CheckRun /
