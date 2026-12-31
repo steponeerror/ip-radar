@@ -584,3 +584,21 @@ def test_cli_build_on_small_fixture_writes_only_out_dir(tmp_path, capsys):
         "build", "--buckets", str(bdir), "--out", str(out),
         "--dense-names", "a", "--bucket-bits", "2"])
     assert rc2 == 2
+
+
+def test_build_last_bucket_wrap_still_dropped_and_bits_bounds(tmp_path, capsys):
+    # bits=1 的末桶(2^32 是桶终点 + 1)照旧丢回绕;--bucket-bits 上界 10(OCR-2248-1)
+    sources = [_src("s0", [(2**31, 2**32 - 1)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 0
+    got = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    assert got == [2**31]  # en+1 = 2^32 回绕,不进轴
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "build", "--buckets", str(bdir), "--out", str(tmp_path / "o2"),
+            "--bucket-bits", "11", "--dense-names", ""])
+    assert ei.value.code == 2

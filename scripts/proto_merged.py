@@ -394,14 +394,14 @@ def write_sparse_idx(starts_path, sparse_path, every: int) -> int:
     return n_items
 
 
-def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
+def build_table(bucket_dir, out_dir, dense_names, max_dense: int = 16,
                 n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
     """第 2 遍上半(设计稿 §5.1):逐桶排序、事件去重算段轴,顺序追加写
     starts.u32 与 enrich.u8,再写 sparse.idx。返回(统计, 稀疏索引项数);
     不写成员表与 meta.json。
     """
     names = load_names(bucket_dir)
-    dense_want = set(dense_base_names)
+    dense_want = set(dense_names)
     # base 或 name 二者匹配其一:副本按 name 点名(T12 copy1000-b 传 ≤16 个
     # 后缀名),基源按 base 点名;回退判定只数进位图的来源数
     dense_idx = sorted(
@@ -553,12 +553,13 @@ def cmd_build(args) -> int:
     return 0
 
 
-def _bounded_int(lo: int):
-    """argparse type:拒绝小于 lo 的整数(下界由调用点给)。"""
+def _bounded_int(lo: int, hi: int | None = None):
+    """argparse type:[lo, hi] 内的整数(上界可选,由调用点给)。"""
     def parse(v: str) -> int:
         n = int(v)
-        if n < lo:
-            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        if n < lo or (hi is not None and n > hi):
+            raise argparse.ArgumentTypeError(
+                f"must be in [{lo}, {hi}]" if hi is not None else f"must be >= {lo}")
         return n
     return parse
 
@@ -606,12 +607,13 @@ def main(argv=None) -> int:
     pd.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
     pd.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
     pd.add_argument("--dense-names", default=",".join(_DENSE_DEFAULT_NAMES),
-                    help="逗号分隔的密集源基名名单(缺省 = 设计稿 §3.1 的八个)")
+                    help="逗号分隔的密集源名单(匹配 names.json 的 base 或 name;"
+                         "缺省 = 设计稿 §3.1 的八个)")
     pd.add_argument("--max-dense", type=_bounded_int(1), default=16,
                     help="位宽上限;超过打 fallback=1 回退全稀疏")
-    pd.add_argument("--bucket-bits", type=_bounded_int(1), default=8,
-                    help="桶目录的桶位宽(须与 bucket --buckets 一致;桶文件号"
-                         "超出位宽退 2,位宽给大了无法检测)")
+    pd.add_argument("--bucket-bits", type=_bounded_int(0, 10), default=8,
+                    help="桶目录的桶位宽(0–10 对应 1–1024 个桶,须与 "
+                         "bucket --buckets 一致;桶文件号超出位宽退 2)")
     pd.set_defaults(fn=cmd_build)
 
     args = p.parse_args(argv)
