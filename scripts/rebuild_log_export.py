@@ -40,7 +40,7 @@ import json
 import os
 import sys
 from collections import defaultdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 SCHEMA = "rebuild-log-export-v1"
 J8_LIMIT_S = 43200.0
@@ -288,7 +288,9 @@ def main(argv=None) -> int:
         v = getattr(args, flag)
         if v is not None:
             try:
-                date.fromisoformat(v)
+                # 严格 %Y-%m-%d:fromisoformat 在 3.11+ 还收 20261231 / 2026-W01-1,
+                # 而 summarize 拿原始字符串和 %Y-%m-%d 比字典序,必须挡掉(OCR-2238-r2-1)
+                datetime.strptime(v, "%Y-%m-%d")
             except ValueError:
                 print(f"rebuild-log-export: --{flag} 要 YYYY-MM-DD,得到 {v!r}",
                       file=sys.stderr)

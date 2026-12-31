@@ -149,10 +149,13 @@ def test_bad_tz_exits_2_and_negative_offset_buckets(tmp_path):
 
 def test_bad_since_exits_2(tmp_path):
     log = _write_log(tmp_path, [])
-    with pytest.raises(SystemExit) as ei:
-        rle.main(["summary", "--log", log, "--tz", "UTC",
-                  "--since", "2026/12/01", "--out", str(tmp_path / "o.json")])
-    assert ei.value.code == 2
+    out = tmp_path / "o.json"
+    for bad in ("2026/12/01", "20261231", "2026-W01-1"):
+        # 严格 %Y-%m-%d:紧凑式 / 周日期不许静默穿透去和 %Y-%m-%d 字符串比字典序
+        with pytest.raises(SystemExit) as ei:
+            rle.main(["summary", "--log", log, "--tz", "UTC",
+                      "--since", bad, "--out", str(out)])
+        assert ei.value.code == 2
 
 
 def test_stdout_ratio_is_per_lane_and_matches_json(tmp_path, capsys):
