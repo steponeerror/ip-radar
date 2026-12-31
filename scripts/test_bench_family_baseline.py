@@ -424,6 +424,11 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
         filename = "fake"
         _lmdb_base = Path("/fake")
         flat_array = ("v4",)
+        # FlatReader 解映射在 drop 前(OCR-2245-r5-1):close 记进 events
+        class _flat4:
+            @staticmethod
+            def close():
+                events.append("flatclose")
         def load(self):
             loads.append(self.filename)
     monkeypatch.setattr(reg, "enabled_sources",
@@ -442,10 +447,12 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     # 解 env 映射(OCR-2240-1,否则 DONTNEED 逐不掉已映射热页)
     drops = [i for i, e in enumerate(events) if e == "drop"]
     assert len(drops) == 7
-    assert all(events[i - 1] == "close" for i in drops)
-    # 每样本 close → drop → 重开三个现役 env 目录(去重后;meta 页不进
-    # 计时窗,OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页冷读算进 wall)
-    assert events == ["close", "drop", "open", "open", "open"] * 7
+    assert all(events[i - 1] == "flatclose" and events[i - 2] == "close"
+                   for i in drops)
+    # 每样本 close → flatclose → drop → 重开三个现役 env 目录(去重后;
+    # meta 页不进计时窗,OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页
+    # 冷读算进 wall)
+    assert events == ["close", "flatclose", "drop", "open", "open", "open"] * 7
     # 清页缓存清单 = data.mdb ×2 + 扁平派生件(OCR-2245-r4-1)
     assert sorted(dropped[0]) == ["/fake/a/a.mdb", "/fake/b/b.mdb",
                                   "/fake/flat/flat.bin"]

@@ -313,7 +313,7 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
 
 
 def _cold_tier(registry, keys: list[str], paths, *,
-               warm_first: bool, refresh=None) -> dict:
+               warm_first: bool, refresh=None, release_flat=None) -> dict:
     """清缓存档的公共体(first-touch 与 PR-B 的 cache 共用;cache 先
     保温再清,warm_first=True)。每个样本查之前 _drop_page_cache;
     每 25 个样本抽 1 个在清完之后量一次常驻比例(≤0.5 才算有效,
@@ -323,7 +323,8 @@ def _cold_tier(registry, keys: list[str], paths, *,
     每次清页缓存前先 close_read_envs(OCR-2240-1,同
     bench_query_speed._run_cold_round 的冷态口径):load_db 挂着的只读
     LMDB env 一直 mmap 着,不先解映射 fadvise DONTNEED 逐不掉热页,
-    first-touch 会量成「热页零缺页」。
+    first-touch 会量成「热页零缺页」;FlatReader 的 mmap 同理
+    (release_flat,OCR-2245-r5-1),解映射后重建开销落在查里 = 冷读语义。
 
     关掉之后不能让重开落在计时窗里(OCR-2240-r2-1):lookup 内部的
     open_env_read 复活路径会冷读全部现役库的 meta 页,每样本一次都算
@@ -334,9 +335,13 @@ def _cold_tier(registry, keys: list[str], paths, *,
     if warm_first:
         from ipdb import _warm
         _l.close_read_envs()
+        if release_flat is not None:
+            release_flat()
         bqs._drop_page_cache(paths)
         _warm.warm_files(paths)
         _l.close_read_envs()
+        if release_flat is not None:
+            release_flat()
         bqs._drop_page_cache(paths)
     wall: list[int] = []
     majflts: list[int] = []
@@ -344,6 +349,8 @@ def _cold_tier(registry, keys: list[str], paths, *,
     ratios: list[float] = []
     for i, key in enumerate(keys):
         _l.close_read_envs()
+        if release_flat is not None:
+            release_flat()
         bqs._drop_page_cache(paths)
         if i % 25 == 0:
             rs = bqs._resident_stats(paths)
@@ -439,6 +446,15 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
     refresh = lambda: [s.load() for s in registry.enabled_sources()
                        if getattr(s, "_lmdb_base", None) is not None]
+
+    def release_flat():
+        # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页
+        # (OCR-2245-r5-1);load() 会重建 _flat4
+        for s in registry.enabled_sources():
+            flat = getattr(s, "_flat4", None)
+            if flat is not None:
+                flat.close()
+                s._flat4 = None
     results: dict[str, dict] = {}
     for fam in fam_list:
         cells_doc = fam_all[fam]
@@ -458,10 +474,10 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                     st = _hot_tier(registry, keys, seed)
                 elif tier == "cache":
                     st = _cold_tier(registry, keys, paths, warm_first=True,
-                                    refresh=refresh)
+                                    refresh=refresh, release_flat=release_flat)
                 else:
                     st = _cold_tier(registry, keys, paths, warm_first=False,
-                                    refresh=refresh)
+                                    refresh=refresh, release_flat=release_flat)
                 results[fam][cell][tier] = st
                 print(f"bench-family-baseline: run {fam} {cell} {tier} "
                       f"n={st['n']} p50={st['p50_ms']}ms "
