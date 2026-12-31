@@ -235,7 +235,8 @@ def test_decide_codeql_in_progress_not_gating(capsys: pytest.CaptureFixture[str]
 
 def test_decide_codeql_all_cancelled_not_gating(capsys: pytest.CaptureFixture[str]) -> None:
     """(#2263 r4 P2-1)CodeQL 整组被取消(手动取消 / 超时)不拦合并,
-    只明写放行——OCR-2264-1 的 CANCELLED 形态。"""
+    只明写放行——OCR-2264 r3 的 -1 条 CANCELLED 形态(r4 起 -1 已改指
+    fork 条,轮次不写明会指错,评审 r4 P3-2)。"""
     pr = _cancel_dedup_pr([
         _check_run("codeql (python)", conclusion="CANCELLED",
                    workflow_name="CodeQL (weekly, non-gating)"),
@@ -270,13 +271,43 @@ def test_decide_other_workflow_failure_still_fails() -> None:
 
 
 def test_decide_codeql_success_ok() -> None:
-    """(#2263)CodeQL 绿灯正常计过,可合(豁免只对红生效)。"""
+    """(#2263)CodeQL 绿灯可合;持门 CI 条目在场(豁免盖整条状态,
+    不只对红生效——评审 r4 P3-2 订正;单独一条 CodeQL 条目的 rollup
+    属「只剩不持门条目」,见下一条用例)。"""
     pr = _cancel_dedup_pr([
         _check_run("codeql (python)", conclusion="SUCCESS",
                    workflow_name="CodeQL (weekly, non-gating)"),
+        _check_run("frontend", conclusion="SUCCESS", workflow_name="CI"),
     ])
     cat, reason = merge_pr.decide(pr)
     assert cat == "ok", reason
+
+
+def test_decide_codeql_self_built_check_run_not_gating(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """(#2263 r5 P2-1)Code scanning 自建的检查 workflowName 为空,
+    按检查名豁免:FAILURE 仍判可合且输出含「忽略」。
+    (主会话读数:PR 头 rollup {"name":"CodeQL","workflowName":""}。)"""
+    pr = _cancel_dedup_pr([
+        _check_run("CodeQL", conclusion="FAILURE", workflow_name=None),
+        _check_run("frontend", conclusion="SUCCESS", workflow_name="CI"),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "ok", reason
+    out = capsys.readouterr().out
+    assert "忽略" in out and "CodeQL" in out, out
+
+
+def test_decide_only_non_gating_entries_not_ready() -> None:
+    """(#2263 r5 P3-3)rollup 非空但全是豁免条目(CodeQL check run 先于
+    CI 登记的窗口)→ fail「只剩不持门条目,持门检查未就绪」,不拿
+    「没有红」当可合。"""
+    pr = _cancel_dedup_pr([
+        _check_run("CodeQL", conclusion="SUCCESS", workflow_name=None),
+    ])
+    cat, reason = merge_pr.decide(pr)
+    assert cat == "fail", reason
+    assert "只剩不持门条目" in reason and "持门检查未就绪" in reason, reason
 
 
 def test_decide_group_latest_failure_wins() -> None:

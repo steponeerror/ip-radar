@@ -1,5 +1,5 @@
 # CodeQL 静态扫描(工单 #2263;背景 Strix CI 专题裁决 2026-12-31 Q8)。
-# 红了显示红(analyze 步不吞错;init 步吞错,由 analyze 红与结论步兑);合并不挡——scripts/merge_pr.py 按
+# 红了显示红(analyze 步不吞错;init 步吞错,由 analyze 红与结论步兜);合并不挡——scripts/merge_pr.py 按
 # 工作流身份豁免本工作流(所有者裁决 2026-12-31 Q8 + 2027-01-01 B),
 # 分支保护层它也不是必需检查;结果只进 Code scanning。末尾结论步在各腿
 # (PR / 定时 / 手动)上把「init 没跑成」判红(有问题 / 没跑成在 Actions 页面红)。
@@ -11,6 +11,8 @@
 # Python 是解释型,init 后无需 autobuild 编译步,直接 analyze。
 # 取舍:扫描前不装依赖(无 npm ci / pip install),TS 类型信息与 Python 导入
 # 解析都会打折,告警会比装了依赖的少——「0 告警」不等于「没问题」。
+# 取舍:fork PR 上 security-events: write 令牌降级,analyze 可能红、
+# 红了被豁免不挡合并,结果进不了 Code scanning(OCR-2264 r4,候选清单)。
 name: CodeQL (weekly, non-gating)
 
 on:
@@ -54,7 +56,8 @@ jobs:
           persist-credentials: false
 
       # init 吞错照 audit.yml:免得 bundle 下载抖动把整个 run 打成
-      # startup 级灰;扫描没跑成由结论步(定时 / 手动)与 analyze 红本身(PR)兜住。
+      # startup 级灰;扫描没跑成由 analyze 红本身与结论步兜住(PR 腿也跑结论步,
+      # 见下)。
       - uses: github/codeql-action/init@v3
         id: init
         continue-on-error: true

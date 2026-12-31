@@ -14,7 +14,8 @@ _check_classifications 打印,不是纯函数):
   OPEN → 拒;只有 OPEN 继续;
 - 结论走白名单 {SUCCESS, SKIPPED, NEUTRAL}(SKIPPED 空等教训 #1322/#1324);
   白名单外一律败(含 STARTUP_FAILURE / ACTION_REQUIRED),唯 `NON_GATING_WORKFLOWS`
-  里的不持门工作流(#2263,CodeQL)整条豁免——未完成 / 被取消 / 白名单外结论
+  里的不持门工作流(#2263,CodeQL)与 Code scanning 自建的 `NON_GATING_CHECK_RUNS`
+  检查(r5 P2-1)整条豁免——未完成 / 被取消 / 白名单外结论
   都只打印不计入,其余工作流照旧;rollup 条目先归一化
   (二审 P2-3):CheckRun 看 status / conclusion,StatusContext(字段是
   context / state)看 state——SUCCESS 算过,PENDING / EXPECTED 算未完成,
@@ -94,6 +95,11 @@ CONFLICT_STATES = {"CONFLICTING", "DIRTY"}
 # 只有这一条;其余工作流失败照旧拒合。
 NON_GATING_WORKFLOWS = {"CodeQL (weekly, non-gating)"}
 
+# 同一豁免的第二条名单(按检查名;#2263 r5 P2-1):Code scanning 在 PR 上
+# 自建的检查(有新告警时红)不是工作流的 job,workflowName 为空 / None,
+# 没有工作流身份可查,只能按名字豁免。
+NON_GATING_CHECK_RUNS = {"CodeQL"}
+
 # decide() 返回类别(P2-4:main 按类别分发,不按中文原因字符串 startswith)
 CAT_OK = "ok"
 CAT_CONFLICT = "conflict"
@@ -142,10 +148,14 @@ def _latest_runs(rollup: list[dict]) -> list[dict]:
 
 def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], list[str]]:
     """归一化后的逐条分类(#1383 抽出,decide 与 BLOCKED 点名共用):
-    返回 (未完成, 未过, 只有被取消的旧运行) 三个检查名列表。"""
+    返回 (未完成, 未过, 只有被取消的旧运行, 是否见过持门条目)。
+    gating_seen(#2263 r5 P3-3):只要出现任何非豁免的 CheckRun /
+    StatusContext 条目即为真——decide 用它把「rollup 非空但只剩不持门
+    条目」判成持门检查未就绪,而不是「可合」。"""
     incomplete: list[str] = []
     bad: list[str] = []
     only_cancelled: list[str] = []
+    gating_seen = False
     # 二审 P2-3:归一化 CheckRun / StatusContext 两种形态——StatusContext
     # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
     # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
@@ -154,6 +164,7 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
     for c in _latest_runs(rollup):
         name = c.get("name") or c.get("context") or "?"
         if c.get("context") is not None:
+            gating_seen = True
             st = c.get("state")
             if st == "SUCCESS":
                 continue
@@ -162,13 +173,17 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
             else:
                 bad.append(name)
             continue
-        # #2263 r4(P2-1,裁决 B「真不持门」):豁免按工作流身份盖整条——
-        # 未完成(IN_PROGRESS 等)与被取消同样不挡合并,不只豁免红;
-        # 明写 status / conclusion 放行,证据不静默。
-        if c.get("workflowName") in NON_GATING_WORKFLOWS:
-            print(f"忽略了 {c.get('workflowName')}(不持门):{name} "
+        # #2263 r4(P2-1,裁决 B「真不持门」):豁免盖整条——未完成
+        # (IN_PROGRESS 等)与被取消同样不挡合并,不只豁免红;明写
+        # status / conclusion 放行,证据不静默。r5 P2-1:Code scanning
+        # 自建的 CodeQL 检查(无工作流身份,workflowName 空 / None)按
+        # 检查名走同一豁免。
+        if (c.get("workflowName") in NON_GATING_WORKFLOWS
+                or (not c.get("workflowName") and name in NON_GATING_CHECK_RUNS)):
+            print(f"忽略了 {c.get('workflowName') or name}(不持门):{name} "
                   f"status={c.get('status')} conclusion={c.get('conclusion')}")
             continue
+        gating_seen = True
         if c.get("status") != "COMPLETED":
             incomplete.append(name)
             continue
@@ -179,7 +194,7 @@ def _check_classifications(rollup: list[dict]) -> tuple[list[str], list[str], li
             continue
         if c.get("conclusion") not in GOOD_CONCLUSIONS:
             bad.append(name)
-    return incomplete, bad, only_cancelled
+    return incomplete, bad, only_cancelled, gating_seen
 
 
 def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
@@ -214,7 +229,7 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
         # #1383:BLOCKED 的真实形态多半是「分支落后 + 分支头检查红在旧代码
         # 上」,光说「不在可合集合」得让人自己想明白;先分类 rollup 拿没过
         # 的检查名,再按落后与否分三支。
-        _, bad, only_cancelled = _check_classifications(pr.get("statusCheckRollup") or [])
+        _, bad, only_cancelled, _ = _check_classifications(pr.get("statusCheckRollup") or [])
         if behind is True:
             # 评审回修 P2-1(2026-12-18):只有真有没过的检查(红多半在旧
             # 代码上)才值得白并一次 master;全绿 BLOCKED 多半是缺必需评审,
@@ -242,7 +257,7 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
     # 的字段是 context / state,没有 name / status / conclusion,旧写法对它
     # 恒取 name="?" 且 status 恒缺,一个通过的提交状态检查会永久挡住合并。
     # #1383:分类循环抽到 _check_classifications(BLOCKED 点名复用),这里只调它。
-    incomplete, bad, only_cancelled = _check_classifications(rollup)
+    incomplete, bad, only_cancelled, gating_seen = _check_classifications(rollup)
     if incomplete:
         return CAT_FAIL, "检查未完成:" + ", ".join(incomplete)
     if only_cancelled:
@@ -250,6 +265,10 @@ def decide(pr: dict, behind: bool | None = None) -> tuple[str, str]:
                           + "(只有被取消的旧运行,等新结果或手动重跑)")
     if bad:
         return CAT_FAIL, "检查未过:" + ", ".join(bad)
+    # #2263 r5(P3-3):豁免之后若没有任何持门条目(CodeQL 的 check run
+    # 先于 CI 登记的几秒窗口),不能拿「没有红」当「可合」——无证据即无话。
+    if not gating_seen:
+        return CAT_FAIL, "只剩不持门条目,持门检查未就绪"
     return CAT_OK, "可合"
 
 
