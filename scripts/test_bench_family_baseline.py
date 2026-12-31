@@ -484,6 +484,60 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
 
 # ── 9. 样本保鲜:纪元对不上退 2;带 --allow-epoch-drift 照跑 ──────
 
+def test_refresh_reaches_v6_even_when_v4_ptr_missing(tmp_path, monkeypatch):
+    """OCR-2240-r7-1:refresh 的 v6 判定独立于 v4 分支——v4 ptr 缺失
+    (epoch None)时置空 v4 槽但不跳过 v6;v6-only 源(v4 缺 ≠ v6 缺,
+    load() 契约)不重开 v6 env 的话,ipv6 冷档重开开销落回计时窗。"""
+    reg, _ = _mk_run_reg()
+    events = []
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    from ipdb._sources import _lmdb as _lmdb_mod
+    monkeypatch.setattr(_lmdb_mod, "close_read_envs",
+                        lambda: events.append("close") or 0)
+    monkeypatch.setattr(_lmdb_mod, "open_env_read",
+                        lambda p: events.append("open"))
+    monkeypatch.setattr(fb.bqs, "_drop_page_cache", lambda paths: 2)
+    monkeypatch.setattr(fb.bqs, "_resident_stats",
+                        lambda paths: {"resident_ratio": 0.1})
+    monkeypatch.setattr(fb.bqs, "_io_snapshot",
+                        lambda: {"majflt": 0, "minflt": 0,
+                                 "rchar": None, "read_bytes": None})
+
+    class _V6OnlySrc:
+        name = "fake"
+        filename = "fake"
+        _lmdb_base = Path("/fake/v4")
+        _lmdb6_base = Path("/fake/v6")
+        flat_array = ()
+
+        def load(self):
+            events.append("load")
+
+        def _set_reader4(self, env, disjoint):
+            events.append("slot4")
+
+        def _set_reader6(self, env, disjoint):
+            events.append("slot6")
+
+    # v4 ptr 缺失(epoch None)、v6 ptr 在场(1)——分路径假 read_ptr
+    monkeypatch.setattr(_lmdb_mod, "read_ptr",
+                        lambda base: None if str(base).endswith("v4") else 1)
+    monkeypatch.setattr(_lmdb_mod, "read_disjoint_flag",
+                        lambda base, epoch: False)
+    reg._srcs = [_V6OnlySrc()]
+    monkeypatch.setattr(fb.be, "_epochs_fingerprint",
+                        lambda _reg: ({"fake": 1}, "fake-md5"))
+    samples = _samples_doc(reg)
+    rc, out_s, _out = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                               tiers="first-touch", out_name="v6only.json")
+    assert rc == 0, out_s
+    # 每样本:close → v4 置空(slot4,无重开)→ v6 重开 + slot6;
+    # 旧实现 v4 continue 跳过 v6 时,这里看不到 slot6
+    assert events == ["close", "slot4", "open", "slot6"] * 7
+    assert "load" not in events
+
 def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
     """OCR-2240-2 / OCR-2240-3:--samples 指到 run 自己的 result JSON
     (schema 不同但 epochs_md5 同名)和 --families 拼错族名,都不许静默
