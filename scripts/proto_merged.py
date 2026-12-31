@@ -13,10 +13,13 @@
 随机、一半段起点,种子 ``--seed``),三格按非密集成员数分(miss = 0、
 few = 1–2、many = ≥ 3);热查先整批预热再计 ``--rounds`` 轮,单地址
 ``time.perf_counter_ns`` 包住 ``members(addr)``,取中位数那一轮,进程级
-``ru_majflt`` 差 ÷ 地址数随轮报;首次触盘 = close 退映射 → 数据文件
-``posix_fadvise DONTNEED`` 逐页(布隆不逐,重开重读常驻)→ 重开整批计时
-+ 缺页。冷热两套口径的分界:热查的页在缓存、``ru_majflt`` 近 0;冷查的
-``ru_majflt`` 含真触盘。
+``ru_majflt`` 差 ÷ 地址数随轮报;首次触盘 = close 退映射 → 六个数据文件
+``posix_fadvise DONTNEED`` 整文件逐出(段号布隆不逐,重开重读常驻;P1-1
+评审修复:逐出名单曾错含 ``sbloom.bin``,与这里写的口径相反,量出来的
+冷读数被布隆缺页污染)→ 重开整批计时 + 缺页。冷查按格顺序 miss → few
+→ many 跑,后面格吃前面格缺进来的页:对 miss 线(第一个跑)是保守
+方向,对 few / many 是乐观方向。冷热两套口径的分界:热查的页在缓存、
+``ru_majflt`` 近 0;冷查的 ``ru_majflt`` 含真触盘。
 
 build:顺序读 ``bucket`` 落好的桶目录,逐桶按(起点, 终点, 来源号)排序,
 用「全部起点 ∪ (终点 + 1)」去重得到该桶的段起点,追加写 ``starts.u32``
@@ -1688,10 +1691,11 @@ def _bench_cell(non_dense: int) -> str:
     return "few" if non_dense <= 2 else "many"
 
 
-def _bench_percentile(sorted_us: list[float], q: float) -> float:
-    """最近邻分位:sorted_us 已升序,q ∈ (0, 1](与 proto_keytable 同款)。"""
+def _bench_percentile(sorted_us: list[float], q: float) -> float | None:
+    """最近邻分位:sorted_us 已升序,q ∈ (0, 1];空列回 None(n=0 格,
+    机读件写 null,0.0 会被下游读成「最好」——review-2289-r2 P1-1)。"""
     if not sorted_us:
-        return 0.0
+        return None
     return sorted_us[min(len(sorted_us) - 1, int(len(sorted_us) * q))]
 
 
@@ -1711,11 +1715,16 @@ def bench_one(mt, addrs) -> dict:
     return {"times_us": times, "majflt": _bench_majflt() - f0}
 
 
+_BENCH_EVICT_FILES = tuple(
+    n for n in _DATA_FILES if n != "sbloom.bin")  # 布隆必驻,不逐(review-2289-r1 P1-1)
+
+
 def _bench_fadvise(d: Path) -> None:
-    """把表的数据页从页缓存逐出(段号布隆不逐,重开表时会重新 mmap 常驻,
-    与 proto_keytable 的布隆必驻口径一致)。调用方应先 close 掉映射:
+    """把六个数据文件的页从页缓存逐出(段号布隆不逐:重开表时 ``Bloom
+    .from_bytes`` 的 bits 是 mmap 上的 memoryview,逐了它冷查批的每次
+    ``in`` 判断都会缺布隆页)。调用方应先 close 掉映射:
     fadvise DONTNEED 只丢 page cache,不动已映射页(T11 读侧教训)。"""
-    for name in _DATA_FILES:
+    for name in _BENCH_EVICT_FILES:
         p = d / name
         if p.exists() and p.stat().st_size > 0:
             fd = os.open(p, os.O_RDONLY)
@@ -1766,18 +1775,20 @@ def cmd_bench(args) -> int:
         pick = sorted(range(len(rounds)), key=lambda i: med_of[i])[len(rounds) // 2]
         hot = rounds[pick]
         hot_majflt = hot["majflt"] / len(addrs)
-        # 首次触盘:close(退映射)→ fadvise 逐数据页 → 重开(布隆重读常驻)
+        # 首次触盘:close(退映射)→ fadvise 逐六个数据文件 → 重开(布隆常驻)
         mt.close()
         _bench_fadvise(d)
         mt = MergedTable(d)
-        mt.members(addrs[0])  # 布隆 + 稀疏索引进缓存,不计冷查
+        # 只暖布隆(已常驻)与一个地址的段轴页 / 位图行 / 成员行及其预读窗
+        # (1/整批,可忽略),不计进冷查
+        mt.members(addrs[0])
         axis_before = mt.axis_pages_read
         cold_cells: dict[str, list[float]] = {}
         cold_majflt: dict[str, float] = {}
         for c in _BENCH_CELLS:
             cas = by_cell[c]
             if not cas:
-                cold_cells[c], cold_majflt[c] = [], 0.0
+                cold_cells[c] = []
                 continue
             r = bench_one(mt, cas)
             cold_cells[c] = r["times_us"]
@@ -1788,29 +1799,37 @@ def cmd_bench(args) -> int:
                     "axis_pages_per_query": axis_pages,
                     "cells": {}, "samples": [
                         {"addr": a, "cell": c} for a, c in zip(addrs, cell_of)]}
+        def fmt(v) -> str:
+            return "nan" if v is None else f"{v:.2f}"
+
+        def fmt4(v) -> str:
+            return "nan" if v is None else f"{v:.4f}"
+
         for c in _BENCH_CELLS:
             h_sorted = sorted(t for t, cc in zip(hot["times_us"], cell_of) if cc == c)
             c_sorted = sorted(cold_cells[c])
             n_c = sum(1 for cc in cell_of if cc == c)
+            # n=0 的格没有样本:机读件写 null(0.0 会被下游读成「最好」),
+            # stdout 打 nan(review-2289-r1 P2-2;死码守卫已删——review-2289-r2 P1-1)
             stats = {
                 "n": n_c,
                 "hot_p50_us": _bench_percentile(h_sorted, 0.50),
                 "hot_p95_us": _bench_percentile(h_sorted, 0.95),
-                "hot_mean_us": (sum(h_sorted) / len(h_sorted)) if h_sorted else 0.0,
+                "hot_mean_us": (sum(h_sorted) / len(h_sorted)) if h_sorted else None,
                 "cold_p50_us": _bench_percentile(c_sorted, 0.50),
                 "cold_p95_us": _bench_percentile(c_sorted, 0.95),
                 # 热查缺页是进程级整批计数,不按格拆:各格报同一个每查值
                 "hot_majflt_per_query": hot_majflt,
-                "cold_majflt_per_query": cold_majflt[c],
+                "cold_majflt_per_query": cold_majflt.get(c),
             }
             json_out["cells"][c] = stats
             print(f"proto-merged: bench table={d.name} cell={c} n={n_c}"
-                  f" hot_p50_us={stats['hot_p50_us']:.2f}"
-                  f" hot_p95_us={stats['hot_p95_us']:.2f}"
-                  f" cold_p50_us={stats['cold_p50_us']:.2f}"
-                  f" cold_p95_us={stats['cold_p95_us']:.2f}"
-                  f" hot_majflt_per_query={stats['hot_majflt_per_query']:.4f}"
-                  f" cold_majflt_per_query={stats['cold_majflt_per_query']:.4f}"
+                  f" hot_p50_us={fmt(stats['hot_p50_us'])}"
+                  f" hot_p95_us={fmt(stats['hot_p95_us'])}"
+                  f" cold_p50_us={fmt(stats['cold_p50_us'])}"
+                  f" cold_p95_us={fmt(stats['cold_p95_us'])}"
+                  f" hot_majflt_per_query={fmt4(stats['hot_majflt_per_query'])}"
+                  f" cold_majflt_per_query={fmt4(stats['cold_majflt_per_query'])}"
                   f" axis_pages={axis_pages:.6f}")
         if args.json:
             Path(args.json).parent.mkdir(parents=True, exist_ok=True)
