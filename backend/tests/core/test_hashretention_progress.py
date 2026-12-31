@@ -191,7 +191,10 @@ def test_seed_worker_logs_progress_and_restores_sink(tmp_path):
         [sys.executable, "-c", _SEED_PROGRESS_PROBE, str(tmp_path),
          str(backend)],
         capture_output=True, text=True, timeout=300,
-        cwd=str(backend), env={**os.environ, "PYTHONPATH": str(backend)})
+        # #2267 后缺省开;此探针量的是旧路径的 archive 心跳,显式关掉。
+        cwd=str(backend),
+        env={**os.environ, "PYTHONPATH": str(backend),
+             "IP_RADAR_RETENTION_SORTED_FEED": "0"})
     assert proc.returncode == 0, proc.stderr
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["progress"], out

@@ -258,12 +258,14 @@ def test_both_stage_heartbeats_emitted(tmp_path, monkeypatch):
 # ── T7 开关缺省 ────────────────────────────────────────────────
 
 def test_sorted_feed_switch(tmp_path, monkeypatch):
+    # #2267:缺省改为开(所有者 2027-01-01 裁,rulings Q2);`=0` 仍是回退口。
     from ipdb._hashretention._hook import sorted_feed_enabled
     monkeypatch.delenv("IP_RADAR_RETENTION_SORTED_FEED", raising=False)
-    assert sorted_feed_enabled() is False
-    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", "1")
     assert sorted_feed_enabled() is True
-    for v in ("0", "true", "yes"):
+    for v in ("1", "yes", "true", "on"):
+        monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", v)
+        assert sorted_feed_enabled() is True, v
+    for v in ("0", "false", "no", "off", ""):
         monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", v)
         assert sorted_feed_enabled() is False, v
 
@@ -295,10 +297,9 @@ def _raw_lines(root: Path, source: str) -> list[str]:
 
 
 def _archive_round(src, root: Path, monkeypatch, env_value: str | None):
-    if env_value is None:
-        monkeypatch.delenv("IP_RADAR_RETENTION_SORTED_FEED", raising=False)
-    else:
-        monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", env_value)
+    # #2267:未设 = 缺省开,「关」的那轮必须显式 setenv("0")。
+    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED",
+                       "1" if env_value is None else env_value)
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
     rep = archive_source_keys(src, root=root, round_at=FIXED_NOW, store=store)
     assert rep is not None
