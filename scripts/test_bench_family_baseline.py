@@ -505,6 +505,50 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     assert ft_miss["valid_ratio"] == 1.0
 
 
+def test_first_touch_resident_stats_receives_paths(tmp_path, monkeypatch):
+    """OCR-2256-1:清页缓存清单里的扁平件保持 Path(修前 cmd_run 把
+    flat_files 结果转 str,_resident_stats 对 str 调 .stat() 报
+    AttributeError)。_resident_stats 不替身,只替身 mincore 那层,
+    顺手记下 stat 到的字节数断言等于夹具文件大小。"""
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    fixture = tmp_path / "flat.bin"
+    fixture.write_bytes(b"x" * 123)
+    import ipdb._warm as _warmmod
+    monkeypatch.setattr(_warmmod, "flat_files", lambda sources: [fixture])
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    monkeypatch.setattr(fb, "_active_key_mdb_paths", lambda registry: [])
+    from ipdb._sources import _lmdb as _lmdb_mod
+    monkeypatch.setattr(_lmdb_mod, "close_read_envs", lambda: 0)
+    monkeypatch.setattr(_lmdb_mod, "open_env_read", lambda p: None)
+    monkeypatch.setattr(fb.bqs, "_drop_page_cache", lambda paths: 2)
+    sizes = []
+
+    def fake_mincore(p):
+        sizes.append(p.stat().st_size)
+        return [0]
+
+    monkeypatch.setattr(fb.bqs, "_mincore_resident_map", fake_mincore)
+    io_counter = _Tick()
+
+    def fake_io():
+        io_counter.advance(2)
+        return {"majflt": io_counter.now, "minflt": 0,
+                "rchar": None, "read_bytes": None}
+
+    monkeypatch.setattr(fb.bqs, "_io_snapshot", fake_io)
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                              tiers="first-touch", out_name="ft.json")
+    assert rc == 0, out_s
+    # 每个被 mincore 的路径都 stat 到夹具文件大小(其余路径不在这层被调)
+    assert sizes and set(sizes) == {123}
+    doc = json.loads(out.read_text())
+    ft = doc["results"]["ipv4"]["miss"]["first-touch"]
+    assert ft["valid_ratio"] == 1.0
+
+
 # ── 9. v6-only 源刷槽:v4 ptr 缺失不跳过 v6(OCR-2240-r7-1)────
 
 def test_refresh_reaches_v6_even_when_v4_ptr_missing(tmp_path, monkeypatch):

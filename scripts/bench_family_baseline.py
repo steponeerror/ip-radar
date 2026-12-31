@@ -568,7 +568,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     key_env_dirs = list(dict.fromkeys(Path(p).parent for p in key_mdbs))
     paths = (bqs._active_data_mdb_paths(registry)
              + key_mdbs
-             + [str(p) for p in _warm.flat_files(registry.enabled_sources())])
+             + list(_warm.flat_files(registry.enabled_sources())))
     # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
     from ipdb._sources import _flatarray as _farr
     from ipdb._sources import _lmdb as _l
