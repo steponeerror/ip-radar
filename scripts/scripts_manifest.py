@@ -120,7 +120,7 @@ MANIFEST = {
     "bench_flat_reader.py": {"cat": "tool", "use": "扁平读三模式测速(#2195 N2 服务器段;lmdb / flat-cold / flat-resident)", "callers": ["零活引用"], "tests": "无归属测试:主会话放行后服务器段手动跑,无仓内调用方"},
     "bench_resulttable_sort.mts": {"cat": "tool", "use": "ResultTable 排序基准(vitest)", "callers": ["frontend", "scripts"], "tests": "无归属测试:基准脚本,前端测试面引用"},
     "proto_flatarray.py": {"cat": "tool", "use": "扁平有序数组原型测量(只量不改,#2195 N1;build/verify/bench/report)", "callers": ["backend", "doc"], "tests": "backend/tests/core/test_proto_flatarray.py:归属测试在 backend,按仓内路径登记(#2195)"},
-    "proto_merged.py": {"cat": "tool", "use": "合并表原型(#2221,只量不改;synth = 合成 1000 源记录流并数段轴点数,后续子命令按 #2221 逐票加)", "callers": ["零活引用"], "tests": ["test_proto_merged.py"]},
+    "proto_merged.py": {"cat": "tool", "use": "合并表原型(#2221,只量不改;synth = 合成 1000 源记录流并数段轴点数,后续子命令按 #2221 逐票加)", "callers": ["scripts"], "tests": ["test_proto_merged.py"]},
     "bootstrap-rrsi.sh": {"cat": "tool", "use": "RRSI 引导脚本", "callers": ["ops", "scripts"], "tests": "无归属测试:服务器引导脚本,ops 侧使用"},
     "caddy_template_diff.py": {"cat": "tool", "use": "Caddyfile 模板差异对账", "callers": ["deploy", "scripts"], "tests": ["test_caddyfile_template.py"]},
     "cdn_edge_share.py": {"cat": "tool", "use": "CDN 边缘证据分享", "callers": ["pi-skills", "scripts"], "tests": ["test_cdn_edge_share.py"]},
