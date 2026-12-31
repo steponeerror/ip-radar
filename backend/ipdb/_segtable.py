@@ -21,10 +21,12 @@
 
 建表路径用 numpy(``backend/requirements.txt`` 钉版);格式 1 加载路径 stdlib-only
 (mmap + bisect + memoryview cast);格式 2 读侧(#2221,父票 #2195 scale-1000,
-原型 scripts/proto_merged.py 的 MergedTable 移植)段轴页与稀索引用 ndarray
-切片视图不用 memoryview 切片:CPython 3.12 的 memoryview 切片会长期持有
-buffer export(mmap.close 抛 BufferError,RSS 计入整文件页,原型实测 3.3 GB),
-ndarray 切片只引页本身,配 drop_pages 的 madvise 才能把 RSS 还给 OS。
+原型 scripts/proto_merged.py 的 MergedTable 移植)与原型同款引入 numpy:段轴页
+与稀疏索引用 ndarray 切片视图。理由有记录支撑(work-log-2221-T11.md 隔离实验:
+memoryview.cast 与 np.frombuffer 两版 RSS 同样涨)——涨的是随机访问经预读带进的
+映射文件页,不是对象泄漏,靠 drop_pages 的 madvise 归还;ndarray 切片只引页本身。
+读侧引入 numpy 偏离了本模块原「加载路径 stdlib-only」的纪律,2027-01-01 主会话
+裁定与原型同款保留,所有者可推翻(任务书 task-T16.md §4.1 有裁决行)。
 """
 
 from __future__ import annotations
@@ -506,11 +508,17 @@ class SegTable:
     def _init_format2(self, family: str, dir_: Path) -> None:
         """格式 2 读面(#2221 设计稿 §4.1;原型 MergedTable.__init__ 移植)。
 
-        v6 的格式 2 归 T17,这里先拒;数据面用 ndarray 视图不用 memoryview
-        切片的理由见模块 docstring(3.12 buffer export 泄漏)。
+        v6 的格式 2 归 T17,这里先拒;数据面用 ndarray 视图与原型同款——
+        T11 隔离实验(work-log-2221-T11.md)memoryview.cast 与 np.frombuffer
+        两版 RSS 同样涨,涨的是映射文件页,靠 drop_pages 归还(取舍见模块
+        docstring)。
         """
         if family != "v4":
             raise ValueError(f"segtable format 2 not supported for {family} (v6 is T17)")
+        # 只认格式 2,不认假想的更高格式(self.format >= 2 会拿格式 2 的代码
+        # 去读没定义的布局;needs_rebuild 的 != FORMAT 口径与此对齐)
+        if self.format != FORMAT:
+            raise ValueError(f"segtable format {self.format} not supported (read side knows {FORMAT})")
         import numpy as np
         from ipdb import _bloom
 
@@ -530,12 +538,47 @@ class SegTable:
             self._mmaps.append(m)
             return m
 
-        self._starts = np.frombuffer(_mm("starts.u32"), dtype="<u4")
+        def _arr(name: str, dtype: str):
+            # 0 字节文件合法(全密集源时 members.u16 / tseg.u32 为空;
+            # OCR-2290-2):mmap 不了 0 字节文件,先 stat 再给空 ndarray
+            f = open(dir_ / name, "rb")
+            try:
+                if f.seek(0, 2) == 0:
+                    f.close()
+                    return np.frombuffer(b"", dtype=dtype)
+                f.seek(0)
+                m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            finally:
+                f.close()
+            self._mmaps.append(m)
+            return np.frombuffer(m, dtype=dtype)
+
+        self._starts = _arr("starts.u32", "<u4")
+        # 长度自检对格式 1 同款(load docstring 的 F2 口径;半写产物会让
+        # 定位静默偏移、members 静默漏源,最不该静默)
+        if len(self._starts) != self.nseg:
+            raise ValueError(
+                f"starts count mismatch: {len(self._starts)} != nseg {self.nseg}"
+            )
         # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
         self._enrich = _mm("enrich.u8") if self.nb_dense else None
-        self._members = np.frombuffer(_mm("members.u16"), dtype="<u2")
-        self._tseg = np.frombuffer(_mm("tseg.u32"), dtype="<u4")
-        self._toff = np.frombuffer(_mm("toff.u32"), dtype="<u4")
+        self._members = _arr("members.u16", "<u2")
+        if len(self._members) != int(self.meta["n_members"]):
+            raise ValueError(
+                f"members count mismatch: {len(self._members)}"
+                f" != n_members {self.meta['n_members']}"
+            )
+        self._tseg = _arr("tseg.u32", "<u4")
+        if len(self._tseg) != int(self.meta["n_tseg"]):
+            raise ValueError(
+                f"tseg count mismatch: {len(self._tseg)} != n_tseg {self.meta['n_tseg']}"
+            )
+        self._toff = _arr("toff.u32", "<u4")
+        if len(self._toff) != int(self.meta["n_tseg"]) + 1:
+            raise ValueError(
+                f"toff count mismatch: {len(self._toff)}"
+                f" != n_tseg {self.meta['n_tseg']} + 1"
+            )
         self._bloom = _bloom.Bloom.from_bytes(_mm("sbloom.bin"))
         # sparse.idx 每项 8 字节(起点 u32 + 段号 u32);拆成两个 Python 列表
         # 预算好,查询只做 bisect
@@ -555,10 +598,14 @@ class SegTable:
         """把映射文件的驻留页还给 OS(madvise MADV_DONTNEED;文件只读、
         页干净,再访问自动从 page cache 重缺页,数据不丢)。
 
-        批量随机访问会连带预读把成员表映射顶进 RSS(原型 copy1000 实测:
-        20 万次 members RSS 线性涨到 3.3 GB,RSS 计入映射文件页),批量
-        消费方(对拍 / verify)每若干段调一次归还,峰值不随表线性长;
-        ACCESS_READ 打开只清本进程页表项,不伤其他读方(#2277 评审核过)。
+        批量随机访问会连带预读把成员表映射顶进 RSS(copy1000-a 映射总量
+        ≈ 3.33 GB,其中 members.u16 ≈ 3.08 GB;原型 copy1000 实测 20 万次
+        members RSS 线性涨到 3.3 GB,RSS 计入映射文件页),批量消费方
+        (对拍 / verify)定期调一次归还。设计节拍每 2000 段(原型
+        _DROP_EVERY = 2000);本票读数:每 10 万探针 drop 一次 Max RSS
+        1.93 GiB,每 2000 探针重跑读数见工作日志(work-log-2221-T16-reader.md
+        r1 修复节)。ACCESS_READ 打开只清本进程页表项,不伤其他读方
+        (#2277 评审核过)。
         """
         for m in self._mmaps:
             try:
@@ -653,6 +700,10 @@ class SegTable:
                     if isinstance(v, memoryview):
                         v.release()
                     delattr(self, attr)
+            # 循环变量 v 本身持最后一个非空属性的引用(格式 2 下是 _toff 的
+            # ndarray,np.frombuffer 持 mmap 的 buffer export),循环后也要删
+            # (原型 close 同款;OCR-2290-1:少这行首次 close 必关不掉 toff)
+            del v
             self._bloom = None   # Bloom 持有 mmap 的 memoryview,先放
             self._enrich = None
             still: list[mmap.mmap] = []
@@ -660,8 +711,8 @@ class SegTable:
                 try:
                     m.close()
                 except BufferError:
-                    # 调用方(如 pytest 的异常 traceback 帧)还攒着某个
-                    # 切片视图:不炸 close,留着重试,对象析构时再收
+                    # 外部还持有切片视图(如 pytest 异常 traceback 帧攒着
+                    # _locate 的页视图):不炸 close,留到重试或对象析构再收
                     still.append(m)
             self._mmaps = still
             self._close_needed = bool(still)

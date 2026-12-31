@@ -196,9 +196,12 @@ def segtable_files() -> list:
             continue
         d = _lmdb.env_dir(base, epoch)
         try:
-            fmt = int(json.loads(
-                (d / "meta.json").read_text(encoding="utf-8")).get("format", 1))
-        except (OSError, ValueError):
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+            # meta 是 JSON 但不是对象(如 [])时 .get 会抛 AttributeError,
+            # 先 isinstance 拦下按格式 1(内容性异常一并接,别让一个坏 meta
+            # 拖垮整轮保温的所有文件)
+            fmt = int(meta.get("format", 1)) if isinstance(meta, dict) else 1
+        except (OSError, ValueError, TypeError):
             fmt = 1
         for n in (_FILE_NAMES_FMT2 if fmt >= 2 else _FILE_NAMES_FMT1).get(fam, ()):
             p = d / n

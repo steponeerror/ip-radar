@@ -334,3 +334,82 @@ def test_query_skip_names_unchanged_semantics(monkeypatch, tmp_path):
             st._stale.clear()
         st._degraded.clear()
         st._degrade_counts.clear()
+
+
+class _AlwaysTrueBloom:
+    """恒真替身:代替段号布隆,强制走「布隆说有」分支(布隆假阳性的
+    可控复现;真布隆在小样表上几乎不假阳,钉不了 P2-2 那条不变量)。"""
+
+    def __contains__(self, idx: int) -> bool:
+        return True
+
+
+def test_close_still_branch_and_retry(big_table):
+    """close 的 still 分支(P2-1 钉子):持一个 ndarray 视图跨过 close()
+    (np.frombuffer 持 mmap 的 buffer export,视图活着 mmap.close 抛
+    BufferError)→ 该映射进 still、_close_needed 为 True;放掉视图再
+    close 一次关净(可重试)。del v 之后无视图时一次关净。"""
+    t, _ivs = big_table
+    view = t._starts[0:4]  # ndarray 切片,base 链回 starts.u32 的 mmap
+    t.close()
+    assert len(t._mmaps) == 1
+    assert t._close_needed is True
+    del view
+    t.close()
+    assert t._mmaps == []
+    assert t._close_needed is False
+
+
+def test_bloom_false_positive_never_adds_wrong_members(big_table):
+    """布隆假阳性「tseg 真命中」不变量(P2-2 钉子,docstring 写明的那条):
+    恒真布隆下,不在 tseg 的段只回密集源名(假阳性只多一次二分,不多回
+    成员);在 tseg 的段结果不变,member_pages_read 各 +1。"""
+    t, _ivs = big_table
+    real_bloom = t._bloom
+    t._bloom = _AlwaysTrueBloom()
+    try:
+        dense_only = 1_000_000 - 400_000      # 只被 dbip_city 盖,不在 tseg
+        sparse_addr = 1_000_000 + 2           # thespeedx 第一段,在 tseg
+        n0 = t.member_pages_read()
+        assert t.members(dense_only) == ["dbip_city"]
+        assert t.member_pages_read() == n0 + 1  # 走了成员表但 tseg 未命中
+        assert t.members(sparse_addr) == ["dbip_city", "thespeedx"]
+        assert t.member_pages_read() == n0 + 2
+    finally:
+        t._bloom = real_bloom
+
+
+def test_format2_length_mismatch_rejected(tmp_path):
+    """四个数据文件任一长度与 meta 对不上 → ValueError(P2-3,半写产物
+    防静默漏源):starts / tseg / toff / members 各一条。"""
+    def load_with_truncated(fname: str, cut: int):
+        d = tmp_path / f"segtable.v4.{fname}"
+        _write_format2_dir(d, NAMES, DENSE, _big_intervals())
+        raw = (d / fname).read_bytes()
+        (d / fname).write_bytes(raw[:-cut])
+        with pytest.raises(ValueError):
+            st.SegTable("v4", json.loads((d / "meta.json").read_text()), d)
+
+    load_with_truncated("starts.u32", 4)   # < nseg
+    load_with_truncated("tseg.u32", 4)     # < n_tseg
+    load_with_truncated("toff.u32", 4)     # != n_tseg + 1
+    load_with_truncated("members.u16", 2)  # < n_members
+
+
+def test_zero_byte_member_files_load(tmp_path):
+    """全密集源(n_tseg = 0)时 members.u16 / tseg.u32 是合法 0 字节文件
+    (OCR-2290-2):加载不炸,members 只回密集源。"""
+    names = ["a_src", "b_src"]
+    ivs = [("a_src", 100, 200), ("b_src", 150, 300)]
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, names, names, ivs)  # 全部密集
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    assert (d / "members.u16").stat().st_size == 0
+    assert (d / "tseg.u32").stat().st_size == 0
+    t = st.SegTable("v4", meta, d)
+    try:
+        assert t.members(180) == ["a_src", "b_src"]
+        assert t.members(120) == ["a_src"]
+        assert t.members(400) == []
+    finally:
+        t.close()
