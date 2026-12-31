@@ -86,15 +86,22 @@ def _retention_root(source, root) -> Path:
     return default_root()
 
 
-# #2195 原型 P1:排序喂入开关(恰好 "1" 才开,缺省关;写法照
-# catchup_enabled,原型期缺省不动,等所有者 R3 裁)。
+# #2195 原型 P1:排序喂入开关。缺省开(#2267,所有者 2027-01-01 裁,
+# reports/2027-01-01-sortedfeed-restore/rulings-2027-01-01-0224.md Q2):
+# 12-31 部署 #2239 时服务器 override 里那行 `IP_RADAR_RETENTION_SORTED_FEED:
+# "1"` 被顺手摘掉,生产回到旧路径 38 行/秒、占着唯一重建名额;开关不该靠
+# 一行环境变量撑着,改成代码缺省开,`=0` 留作回退口。
 _SORTED_FEED_ENV = "IP_RADAR_RETENTION_SORTED_FEED"
+
+# 显式写成 off 的取值(含空串);未设按缺省开,其余取值一律按开处理。
+_SORTED_FEED_OFF = {"", "0", "false", "no", "off"}
 
 
 def sorted_feed_enabled() -> bool:
-    """#2195 原型 P1:归档轮按留档键排序后再写入。缺省关。"""
+    """#2195 原型 P1:归档轮按留档键排序后再写入。缺省开,`=0` 可关(#2267)。"""
     import os
-    return os.environ.get(_SORTED_FEED_ENV, "") == "1"
+    return os.environ.get(_SORTED_FEED_ENV, "1").strip().lower() \
+        not in _SORTED_FEED_OFF
 
 
 def archive_source_keys(source, *, root=None, round_at=None,
