@@ -614,3 +614,15 @@ def test_cli_build_ignores_non_bucket_files_in_buckets_dir(tmp_path, capsys):
         "build", "--buckets", str(bdir), "--out", str(out),
         "--bucket-bits", "2", "--dense-names", ""])
     assert rc == 0
+
+
+def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
+    # 位宽与 bucket --buckets 不一致(桶比声称的少)时按坏输入退 1,
+    # 不再静默写坏 starts.u32(OCR r2 跟修三)
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]  # bits=2 下横跨桶 0/1
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 1
+    assert "outside bucket" in capsys.readouterr().err

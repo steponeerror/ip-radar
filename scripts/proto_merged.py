@@ -432,6 +432,14 @@ def build_table(bucket_dir, out_dir, dense_names, max_dense: int = 16,
                     raise ValueError(f"proto-merged: bucket file not a multiple of 12 bytes: {p}")
                 if flat.size:
                     rec = flat.reshape(-1, 3)
+                    # 桶内记录必须真的属于桶 b:位宽与 bucket --buckets 不一致
+                    # 时(桶比声称的少)静默写坏段轴,这里按坏输入拦下(int64
+                    # 里右移,shift=32(bits=0)时得 0 == b,不误报)
+                    if ((rec[:, 0].astype(np.int64) >> shift) != b).any() or \
+                            ((rec[:, 1].astype(np.int64) >> shift) != b).any():
+                        raise ValueError(
+                            f"proto-merged: {p.name} holds records outside bucket"
+                            f" {b}; --bucket-bits does not match bucket --buckets")
             # 桶尾真终点延续(P1-1,评审 review-2248-r1):en+1 == 桶终点 + 1
             # 一律当裁剪伪边界丢弃,但确有记录结束在桶尾时它是真轴点;本桶
             # 挂起 pending,下一桶没有记录以该点开头(或桶文件缺失)时补回
