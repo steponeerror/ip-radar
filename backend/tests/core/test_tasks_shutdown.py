@@ -124,10 +124,11 @@ def test_terminal_hook_exception_does_not_stop_cancel_all():
     assert states[tc.id] == "cancelled"
 
 
-def test_shutdown_joins_idle_workers_and_no_respawn():
+def test_shutdown_joins_workers_then_enqueue_restarts():
     """#2287:登记路径收尾(先停调度源 → 置停止事件 → join)后,worker
-    全部退出;关停后再入队,任务留在队列且没有任何线程被重新拉起
-    (worker 只在 __init__ 起,仓内唯一创建点)。"""
+    全部退出;模块单例要跨 conftest 每测 teardown 活着(OCR-2294-1),
+    下一次公有入队经 _restart_if_stopped 把线程池重建回并发数、积压任务
+    被新 worker 消化;join 期间没有重新拉起路径(重启只在入队入口)。"""
     srcs = [GateSource("a"), GateSource("b")]
     mgr, _ = _make_manager(srcs)
     ta = mgr.enqueue_one("a")
@@ -135,8 +136,12 @@ def test_shutdown_joins_idle_workers_and_no_respawn():
     assert _background.stop_all_and_wait(10) == []
     assert all(not t.is_alive() for t in mgr._workers)
     tb = mgr.enqueue_one("b")
+    assert len(mgr._workers) == mgr._concurrency
+    assert all(t.is_alive() for t in mgr._workers)
+    assert mgr.wait_for_state(tb.id, ("downloading",), timeout=5) == "downloading"
+    # 二次收尾同样确定性(重启后的线程池 join 得死)。
+    assert _background.stop_all_and_wait(10) == []
     assert all(not t.is_alive() for t in mgr._workers)
-    assert _states(mgr)[tb.id] == "queued"
 
 
 def test_deaf_source_join_times_out_then_exits_after_release():

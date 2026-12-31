@@ -53,7 +53,7 @@
 # (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
 # PASS 后推进。
 b4958df52e59beb1748f2d4b1c802c567fe3d89e
-backend/ipdb/_tasks.py 8b8ea238ed0e228f4590b08c713ebf704d2484b6
+backend/ipdb/_tasks.py 1ef9dfa84497ae60212664843b8e543fcb1e7082
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
@@ -69,3 +69,8 @@ backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # cancel_all 的建模边界不变);③_join 只读线程对象,不动锁与任务状态。
 # wait_idle/cancel_all 建模不变(仍被模型用)。repro_findings 6/6 OK +
 # --passing 三不变量 PASS 后推进;--all 见门尾。
+# Advance note b4958df5 → 本票修复轮(OCR-2294-1 重启路径):
+# _tasks.py 新增 _restart_if_stopped(公有 enqueue 入口清 _stop_event 并把
+# 线程池补回 _concurrency)。不入模:模型永不置位 _stop_event,重启只把状态
+# 还原回模型恒有 worker 的不变式,建模动作/锁边界不变;重启只拿 _queue_cv
+# 且不在持 _lock 时调,锁序与既有单锁段同层。

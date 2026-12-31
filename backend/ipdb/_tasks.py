@@ -508,12 +508,16 @@ class UpdateManager:
         # 不唤醒:前者各自在锁段外通知,后者由紧随的 _settle 尾部通知)。
         self._lifecycle_cv = threading.Condition()
 
-        # worker 只在本 __init__ 起(仓内唯一创建点,无任何重新拉起路径):
-        # 留住线程对象,#2287 关停时可确定性 join 到「全部退出」。
+        # worker 只在本 __init__ 起(仓内唯一创建点;停后的重启也只在新
+        # _restart_if_stopped 里重建,#2287):留住线程对象,#2287 关停时
+        # 可确定性 join 到「全部退出」。
+        self._concurrency = concurrency
         self._workers = [threading.Thread(target=self._worker, daemon=True)
                          for _ in range(concurrency)]
         # #2287:置位 = 关停信号。只在登记的停止动作里置一次,调度面
-        # (pause/resume/_go)永不碰它,不存在「等待中被重新拉起」。
+        # (pause/resume/_go)永不碰它;join 期间没有重新拉起路径——
+        # 重启只由公有 enqueue 入口的 _restart_if_stopped 触发(登记处
+        # 先全量 stop 再 join,两段间无用户代码入队)。
         self._stop_event = threading.Event()
         for t in self._workers:
             t.start()
@@ -539,6 +543,9 @@ class UpdateManager:
         # _enqueue 拿 _queue_cv,而 start/finish_ops_round 是 _queue_cv →
         # self._lock;外层 RLock 在 _enqueue 返回前不真正释放 =
         # _lock → _queue_cv 与之闭成双锁死锁环(评审探针 100% 复现)。
+        # #2287:入队前先重启被上次关停打散的 worker(OCR-2294-1:模块单例
+        # manager 被 conftest 每测 stop 后,下个用例的入队必须有活 worker)。
+        self._restart_if_stopped()
         return self._enqueue_one(name, None, attach_active_batch=True)
 
     def enqueue_one_detached(self, name: str, rebuild_only: bool = False) -> Task:
@@ -549,7 +556,10 @@ class UpdateManager:
         unchanged — no new task, no new pollution.
 
         rebuild_only=True:needs_rebuild 车道专用(raw 已最新)——_run_task
-        跳过 download 直进 loading;raw 缺失时 _run_task 自动回退全量。"""
+        跳过 download 直进 loading;raw 缺失时 _run_task 自动回退全量。
+
+        入队前先重启被上次关停打散的 worker(#2287,同 enqueue_one)。"""
+        self._restart_if_stopped()
         return self._enqueue_one(name, None, rebuild_only=rebuild_only)
 
     def _enqueue_one(self, name: str, batch_id: Optional[str],
@@ -749,11 +759,34 @@ class UpdateManager:
         再置 _stop_event 让全部 worker 从 _queue_cv 等待里退出。幂等:重复
         调用安全(cancel_all 对已终态任务不再有 ID,_stop_event.set 幂等)。
         本方法不 join——join 是登记的等待动作 _join,登记处先全量 stop 再
-        逐个 wait,两段之间没有别的停止源插进来。
+        逐个 wait,两段之间没有别的停止源插进来。停后的 manager 不是永久
+        失效(OCR-2294-1:模块单例要跨 conftest 每测 teardown 活着):
+        下一次公有 enqueue 经 _restart_if_stopped 重建 worker;join 期间
+        不可能发生(登记处两段间无用户代码入队)。
         """
         self.cancel_all()
         self._stop_event.set()
         with self._queue_cv:
+            self._queue_cv.notify_all()
+
+    def _restart_if_stopped(self) -> None:
+        """#2287 / OCR-2294-1:上次关停把 worker 全部 join 死后,下一次
+        公有入队把线程池重建回 _concurrency(清 _stop_event + 补齐存活
+        线程)。只拿 _queue_cv、不得在持 self._lock 时调(锁序见
+        enqueue_one 注释);幂等(未停直接回);通知唤醒新 worker 消化
+        关停期间积压的排队任务。进程退出路径上 join 完成后不再有人入队,
+        不影响关停确定性。"""
+        if not self._stop_event.is_set():
+            return
+        with self._queue_cv:
+            if not self._stop_event.is_set():
+                return
+            self._stop_event.clear()
+            self._workers = [t for t in self._workers if t.is_alive()]
+            while len(self._workers) < self._concurrency:
+                t = threading.Thread(target=self._worker, daemon=True)
+                self._workers.append(t)
+                t.start()
             self._queue_cv.notify_all()
 
     def _join(self, timeout: float) -> bool:
@@ -763,7 +796,8 @@ class UpdateManager:
         消失,conftest 的「10 秒内停下」判定拿到的就是线程事实。超时未
         全退按登记处契约回 False(真停不下仍然要红,不放宽);逐线程
         均分预算用 _background.join_thread。worker 源于 __init__ 的
-        self._workers,无重新拉起路径,join 完成即不再有线程。
+        self._workers;join 完成即不再有线程,后续若有公有入队,由
+        _restart_if_stopped 重建(join 期间无入队,无重新拉起)。
         """
         deadline = time.monotonic() + timeout
         for t in self._workers:
@@ -789,6 +823,10 @@ class UpdateManager:
 
     # --- batch control (Task 4) / pause / cancel / bus: added in later tasks ---
     def enqueue_batch(self, source_names: list[str]) -> str:
+        # #2287:同 enqueue_one,入队前重启被上次关停打散的 worker。这里
+        # 不能放进 _enqueue_one(本方法循环里持 _lock 调它,重启要拿
+        # _queue_cv,_lock → _queue_cv 是死锁环,见 enqueue_one 注释)。
+        self._restart_if_stopped()
         with self._lock:
             # Reject overlap: reuse the active batch if one is still running.
             if self._active_batch:
