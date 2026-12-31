@@ -103,7 +103,7 @@
 - `bench_lookup_gate.py` — 查询基准门
 - `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
 - `bench_family_baseline.py` — 五族基线量具第一步:IP 两族三格样本(#2220 sample;run 子命令归 T02)
-- `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用)
+- `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
 - `caddy_template_diff.py` — Caddyfile 模板差异对账
