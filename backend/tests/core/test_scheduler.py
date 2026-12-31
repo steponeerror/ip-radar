@@ -63,17 +63,17 @@ def test_enqueue_one_detached_forces_none_batch_id():
     a_task = [t for t in snap["tasks"] if t["source"] == "a"][0]
     assert a_task["batch_id"] is None
 
-    # cleanup: cancel the in-flight detached task so the worker exits
-    mgr.cancel(task.id)
+    # #2258(#2244 同族)收尾:批次任务 "b"(slow=5.0)仍在飞,download 是
+    # 不可中断的 time.sleep;显式 cancel_all + wait_idle 把 5 秒睡眠等完,再
+    # 交给 conftest 判 10 秒线——登记处 stop_all_and_wait 的等待预算按剩余
+    # 条数均分,CI 高载下本测留在飞的 5 秒任务挤不进分到的份额,teardown 就
+    # 报「后台线程没在 10 秒内停下: ['update-manager-6']」(诊断见
+    # diag-2244-teardown.md)。wait_idle(30.0) 是本测自己的等待预算,不等
+    # conftest 的 10 秒判线。
     mgr.cancel_all()
     assert mgr.wait_idle(30.0), (
-        "#2244 同族:显式收尾后 manager 仍未闲下来(本测自己的等待预算,"
+        "#2258(#2244 同族):显式收尾后 manager 仍未闲下来(本测自己的等待预算,"
         "不等 conftest 的 10 秒判线)")
-    # #2244 同族收尾:批次任务 "b"(slow=5.0)仍在飞,download 是不可中断的
-    # time.sleep;这里显式 cancel_all + wait_idle 把 5 秒睡眠等完,再交给
-    # conftest 判 10 秒线——登记处 stop_all_and_wait 的等待预算按剩余条数
-    # 均分,CI 高载下本测留在飞的 5 秒任务挤不进分到的份额,teardown 就报
-    # 「后台线程没在 10 秒内停下: ['update-manager-6']」。
 
 
 def test_task_state_returns_state_or_none():
