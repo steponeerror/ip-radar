@@ -71,6 +71,8 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
 > 收干净。(Don't leave live shared objects behind — threads, task queues,
 > listening ports — after a test that runs the real lifespan.)
 > 先例:`backend/tests/core/test_main_routes.py` 的卸载夹具。
+> 反向也一样:#2246 起,前序文件留在线程本地槽里的状态(如 mat_s 读数)
+> 会让本文件的进场断言假红——要用线程本地槽的用例进场先取一次丢残留。
 
 - 正例:`backend/tests/core/test_main_routes.py:20` 的
   `_drain_singleton_manager` 夹具——每个用例结束逐任务 `cancel()`、轮询到
