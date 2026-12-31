@@ -26,7 +26,10 @@ scan_equiv_check.py 要求同一个 asof、同一个 PYTHONHASHSEED 分两步跑
 规范化:json.dumps(sort_keys=True, ensure_ascii=False,
 separators=(",", ":")),浮点走 repr(默认),按 (type, key) 排序;
 末行摘要 {schema, kind, n, sha256, per_type, seed, git_head, asof,
-epochs, epochs_md5, pythonhashseed}。
+epochs, epochs_md5, pythonhashseed};#2230 起多三个字段:`keys_n` =
+命中键样本总数(缺省 = n × 10%),`miss_keys` = 掺入的未收录键实际
+总数(缺省 0;.invalid 保留顶级域,库里肯定没有),`only` = 样本面
+("all" / "ip" / "keys")。
 
 用法:
   python3 bench_equiv.py dump --data <数据目录> --n 100000 --seed 2196 \
@@ -130,18 +133,58 @@ def _epochs_fingerprint(registry) -> tuple[dict, str]:
     return epochs, md5
 
 
-def cmd_dump(data: Path, n: int, seed: int, out: Path,
-             asof: float | None = None) -> int:
-    os.environ["IP_RADAR_DATA_DIR"] = str(data)
+def _load_registry(data_dir: Path):
+    # 写法照 scripts/diag_cold_faults.py 的 _load_registry(#2230):
+    # 设数据目录 → import → load_db,返回注册表。纯搬家,行为不变。
+    os.environ["IP_RADAR_DATA_DIR"] = str(data_dir)
     from ipdb import _registry as registry
 
     registry.load_db()
+    return registry
+
+
+def gen_miss_keys(rng: random.Random, n: int, key_type: str) -> list[str]:
+    """n 个库里肯定没有、且是规范写法的键(#2230;.invalid 是保留顶级
+    域,任何库都不会收)。逐个过 recognize 断言:规范写法一眼能认、型
+    对得上,写错立刻炸而不是混进样本。"""
+    from ipdb import _keys
+    out: list[str] = []
+    while len(out) < n:
+        h = f"{rng.getrandbits(64):016x}"
+        if key_type == "domain":
+            k = f"{h}.invalid"
+        elif key_type == "url":
+            h2 = f"{rng.getrandbits(64):016x}"
+            k = f"http://{h}.invalid/{h2}.html"
+        elif key_type == "hash":
+            h256 = f"{rng.getrandbits(256):064x}"
+            k = f"sha256:{h256}"
+        else:
+            raise ValueError(f"未知键型 {key_type}")
+        got = _keys.recognize(k)
+        assert got is not None and got.type == key_type and got.value == k, k
+        out.append(k)
+    return out
+
+
+def cmd_dump(data: Path, n: int, seed: int, out: Path,
+             asof: float | None = None, keys_n: int | None = None,
+             miss_keys: int = 0, only: str = "all") -> int:
+    registry = _load_registry(data)
     rng = random.Random(seed)
 
-    n_v4 = int(n * _PROPORTIONS["ipv4_random"])
-    n_v6 = int(n * _PROPORTIONS["ipv6_random"])
-    n_hit = int(n * _PROPORTIONS["ip_hit"])
-    n_keys = int(n * _PROPORTIONS["keys"])
+    # 取数顺序缺省不变(#2230):v4 → v6 → 命中 IP → 键;--only keys
+    # 时三类 IP 都是 0,--only ip 时完全不调 sample_key_type;未收录键
+    # 放在键抽样之后,且只在 --miss-keys > 0 时取数。
+    if only == "keys":
+        n_v4 = n_v6 = n_hit = 0
+    else:
+        n_v4 = int(n * _PROPORTIONS["ipv4_random"])
+        n_v6 = int(n * _PROPORTIONS["ipv6_random"])
+        n_hit = int(n * _PROPORTIONS["ip_hit"])
+    if keys_n is None:
+        keys_n = int(n * _PROPORTIONS["keys"])
+    n_keys = keys_n
     per_type: dict[str, int] = {}
 
     records: list[dict] = []
@@ -159,20 +202,36 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
     per_type["ip_hit"] = len(hit_ips)
     records += [{"type": "ip_hit", "key": ip} for ip in hit_ips]
 
-    # 键 10k:域名/网址/哈希按 sample_key_type 的取法(等距游标、扫键库),
-    # 某种键没数据就记 0 并写明原因
-    key_type = bqs.sample_key_type(registry, [], [], rng,
-                                   per_type=max(1, n_keys // 3))
-    for t in ("domain", "url", "hash"):
-        raw = key_type.get(t)
-        if raw is None:
+    if only == "ip":
+        for t in ("domain", "url", "hash"):
             per_type[t] = 0
-            reason = key_type.get(f"{t}_reason", "")
-            print(f"equiv: 键型 {t} 没数据,记 0({reason})")
-            continue
-        keys = raw["keys"]
-        per_type[t] = len(keys)
-        records += [{"type": t, "key": k} for k in keys]
+    else:
+        # 键:域名/网址/哈希按 sample_key_type 的取法(等距游标、扫键库),
+        # 某种键没数据就记 0 并写明原因
+        key_type = bqs.sample_key_type(registry, [], [], rng,
+                                       per_type=max(1, n_keys // 3))
+        for t in ("domain", "url", "hash"):
+            raw = key_type.get(t)
+            if raw is None:
+                per_type[t] = 0
+                reason = key_type.get(f"{t}_reason", "")
+                print(f"equiv: 键型 {t} 没数据,记 0({reason})")
+                continue
+            keys = raw["keys"]
+            per_type[t] = len(keys)
+            records += [{"type": t, "key": k} for k in keys]
+        if only == "keys" and all(per_type[t] == 0
+                                  for t in ("domain", "url", "hash")):
+            # --only keys 却一份键样本都没拿到:宁可红,不要一份
+            # 「键侧没验到」的绿(#2230)
+            print("equiv: --only keys 但三型键样本都是 0,退 2")
+            return 2
+
+    if miss_keys > 0:
+        for t in ("domain", "url", "hash"):
+            mk = gen_miss_keys(rng, miss_keys // 3, t)
+            per_type[t] = per_type.get(t, 0) + len(mk)
+            records += [{"type": t, "key": k} for k in mk]
 
     records = _sorted_records(records)
     lines = []
@@ -194,7 +253,9 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
                "per_type": per_type, "seed": seed,
                "git_head": _git_head(), "asof": asof,
                "epochs": epochs, "epochs_md5": epochs_md5,
-               "pythonhashseed": os.environ.get("PYTHONHASHSEED")}
+               "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
+               "keys_n": keys_n, "miss_keys": 3 * (miss_keys // 3),
+               "only": only}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
     print(f"equiv dump: {len(records)} 样本 → {out}")
     print(f"per_type: {per_type}")
@@ -256,7 +317,28 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             diffs.append(f"[{i}] {ja['type']} {ja['key']} → {p}")
         if len(diffs) >= 20:
             break
+    # 键样本为 0 的警告(#2230):仅新格式(摘要带 only)且 only 不是
+    # ip、两份的键记录数都是 0 才打;老格式快照行为一字不变。退码不变。
+    _KEY_TYPES = ("domain", "url", "hash")
+    def _key_record_count(lines: list[str]) -> int:
+        return sum(1 for l in lines
+                   if json.loads(l)["type"] in _KEY_TYPES)
+    if ("only" in a_sum and "only" in b_sum
+            and a_sum.get("only") != "ip" and b_sum.get("only") != "ip"
+            and _key_record_count(a_rec) == 0
+            and _key_record_count(b_rec) == 0):
+        print("警告:两份 dump 的键样本都是 0,键侧没有被验到",
+              file=sys.stderr)
+    # 按样本型的差异计数(#2230):全量数一遍,不受「前 20 条」限制,
+    # 一眼看出差在 IP 侧还是键侧哪一型
+    _ALL_TYPES = ("ipv4_random", "ipv6_random", "ip_hit") + _KEY_TYPES
     if diffs:
+        by_type = {t: 0 for t in _ALL_TYPES}
+        for la, lb in zip(a_rec, b_rec):
+            if la != lb:
+                by_type[json.loads(la)["type"]] += 1
+        print("equiv compare: diffs_by_type "
+              + " ".join(f"{t}={by_type[t]}" for t in _ALL_TYPES))
         print(f"不一致:{len(diffs)}+ 条差异(前 20)")
         for d in diffs[:20]:
             print(d)
@@ -278,13 +360,25 @@ def main(argv=None) -> int:
                    help="时钟锚(epoch 秒);不锚 = 墙钟,两份 dump 要比"
                         "就必须都锚(P1-1)")
     d.add_argument("--out", required=True)
+    d.add_argument("--keys-n", type=int, default=None,
+                   help="命中键样本总数,三型各 1/3;不给 = n × 10%%"
+                        "(#2230)")
+    d.add_argument("--miss-keys", type=int, default=0,
+                   help="掺入库中肯定没有的未收录键,三型各 1/3"
+                        "(#2230)")
+    d.add_argument("--only", choices=("all", "ip", "keys"), default="all",
+                   help="样本面:ip = 只 IP,keys = 只键,all = 缺省"
+                        "(#2230)")
     c = sub.add_parser("compare", help="两份 dump JSONL 逐行对拍")
     c.add_argument("a")
     c.add_argument("b")
     a = ap.parse_args(argv)
     if a.cmd == "dump":
+        if a.only == "keys" and a.keys_n is None:
+            ap.error("--only keys 需要 --keys-n")
         return cmd_dump(Path(a.data), a.n, a.seed, Path(a.out),
-                        asof=a.asof)
+                        asof=a.asof, keys_n=a.keys_n,
+                        miss_keys=a.miss_keys, only=a.only)
     return cmd_compare(Path(a.a), Path(a.b))
 
 
