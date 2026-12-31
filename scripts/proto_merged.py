@@ -389,7 +389,9 @@ def load_names(bucket_dir) -> list[dict]:
     """读桶目录的来源名单并核对必需键(缺键 = 坏输入,退 1)。"""
     names = json.loads((Path(bucket_dir) / "names.json").read_text(encoding="utf-8"))
     for i, n in enumerate(names):
-        for key in ("name", "base"):
+        # epoch_label 也在必需键里:meta.json 的 epochs 段逐源读它,缺键要在
+        # 这里走 ValueError(退 1)而不是后面 KeyError traceback
+        for key in ("name", "base", "epoch_label"):
             if key not in n:
                 raise ValueError(
                     f"proto-merged: names.json item {i} missing key {key!r}")
@@ -465,9 +467,11 @@ def write_seg_bloom(tseg_path, out_path, bits_per_key: float = 10.0,
                 cnt = min(step, n - off)
                 keys = np.frombuffer(mm, dtype="<u4", count=cnt, offset=off * 4)
                 _bloom_add_many(bloom, keys.astype(np.uint64))
-            del keys  # frombuffer 持有 mmap 导出指针,先解除再 close
         finally:
-            # 同 write_sparse_idx:先解除 frombuffer 的引用再 close
+            # frombuffer 持有 mmap 导出指针,先解除再 close;放 finally 是
+            # 为了异常路径也解除,否则 mm.close() 自己抛 BufferError 顶掉原
+            # 异常(同 write_sparse_idx 注释避开的坑)
+            keys = None
             mm.close()
     with open(out_path, "wb") as f:
         f.write(bloom.to_bytes())
@@ -490,6 +494,17 @@ def content_digest(dir_, filenames) -> str:
     return top.hexdigest()
 
 
+def _check_toff_u32(n_members: int) -> None:
+    """toff.u32 是 u32 前缀和:去重后的成员对总数超 2^32 − 1 时 astype 会
+    静默回卷、读侧 members[toff[i]:toff[i+1]] 切错段。抽成小函数是为了
+    能直接钉 2^32 这个值域——夹具造不出这么多成员对(与 u16 来源数硬界
+    同款,cmd_build 的 except (OSError, ValueError) 接住退 1)。"""
+    if n_members > 0xFFFFFFFF:
+        raise ValueError(
+            f"proto-merged: {n_members} member pairs exceed u32 toff offsets"
+            f" (4294967295)")
+
+
 def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
     """第 2 遍(设计稿 §5.1 + §3.1 后四行):逐桶排序、事件去重算段轴,
@@ -499,7 +514,8 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     写 tseg.u32,members 内偏移写 toff.u32(前缀和 + 哨兵,n_tseg + 1 项);
     循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写 meta.json(含
     content_digest)。来源号是 u16:来源数超过 65,536 抛 ValueError(退 1,
-    生产处置归 T18)。返回 (统计, 稀疏索引项数)。"""
+    生产处置归 T18);toff 是 u32:去重后的成员对总数超过 2^32 − 1 同样
+    抛 ValueError(原型硬界,位宽本身归 R10)。返回 (统计, 稀疏索引项数)。"""
     t0 = time.monotonic()
     names = load_names(bucket_dir)
     if len(names) > 65536:
@@ -587,8 +603,6 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             bs.tofile(f_starts)
             nseg_before = nseg
             nseg += len(bs)
-            if not len(bs):
-                continue
             lo = np.searchsorted(bs, st, side="right") - 1
             hi = np.searchsorted(bs, en, side="right") - 1
             span = hi - lo + 1
@@ -603,16 +617,10 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 np.arange(total, dtype=np.int64) - np.repeat(cum, span))
             srcp = np.repeat(src, span)
             if nb_dense:
+                # lo/hi/span/total/cum/segp/srcp 外层已算好(total == 0 已
+                # continue,进到这里 st 非空),不再重算
                 buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
                 if len(st):
-                    lo = np.searchsorted(bs, st, side="right") - 1
-                    hi = np.searchsorted(bs, en, side="right") - 1
-                    span = hi - lo + 1
-                    total = int(span.sum())
-                    cum = np.concatenate(([0], np.cumsum(span[:-1])))
-                    segp = np.repeat(lo, span) + (
-                        np.arange(total, dtype=np.int64) - np.repeat(cum, span))
-                    srcp = np.repeat(src, span)
                     flatbuf = buf.ravel()
                     for d_pos, si in enumerate(dense_idx):
                         segs = segp[srcp == si]
@@ -654,11 +662,16 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             (n_members + starts_off).astype("<u4").tofile(f_toff)
             n_tseg += int(seg_first.sum())
             n_members += len(msrc)
+        _check_toff_u32(n_members)
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
             f.flush()
             os.fsync(f.fileno())
     n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
+    with open(out / "sparse.idx", "rb") as f_sparse:
+        # write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;docstring
+        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync)
+        os.fsync(f_sparse.fileno())
     if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
         raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")
     bloom = write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
@@ -806,7 +819,6 @@ def main(argv=None) -> int:
     pb.add_argument("--buckets", type=_power_of_two(1, 1024), default=256)
     pb.set_defaults(fn=cmd_bucket)
 
-
     pd = sub.add_parser(
         "build", help="第 2 遍:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图 / "
                       "成员表 / 段号布隆 / meta 摘要")
@@ -824,11 +836,6 @@ def main(argv=None) -> int:
     pd.set_defaults(fn=cmd_build)
 
     args = p.parse_args(argv)
-    if getattr(args, "fn", None) is cmd_bucket:
-        n = args.buckets
-        if n & (n - 1):
-            p.error(f"--buckets must be a power of two, got {n}")
-        args.bucket_bits = n.bit_length() - 1
     return args.fn(args)
 
 

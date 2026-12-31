@@ -553,6 +553,12 @@ def test_dense_cap_falls_back_to_all_sparse(tmp_path, capsys):
     partial = json.loads((out / "meta.json").read_text(encoding="utf-8"))
     assert partial["fallback"] == 1 and len(partial["dense_names"]) == 0
     assert partial["nb_dense"] == 0
+    # fallback=1 时密集源也全走稀疏成员表(P2-3):来源号 0(s0)要出现在 members
+    members = np.fromfile(out / "members.u16", dtype="<u2").tolist()
+    assert 0 in members
+    toff = np.fromfile(out / "toff.u32", dtype="<u4").tolist()
+    assert len(toff) == len(np.fromfile(out / "tseg.u32", dtype="<u4")) + 1
+    assert toff[-1] == len(members) == partial["n_members"]
     # 同一输入放宽位宽上限 → 正常进位图,17 位要 3 字节
     out2 = tmp_path / "out2"
     rc = proto_merged.main([
@@ -608,6 +614,10 @@ def test_members_table_matches_brute_force(tmp_path):
             # 同一来源两条相邻 / 重叠记录:同段同源只出现一次
             pairs += [(pairs[0][0], pairs[0][1] + 40),
                       (pairs[1][0] + 1, pairs[1][1] + 10)]
+            # 跨桶全局段号钉子(评审 P2-3):这条落桶 1(bits=2,段号全局编号
+            # = 本桶局部号 + 进桶前的段数 nseg_before),没有它 nseg_before 恒 0,
+            # 把 mseg 的 + nseg_before 去掉测试也绿
+            pairs += [(2**30 + 7, 2**30 + 9)]
         sources.append(_src(name, pairs))
     bdir = _make_buckets(tmp_path, sources)
     out = tmp_path / "out"
@@ -661,7 +671,7 @@ def test_bloom_add_many_equals_pure_add_and_has_no_false_negative(tmp_path):
     sources = [_src(f"s{i}", [(i * 10, i * 10 + 5)]) for i in range(5)]
     bdir = _make_buckets(tmp_path, sources)
     out = tmp_path / "out"
-    stats, _ = proto_merged.build_table(bdir, out, set())
+    stats, _ = proto_merged.build_table(bdir, out, set(), n_buckets_bits=2)
     bloom = _bloom.Bloom.from_bytes((out / "sbloom.bin").read_bytes())
     tseg = np.fromfile(out / "tseg.u32", dtype="<u4")
     assert len(tseg) == stats.n_tseg
@@ -706,16 +716,25 @@ def test_cli_build_prints_members_and_digest(tmp_path, capsys):
     sources = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     bdir = _make_buckets(tmp_path, sources)
     out = tmp_path / "out"
-    rc = proto_merged.main(["build", "--buckets", str(bdir), "--out", str(out)])
+    rc = proto_merged.main(["build", "--buckets", str(bdir), "--out", str(out),
+                            "--bucket-bits", "2"])
     assert rc == 0
     out_text = capsys.readouterr().out
     assert "n_tseg=" in out_text and "n_members=" in out_text
-    tail = [l for l in out_text.splitlines() if "content_digest=" in l][-1]
     tail = [l for l in out_text.splitlines() if "content_digest=" in l][-1]
     digest = tail.split("content_digest=")[1].split()[0]
     assert len(digest) == 64 and int(digest, 16) >= 0
     assert not (out / "build.partial.json").exists()
     assert (out / "meta.json").is_file()
+
+def test_toff_u32_guard_rejects_overflow():
+    # toff u32 守卫钉子(P2-1):夹具造不出 2^32 个成员对,守卫抽成
+    # _check_toff_u32 小函数,直接钉值域——超界退 1 由 cmd_build 的
+    # except ValueError 接住,这里钉函数本身的抛错与边界值
+    with pytest.raises(ValueError, match="exceed u32 toff offsets"):
+        proto_merged._check_toff_u32(2**32)
+    proto_merged._check_toff_u32(0xFFFFFFFF)  # 边界内不抛
+
 
 def test_build_last_bucket_wrap_still_dropped_and_bits_bounds(tmp_path, capsys):
     # bits=1 的末桶(2^32 是桶终点 + 1)照旧丢回绕;--bucket-bits 上界 10(OCR-2248-1)
