@@ -735,6 +735,8 @@ def test_streaming_archive_memory_growth_under_64mb(tmp_path, monkeypatch,
     import tracemalloc
 
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")     # 关反查索引,量归档不量建库
+    # #2267 后缺省开;红线量的是旧路径,显式关掉排序喂入。
+    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", "0")
     rows = [(f"md5:{i:032x}", _Ev({"classification_type": "c2-server",
                                    "verdict": "malicious"}))
             for i in range(10_000)]
