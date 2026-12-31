@@ -140,9 +140,13 @@ def replicate(
     """把基源放大成 n_sources 个副本流(copy 原样共享数组;jitter 边界扰动)。
 
     coverage ∈ (0, 1] 让每个副本只保留基源记录的一个随机子集(R10-②,
-    #2276:贴近真实千源的重叠度,facts-unit-costs §4.2 两两键交集
-    0–0.16%);选记录用独立 rng(第 4 个种子分量),coverage=1.0 时完全不
-    掷骰,产物与旧口径逐字节一致。选完再 jitter,保证同一副本号的可复现性。
+    #2276:让副本只覆盖基源一部分)。coverage 的数值是车道自取、待所有者
+    裁:按 facts-unit-costs §4.2 的「占 A」口径,coverage 0.04 时副本两两
+    记录重叠 ≈ 4%,是 §4.2 两两键交集真实上锚 0.16% 的 25 倍(保守侧)。
+    选记录用独立 rng(第 4 个种子分量),coverage=1.0 时完全不掷骰,
+    copy 口径产物与旧口径逐字节一致。选完再 jitter,保证同一副本号的
+    可复现性。逐记录伯努利下副本可能为空(概率 (1−c)^n,小基源概率不小),
+    空副本照常进源名单。
     """
     if not base:
         return
@@ -378,6 +382,13 @@ def cmd_bucket(args) -> int:
         return 2
     if not base:
         print("proto-merged: no enabled v4 source has records", file=sys.stderr)
+        return 2
+    if not args.n_sources and args.coverage < 1.0:
+        # --n-sources 0 走基源直通,不进 replicate,coverage 会被静默忽略
+        # (评审 P3-2):直接拒绝,不让「设了参数但没生效」装成成功。
+        print("proto-merged: --coverage only applies with --n-sources >= 1"
+              " (0 means base sources only, nothing to subsample)",
+              file=sys.stderr)
         return 2
     if args.n_sources:
         sources = replicate(

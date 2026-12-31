@@ -226,6 +226,18 @@ def test_replicate_coverage_applies_before_jitter_and_is_reproducible():
     assert len(j.st) == len(kept.st)
     assert np.all(j.st <= kept.st) and np.all(j.en >= kept.en)
     assert np.all(j.st[1:] >= j.st[:-1])
+    # 判别力钉死(评审 P3-3):从 kept 用同一 rng [seed, i, j] 重算期望的
+    # jitter 结果(选在 jitter 之前才会逐字节对上;先 jitter 后选会重排),
+    # 与 replicate 的实现逐字同式。
+    n = len(kept.st)
+    exp_rng = np.random.default_rng([7, 0, 0])
+    u = exp_rng.integers(0, 4, size=n).astype(np.int64)
+    v = exp_rng.integers(0, 4, size=n).astype(np.int64)
+    exp_st = np.maximum(kept.st.astype(np.int64) - u, 0).astype(np.uint32)
+    exp_en = np.minimum(kept.en.astype(np.int64) + v, 2**32 - 1).astype(np.uint32)
+    order = np.argsort(exp_st, kind="stable")
+    assert np.array_equal(j.st, exp_st[order])
+    assert np.array_equal(j.en, exp_en[order])
 
 
 def test_cli_synth_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
@@ -260,6 +272,43 @@ def test_cli_coverage_out_of_range_rejected_with_exit_2(tmp_path, capsys):
                            "--out", str(tmp_path / "o"), "--coverage", "0"])
     assert ei2.value.code == 2
     assert "must be in (0, 1]" in capsys.readouterr().err
+
+
+def test_cli_bucket_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
+    # bucket 的 --coverage 接线(评审 P3-3):replicate 收到值 + 首行报 coverage=
+    small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    seen = {}
+    real = proto_merged.replicate
+
+    def record(base, n_sources, mode, seed, jitter_hosts=None, coverage=None):
+        seen["coverage"] = coverage
+        return real(base, n_sources, mode, seed, jitter_hosts, coverage)
+
+    monkeypatch.setattr(proto_merged, "replicate", record)
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
+        "--n-sources", "3", "--mode", "jitter", "--coverage", "0.5"])
+    assert rc == 0
+    assert seen["coverage"] == 0.5
+    assert "coverage=0.5" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_cli_bucket_n_sources_0_with_coverage_rejected_exit_2(
+        tmp_path, monkeypatch, capsys):
+    # --n-sources 0 走基源直通不进 replicate(评审 P3-2):配 --coverage < 1
+    # 不许静默忽略,退 2 点名
+    small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
+        "--n-sources", "0", "--coverage", "0.5"])
+    assert rc == 2
+    assert "--coverage only applies with --n-sources >= 1" in capsys.readouterr().err
 
 
 # ── 6. bucket:切桶落盘(T08 第 1 遍)──────────────────────────────
