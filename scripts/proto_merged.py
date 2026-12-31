@@ -376,6 +376,9 @@ _DENSE_DEFAULT_NAMES = (
     "dbip_city", "geolite_city", "ipinfo_lite", "sapics_origin_asn",
     "rir_delegated", "rir_org", "rir_abuse", "sapics_user_country")
 _SPARSE_EVERY = 1024
+# verify 对拍每这么多段归还一次映射驻留页(见 MergedTable.drop_pages;
+# 2000 段 ≈ 320 KB 成员数据,归还成本可忽略)
+_DROP_EVERY = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -809,20 +812,24 @@ class MergedTable:
             self._mmaps.append(m)
             return m
 
-        self._starts = memoryview(_mm("starts.u32")).cast("I")
+        # 数据面用 ndarray 视图不用 memoryview 切片:CPython 3.12 对 cast 后
+        # 的 memoryview 每次切片都留一个不释放的 buffer export(copy1000
+        # 实测:locate/members 循环 RSS 线性涨到 3.3 GB,close 报
+        # BufferError: cannot close exported pointers exist);frombuffer 只
+        # 建一个常驻 export,切片是普通 ndarray 视图,不泄
+        self._starts = np.frombuffer(_mm("starts.u32"), dtype="<u4")
         # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
         self._enrich = _mm("enrich.u8") if self.nb_dense else None
-        self._members = memoryview(_mm("members.u16")).cast("H")
-        self._tseg = memoryview(_mm("tseg.u32")).cast("I")
-        self._toff = memoryview(_mm("toff.u32")).cast("I")
+        self._members = np.frombuffer(_mm("members.u16"), dtype="<u2")
+        self._tseg = np.frombuffer(_mm("tseg.u32"), dtype="<u4")
+        self._toff = np.frombuffer(_mm("toff.u32"), dtype="<u4")
         from ipdb import _bloom
         self._bloom = _bloom.Bloom.from_bytes(_mm("sbloom.bin"))
         # sparse.idx 每项 8 字节(起点 + 段号);拆成两个 Python 列表预算好,
-        # 查询只做 bisect(mv[::2] 步长切片不可靠,不赌)
-        sparse = memoryview(_mm("sparse.idx")).cast("I")
-        n_items = len(sparse) // 2
-        self._sparse_starts = [sparse[2 * i] for i in range(n_items)]
-        self._sparse_segnos = [sparse[2 * i + 1] for i in range(n_items)]
+        # 查询只做 bisect
+        sparse = np.frombuffer(_mm("sparse.idx"), dtype="<u4")
+        self._sparse_starts = sparse[0::2].tolist()
+        self._sparse_segnos = sparse[1::2].tolist()
         self._axis_pages = 0
         self._closed = False
 
@@ -830,6 +837,22 @@ class MergedTable:
     def axis_pages_read(self) -> int:
         """本次进程 locate 累计读的段轴页数(去重前,每次进页 +1)。"""
         return self._axis_pages
+
+    def drop_pages(self) -> None:
+        """把映射文件的驻留页还给 OS(madvise MADV_DONTNEED;文件只读、
+        页干净,再访问自动从 page cache 重缺页,数据不丢)。
+
+        批量随机访问会连带预读把整个 members.u16 的映射顶进 RSS(copy1000
+        实测:20 万次 members RSS 线性涨到 3.3 GB,RSS 计入映射文件页,
+        与对象泄漏无关),不归还则 verify 峰值随表线性长。
+        """
+        if self._closed:
+            return
+        for m in self._mmaps:
+            try:
+                m.madvise(mmap.MADV_DONTNEED)
+            except (OSError, ValueError):
+                pass
 
     def locate(self, addr: int) -> int | None:
         """段号 = 最后一个起点 ≤ addr 的段;addr 在首段之前 → None。
@@ -864,8 +887,12 @@ class MergedTable:
         if idx in self._bloom:
             i = bisect.bisect_left(self._tseg, idx)
             if i < len(self._tseg) and self._tseg[i] == idx:
-                out.update(
-                    self._members[self._toff[i]:self._toff[i + 1]])
+                # 不直 update 视图切片:切片若走 memoryview 会留 buffer export
+                # (见 __init__ 注释);ndarray 视图不泄;元素转 int,不把
+                # np.uint16 漏给调用方(1 << np.uint16 会截断;集合比较靠
+                # 数值相等,掩不显问题)
+                out.update(map(int,
+                    self._members[self._toff[i]:self._toff[i + 1]]))
         return sorted(out)
 
     def members(self, addr: int) -> list[int]:
@@ -880,13 +907,17 @@ class MergedTable:
     def close(self) -> None:
         if self._closed:
             return
-        # 先放掉 memoryview 导出,否则 mmap.close() 抛 BufferError(先例
-        # _segtable.SegTable.close)
+        # 先放掉引用(memoryview release / ndarray 解引用),否则 mmap.close()
+        # 抛 BufferError: cannot close exported pointers exist(先例
+        # _segtable.SegTable.close);循环变量 v 本身持最后一个引用,循环后
+        # 也要删,否则最后一个文件的导出不释放
         for attr in ("_starts", "_members", "_tseg", "_toff"):
             v = getattr(self, attr, None)
             if v is not None:
-                v.release()
+                if isinstance(v, memoryview):
+                    v.release()
                 delattr(self, attr)
+        del v
         self._bloom = None
         self._enrich = None
         for m in self._mmaps:
@@ -914,24 +945,26 @@ def cmd_query(args) -> int:
 
 
 def _verify_structure(d: Path, meta: dict) -> list[str]:
-    """结构与计数自证,返回不符项的描述行(空 = 全过)。"""
+    """结构与计数自证,返回不符项的描述行(空 = 全过)。
+
+    只点数、不读内容:五项检查都是条数核对,由 os.stat 的字节数折算
+    (members.u16 在 copy1000 上 3 GB,fromfile 整读会把 verify 峰值顶到
+    4.4 GB,评审 P2-1);内容完整性由 digest(sha256 全文件)先行把关。
+    """
     errs: list[str] = []
-    starts = np.fromfile(d / "starts.u32", dtype="<u4")
-    tseg = np.fromfile(d / "tseg.u32", dtype="<u4")
-    toff = np.fromfile(d / "toff.u32", dtype="<u4")
-    members = np.fromfile(d / "members.u16", dtype="<u2")
-    if meta["nseg"] != len(starts):
-        errs.append(f"nseg {meta['nseg']} != starts items {len(starts)}")
-    if meta["n_tseg"] != len(tseg) or len(toff) != len(tseg) + 1:
-        errs.append(f"n_tseg {meta['n_tseg']} != tseg {len(tseg)}"
-                    f" or toff {len(toff)} != tseg+1")
-    if meta["n_members"] != len(members):
-        errs.append(f"n_members {meta['n_members']} != members items {len(members)}")
+    n = {name: (d / name).stat().st_size for name in _DATA_FILES}
+    if meta["nseg"] != n["starts.u32"] // 4:
+        errs.append(f"nseg {meta['nseg']} != starts items {n['starts.u32'] // 4}")
+    if meta["n_tseg"] != n["tseg.u32"] // 4 or n["toff.u32"] // 4 != meta["n_tseg"] + 1:
+        errs.append(f"n_tseg {meta['n_tseg']} != tseg {n['tseg.u32'] // 4}"
+                    f" or toff {n['toff.u32'] // 4} != tseg+1")
+    if meta["n_members"] != n["members.u16"] // 2:
+        errs.append(f"n_members {meta['n_members']} != members items {n['members.u16'] // 2}")
     want = meta["nseg"] * meta["nb_dense"]
-    got = (d / "enrich.u8").stat().st_size
+    got = n["enrich.u8"]
     if got != want:
         errs.append(f"enrich.u8 {got} bytes != nseg*nb_dense {want}")
-    bloom_len = (d / "sbloom.bin").stat().st_size
+    bloom_len = n["sbloom.bin"]
     want = 14 + meta["bloom"]["nbits"] // 8
     if bloom_len != want:
         errs.append(f"sbloom.bin {bloom_len} bytes != 14+nbits/8 {want}")
@@ -939,40 +972,50 @@ def _verify_structure(d: Path, meta: dict) -> list[str]:
 
 
 def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
-                        seg_filter: np.ndarray) -> dict[int, set[int]]:
+                        seg_filter: np.ndarray):
     """暴力算法:流式读桶文件,每条记录用 searchsorted 在段轴上算 lo..hi
     (不走 T09 的桶内算法;lo/hi 公式与建表侧相同——两条路对照的是成员
     表 / 位图的写入,段号映射本身两边同式,不互为独立验证),落在
     seg_filter(升序去重的抽样段号数组)里的 (段号, 来源号) 收成
-    {段号: {来源号}}。只对「与抽样段有交集的记录」展开交集本身:
+    {段号: 来源位掩码}(来源号进位不进集合:20 万抽样段 × 千源级集合的
+    Python set 每项几百字节,位掩码一个 int 搞定;位序 = 来源号)。逐桶
+    yield(段不跨桶,各桶字典独立,调用方边收边对拍、不留全表字典);
+    只对「与抽样段有交集的记录」展开交集本身:
     lo..hi 与 seg_filter 的交集由 searchsorted 的左右界 [a, b) 给出,
     不再整桶展开 span(copy1000 密集副本单条横跨整桶,全展开峰值 4.3 GB,
     评审 P2-1;交集上界 = 抽样段数,内存不随表增长)。"""
-    out: dict[int, set[int]] = {}
+    # 每次读这么多行(× 12 字节)再 searchsorted:整桶 fromfile 的大桶
+    # (copy1000 最大 63 MB)加上 lo/hi/a/b 的 int64 中间数组会顶几百 MB;
+    # 分块后中间数组随块长走,语义不变(逐块收进同一字典,并集)
+    _CHUNK_ROWS = 1 << 20
     seg_filter = np.asarray(seg_filter, dtype=np.int64)
     for p in sorted((Path(bdir) / "buckets").glob("b*.u32")):
-        flat = np.fromfile(p, dtype="<u4")
-        if not flat.size:
-            continue
-        rec = flat.reshape(-1, 3)
-        st, en, src = rec[:, 0], rec[:, 1], rec[:, 2]
-        lo = np.searchsorted(starts, st, side="right") - 1
-        hi = np.searchsorted(starts, en, side="right") - 1
-        a = np.searchsorted(seg_filter, lo, side="left")
-        b = np.searchsorted(seg_filter, hi, side="right")
-        hit = b > a
-        if not hit.any():
-            continue
-        aa = a[hit]
-        cnt = (b - a)[hit]
-        cum = np.concatenate(([0], np.cumsum(cnt[:-1])))
-        total = int(cnt.sum())
-        segp = seg_filter[np.repeat(aa, cnt) + (
-            np.arange(total, dtype=np.int64) - np.repeat(cum, cnt))]
-        srcp = np.repeat(src[hit].astype(np.int64), cnt)
-        for seg, sid in zip(segp.tolist(), srcp.tolist()):
-            out.setdefault(int(seg), set()).add(int(sid))
-    return out
+        out: dict[int, int] = {}
+        n_rows = p.stat().st_size // 12
+        for row0 in range(0, n_rows, _CHUNK_ROWS):
+            rows = min(_CHUNK_ROWS, n_rows - row0)
+            flat = np.fromfile(p, dtype="<u4", count=rows * 3,
+                               offset=row0 * 12)
+            rec = flat.reshape(-1, 3)
+            st, en, src = rec[:, 0], rec[:, 1], rec[:, 2]
+            lo = np.searchsorted(starts, st, side="right") - 1
+            hi = np.searchsorted(starts, en, side="right") - 1
+            a = np.searchsorted(seg_filter, lo, side="left")
+            b = np.searchsorted(seg_filter, hi, side="right")
+            hit = b > a
+            if not hit.any():
+                continue
+            aa = a[hit]
+            cnt = (b - a)[hit]
+            cum = np.concatenate(([0], np.cumsum(cnt[:-1])))
+            total = int(cnt.sum())
+            segp = seg_filter[np.repeat(aa, cnt) + (
+                np.arange(total, dtype=np.int64) - np.repeat(cum, cnt))]
+            srcp = np.repeat(src[hit].astype(np.int64), cnt)
+            for seg, sid in zip(segp.tolist(), srcp.tolist()):
+                out[int(seg)] = out.get(int(seg), 0) | (1 << int(sid))
+        if out:
+            yield out
 
 
 def cmd_verify(args) -> int:
@@ -993,19 +1036,38 @@ def cmd_verify(args) -> int:
     segs = list(range(nseg)) if nseg <= args.sample \
         else rng.sample(range(nseg), args.sample)
     starts = np.fromfile(d / "starts.u32", dtype="<u4")
-    brute = _brute_pairs_by_seg(Path(args.buckets), starts,
-                                np.array(sorted(segs), dtype=np.int64))
+    segs_set = set(segs)
     mt = MergedTable(d)
     try:
         mismatches = 0
-        for seg in segs:
-            table_ids = set(mt.members(int(starts[seg])))
-            brute_ids = brute.get(seg, set())
-            if table_ids != brute_ids:
+
+        # 逐桶对拍:段不跨桶,收到哪桶比哪桶,不积全表字典(P2-1);
+        # _check 内每 _DROP_EVERY 段把映射驻留页还给 OS,随机访问的
+        # 预读不积到整表(见 MergedTable.drop_pages)
+        dropped = 0
+
+        def _check(seg, brute_mask):
+            nonlocal mismatches, dropped
+            table_mask = 0
+            for i in mt.members(int(starts[seg])):
+                table_mask |= 1 << i
+            dropped += 1
+            if dropped >= _DROP_EVERY:
+                mt.drop_pages()
+                dropped = 0
+            if table_mask != brute_mask:
                 mismatches += 1
                 if mismatches <= 10:
-                    print(f"seg={seg} table={sorted(table_ids)}"
-                          f" brute={sorted(brute_ids)}", file=sys.stderr)
+                    print(f"seg={seg} table={table_mask:#x}"
+                          f" brute={brute_mask:#x}", file=sys.stderr)
+
+        for local in _brute_pairs_by_seg(Path(args.buckets), starts,
+                                         np.array(sorted(segs), dtype=np.int64)):
+            for seg, brute_ids in local.items():
+                segs_set.discard(seg)
+                _check(seg, brute_ids)
+        for seg in segs_set:  # 没被任何桶命中的抽样段:暴力侧为空
+            _check(seg, 0)
     finally:
         mt.close()
     if mismatches:

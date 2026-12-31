@@ -1026,14 +1026,22 @@ def test_brute_pairs_by_seg_only_expands_intersection(tmp_path):
     seg = int(nseg // 2)
     proto_merged.np.repeat = _repeat
     try:
-        got = proto_merged._brute_pairs_by_seg(
-            _bdir, starts, np.array([seg], dtype=np.int64))
+        locals_ = list(proto_merged._brute_pairs_by_seg(
+            _bdir, starts, np.array([seg], dtype=np.int64)))
     finally:
         proto_merged.np.repeat = real_repeat
-    # 结果与读侧一致(交集过滤不丢成员)
+    # 结果与读侧一致(交集过滤不丢成员;逐桶 yield,单桶 = 单字典;
+    # 字典值是来源位掩码,与读侧集合比时转回集合)
+    got: dict[int, int] = {}
+    for local in locals_:
+        for k, v in local.items():
+            got[k] = got.get(k, 0) | v
     mt = proto_merged.MergedTable(out)
     try:
-        assert got.get(seg, set()) == set(mt.members(int(starts[seg])))
+        want = 0
+        for i in mt.members(int(starts[seg])):
+            want |= 1 << i
+        assert got.get(seg, 0) == want
     finally:
         mt.close()
     # 密集副本横跨整轴:单条记录 span = nseg,抽样交集 = 1;物化总量必须
