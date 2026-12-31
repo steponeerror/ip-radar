@@ -832,9 +832,9 @@ def main(argv=None) -> None:
     pb.add_argument("--table", required=True)
     pb.add_argument("--sidecars", default=None,
                     help="边车目录(缺省 = <table>/negidx,取命中样本)")
-    pb.add_argument("--n", type=int, default=20000)
+    pb.add_argument("--n", type=_bounded_int(1), default=20000)
     pb.add_argument("--miss-ratio", type=_ratio_float, default=0.5)
-    pb.add_argument("--rounds", type=int, default=2)
+    pb.add_argument("--rounds", type=_bounded_int(1), default=2)
     pb.add_argument("--seed", type=int, default=2221)
     pb.add_argument("--json", default=None)
     pb.add_argument("--family", default=None, help="只跑一族;缺省全部")
