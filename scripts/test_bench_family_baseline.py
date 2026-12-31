@@ -344,6 +344,16 @@ def test_run_hot_keeps_last_two_rounds(tmp_path, monkeypatch):
     # 第 1 轮被吃掉:总时钟推进 = 3 轮 ×(miss 0+1+2+3+4 = 10ms
     # + few 3ms + many 7ms) = 60ms
     assert clock.now == 60 * 1_000_000
+    # 每轮种子随轮次派生,三轮不同序(OCR-2240-r3-3:同 seed 同序等于没重排)
+    seeds = []
+    orig_random = fb.random.Random
+    monkeypatch.setattr(fb.random, "Random",
+                        lambda s: seeds.append(s) or orig_random(s))
+    rc, out_s, _ = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                            tiers="hot", out_name="hot2.json")
+    assert rc == 0
+    # miss / few / many 各族 3 轮:种子 = base + 轮次
+    assert seeds == [2220, 2221, 2222] * 3
 
 
 # ── 7. 分母口径:--arm today 关 SEGTABLE,merged 不动 ─────────────
@@ -397,6 +407,22 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
                 "rchar": None, "read_bytes": None}
 
     monkeypatch.setattr(fb.bqs, "_io_snapshot", fake_io)
+    # 源槽刷新(OCR-2240-r3-2):带 _lmdb_base 的源每样本 load 一次,
+    # 重开开销留在计时窗外;不带 _lmdb_base 的源不被碰
+    loads = []
+    class _LmdbSrc:
+        name = "fake"
+        filename = "fake"
+        _lmdb_base = Path("/fake")
+        flat_array = ("v4",)
+        def load(self):
+            loads.append(self.filename)
+    monkeypatch.setattr(reg, "enabled_sources",
+                        lambda: [_LmdbSrc()])
+    # epochs 指纹也要跟 enabled_sources 一致,免得撞保鲜检查
+    monkeypatch.setattr(fb.be, "_epochs_fingerprint",
+                        lambda _reg: ({"fake": 1}, "fake-md5"))
+    samples = _samples_doc(reg)
     rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples,
                               tiers="first-touch", out_name="ft.json")
     assert rc == 0, out_s
@@ -410,6 +436,9 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     # 每样本 close → drop → 重开两个现役 env(meta 页,不进计时窗)→
     # 查(OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页冷读算进 wall)
     assert events == ["close", "drop", "open", "open"] * 7
+    assert len(loads) == 7  # 每样本一次槽刷新(所有 fake 源都带 _lmdb_base)
+    # flat_sources 按真值判(flat_array 缺省空元组,不是 None;OCR-2240-r3-1)
+    assert doc["flat_sources"] == 1
     ft_miss = fam["miss"]["first-touch"]
     assert ft_miss["majflt_mean"] == 2.0
     assert ft_miss["valid_ratio"] == 1.0

@@ -294,7 +294,9 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
     cpu: list[int] = []
     for _round in range(3):
         order = list(keys)
-        random.Random(seed).shuffle(order)
+        # 种子随轮次派生:同一个 seed 三轮同序的话,shuffle 等于没重排
+        # (OCR-2240-r3-3);仍保持同种子逐字节确定
+        random.Random(seed + _round).shuffle(order)
         for key in order:
             t0 = _perf_ns()
             c0 = _cpu_ns()
@@ -310,7 +312,7 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
 
 
 def _cold_tier(registry, keys: list[str], paths, *,
-               warm_first: bool) -> dict:
+               warm_first: bool, refresh=None) -> dict:
     """清缓存档的公共体(first-touch 与 PR-B 的 cache 共用;cache 先
     保温再清,warm_first=True)。每个样本查之前 _drop_page_cache;
     每 25 个样本抽 1 个在清完之后量一次常驻比例(≤0.5 才算有效,
@@ -348,6 +350,11 @@ def _cold_tier(registry, keys: list[str], paths, *,
                 ratios.append(rs["resident_ratio"])
         for p in paths:
             _l.open_env_read(Path(p).parent)
+        # 源槽也刷到新 env(OCR-2240-r3-2):close_read_envs 不碰源对象,
+        # 槽里 _reader4/_reader6 还指着已关的旧 env,不刷的话计时窗内
+        # registry.lookup 会逐源抛 lmdb.Error 走 _reopen_after_fault
+        if refresh is not None:
+            refresh()
         io0 = bqs._io_snapshot()
         t0 = _perf_ns()
         registry.lookup(key)
@@ -417,6 +424,9 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
 
     before = _dir_fingerprint(data)
     paths = bqs._active_data_mdb_paths(registry)
+    # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
+    refresh = lambda: [s.load() for s in registry.enabled_sources()
+                       if getattr(s, "_lmdb_base", None) is not None]
     results: dict[str, dict] = {}
     for fam in fam_list:
         cells_doc = fam_all[fam]
@@ -435,9 +445,11 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                 elif tier == "hot":
                     st = _hot_tier(registry, keys, seed)
                 elif tier == "cache":
-                    st = _cold_tier(registry, keys, paths, warm_first=True)
+                    st = _cold_tier(registry, keys, paths, warm_first=True,
+                                    refresh=refresh)
                 else:
-                    st = _cold_tier(registry, keys, paths, warm_first=False)
+                    st = _cold_tier(registry, keys, paths, warm_first=False,
+                                    refresh=refresh)
                 results[fam][cell][tier] = st
                 print(f"bench-family-baseline: run {fam} {cell} {tier} "
                       f"n={st['n']} p50={st['p50_ms']}ms "
@@ -446,8 +458,10 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                          f"valid={st['valid_ratio']}"
                          if "majflt_mean" in st else ""))
 
+    # 口径同仓内判法("v4" in flat_array):flat_array 缺省是空元组不是
+    # None,is not None 判法会恒真(OCR-2240-r3-1)
     flat_sources = sum(1 for s in registry.enabled_sources()
-                       if getattr(s, "flat_array", None) is not None)
+                       if getattr(s, "flat_array", ()))
     doc = {"schema": RUN_SCHEMA, "arm": arm, "tiers": tier_list,
            "seed": seed, "git_head": be._git_head(), "epochs": epochs,
            "epochs_md5": epochs_md5, "epoch_drift": epoch_drift,
