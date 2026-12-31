@@ -9,6 +9,17 @@
 起点 ≤ 地址的项;② 段轴只读对应那一页、页内二分,恒 1 页;③ 富化位图
 那一行;④ 段号布隆,否 → 结束;⑤ 位图 ∪ 成员表。``axis_pages_read``
 是本次进程 ``locate`` 累计读的段轴页数,自证「查段轴只读 1 页」用)。
+``bench``(T12,量法出处 = 设计稿 §10):样本取自段轴(``--n`` 一半段内
+随机、一半段起点,种子 ``--seed``),三格按非密集成员数分(miss = 0、
+few = 1–2、many = ≥ 3);热查先整批预热再计 ``--rounds`` 轮,单地址
+``time.perf_counter_ns`` 包住 ``members(addr)``,取中位数那一轮,进程级
+``ru_majflt`` 差 ÷ 地址数随轮报;首次触盘 = close 退映射 → 六个数据文件
+``posix_fadvise DONTNEED`` 整文件逐出(段号布隆不逐,重开重读常驻;P1-1
+评审修复:逐出名单曾错含 ``sbloom.bin``,与这里写的口径相反,量出来的
+冷读数被布隆缺页污染)→ 重开整批计时 + 缺页。冷查按格顺序 miss → few
+→ many 跑,后面格吃前面格缺进来的页:对 miss 线(第一个跑)是保守
+方向,对 few / many 是乐观方向。冷热两套口径的分界:热查的页在缓存、
+``ru_majflt`` 近 0;冷查的 ``ru_majflt`` 含真触盘。
 
 build:顺序读 ``bucket`` 落好的桶目录,逐桶按(起点, 终点, 来源号)排序,
 用「全部起点 ∪ (终点 + 1)」去重得到该桶的段起点,追加写 ``starts.u32``
@@ -79,6 +90,7 @@ import json
 import mmap
 import os
 import random
+import resource
 import sys
 import time
 from dataclasses import dataclass
@@ -1201,6 +1213,171 @@ def cmd_equiv(args) -> int:
         mt.close()
 
 
+# ── bench(T12,设计稿 §10 量法;计时 time.perf_counter_ns、缺页
+# resource.getrusage().ru_majflt、丢页 os.posix_fadvise DONTNEED)───────
+
+# 三格按非密集成员数分(miss = 0、few = 1–2、many = ≥ 3;与设计稿 §10 一致)
+_BENCH_CELLS = ("miss", "few", "many")
+
+
+def _bench_cell(non_dense: int) -> str:
+    if non_dense == 0:
+        return "miss"
+    return "few" if non_dense <= 2 else "many"
+
+
+def _bench_percentile(sorted_us: list[float], q: float) -> float | None:
+    """最近邻分位:sorted_us 已升序,q ∈ (0, 1];空列回 None(n=0 格,
+    机读件写 null,0.0 会被下游读成「最好」——review-2289-r2 P1-1)。"""
+    if not sorted_us:
+        return None
+    return sorted_us[min(len(sorted_us) - 1, int(len(sorted_us) * q))]
+
+
+def _bench_majflt() -> int:
+    return resource.getrusage(resource.RUSAGE_SELF).ru_majflt
+
+
+def bench_one(mt, addrs) -> dict:
+    """一轮:逐地址 perf_counter_ns 包住 ``members(addr)``,前后 ru_majflt
+    差随轮带回(缺页计数是进程级的,只能在整批前后各取一次)。"""
+    f0 = _bench_majflt()
+    times: list[float] = []
+    for a in addrs:
+        s = time.perf_counter_ns()
+        mt.members(a)
+        times.append((time.perf_counter_ns() - s) / 1000.0)
+    return {"times_us": times, "majflt": _bench_majflt() - f0}
+
+
+_BENCH_EVICT_FILES = tuple(
+    n for n in _DATA_FILES if n != "sbloom.bin")  # 布隆必驻,不逐(review-2289-r1 P1-1)
+
+
+def _bench_fadvise(d: Path) -> None:
+    """把六个数据文件的页从页缓存逐出(段号布隆不逐:重开表时 ``Bloom
+    .from_bytes`` 的 bits 是 mmap 上的 memoryview,逐了它冷查批的每次
+    ``in`` 判断都会缺布隆页)。调用方应先 close 掉映射:
+    fadvise DONTNEED 只丢 page cache,不动已映射页(T11 读侧教训)。"""
+    for name in _BENCH_EVICT_FILES:
+        p = d / name
+        if p.exists() and p.stat().st_size > 0:
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(fd)
+
+
+def cmd_bench(args) -> int:
+    t0 = time.monotonic()
+    d = Path(args.table)
+    meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    files_bytes = sum((d / n).stat().st_size for n in _DATA_FILES)
+    print(f"proto-merged: bench table={d.name} files_bytes={files_bytes}"
+          f" dense={meta.get('nb_dense', 0)} fallback={meta.get('fallback', 0)}"
+          f" nseg={meta['nseg']} n_members={meta['n_members']}")
+    starts = np.fromfile(d / "starts.u32", dtype="<u4")
+    nseg = len(starts)
+    if nseg == 0:
+        print("proto-merged: bench empty table (nseg=0)", file=sys.stderr)
+        return 2
+    rng = random.Random(args.seed)
+    addrs: list[int] = []
+    n_mid = args.n // 2
+    for _ in range(n_mid):  # 一半随机落在段内,末段到 2^32 − 2
+        i = rng.randrange(nseg)
+        lo = int(starts[i])
+        hi = (int(starts[i + 1]) - 1 if i + 1 < nseg else 2**32 - 2)
+        addrs.append(rng.randint(lo, max(hi, lo)))
+    for _ in range(args.n - n_mid):  # 一半是段起点
+        addrs.append(int(starts[rng.randrange(nseg)]))
+    mt = MergedTable(d)
+    try:
+        dense_ids = set(mt._dense_ids)
+        # 预热整批(页进缓存)顺带算每地址的非密集成员数(格标签;
+        # 放在计时前,成员查询本身不计进热查时间轴)
+        cell_of: list[str] = []
+        for a in addrs:
+            cell_of.append(_bench_cell(
+                len(set(mt.members(a)) - dense_ids)))
+        by_cell = {c: [] for c in _BENCH_CELLS}
+        for a, c in zip(addrs, cell_of):
+            by_cell[c].append(a)
+        rounds = [bench_one(mt, addrs) for _ in range(args.rounds)]
+        # 三轮取中位数那一轮:按该轮全样本中位数排序取中间那轮
+        med_of = [sorted(r["times_us"])[len(addrs) // 2] for r in rounds]
+        pick = sorted(range(len(rounds)), key=lambda i: med_of[i])[len(rounds) // 2]
+        hot = rounds[pick]
+        hot_majflt = hot["majflt"] / len(addrs)
+        # 首次触盘:close(退映射)→ fadvise 逐六个数据文件 → 重开(布隆常驻)
+        mt.close()
+        _bench_fadvise(d)
+        mt = MergedTable(d)
+        # 只暖布隆(已常驻)与一个地址的段轴页 / 位图行 / 成员行及其预读窗
+        # (1/整批,可忽略),不计进冷查
+        mt.members(addrs[0])
+        axis_before = mt.axis_pages_read
+        cold_cells: dict[str, list[float]] = {}
+        cold_majflt: dict[str, float] = {}
+        for c in _BENCH_CELLS:
+            cas = by_cell[c]
+            if not cas:
+                cold_cells[c] = []
+                continue
+            r = bench_one(mt, cas)
+            cold_cells[c] = r["times_us"]
+            cold_majflt[c] = r["majflt"] / len(cas)
+        axis_pages = (mt.axis_pages_read - axis_before) / len(addrs)
+        json_out = {"table": d.name, "n": len(addrs), "rounds": args.rounds,
+                    "seed": args.seed, "hot_round": pick,
+                    "axis_pages_per_query": axis_pages,
+                    "cells": {}, "samples": [
+                        {"addr": a, "cell": c} for a, c in zip(addrs, cell_of)]}
+        def fmt(v) -> str:
+            return "nan" if v is None else f"{v:.2f}"
+
+        def fmt4(v) -> str:
+            return "nan" if v is None else f"{v:.4f}"
+
+        for c in _BENCH_CELLS:
+            h_sorted = sorted(t for t, cc in zip(hot["times_us"], cell_of) if cc == c)
+            c_sorted = sorted(cold_cells[c])
+            n_c = sum(1 for cc in cell_of if cc == c)
+            # n=0 的格没有样本:机读件写 null(0.0 会被下游读成「最好」),
+            # stdout 打 nan(review-2289-r1 P2-2;死码守卫已删——review-2289-r2 P1-1)
+            stats = {
+                "n": n_c,
+                "hot_p50_us": _bench_percentile(h_sorted, 0.50),
+                "hot_p95_us": _bench_percentile(h_sorted, 0.95),
+                "hot_mean_us": (sum(h_sorted) / len(h_sorted)) if h_sorted else None,
+                "cold_p50_us": _bench_percentile(c_sorted, 0.50),
+                "cold_p95_us": _bench_percentile(c_sorted, 0.95),
+                # 热查缺页是进程级整批计数,不按格拆:各格报同一个每查值
+                "hot_majflt_per_query": hot_majflt,
+                "cold_majflt_per_query": cold_majflt.get(c),
+            }
+            json_out["cells"][c] = stats
+            print(f"proto-merged: bench table={d.name} cell={c} n={n_c}"
+                  f" hot_p50_us={fmt(stats['hot_p50_us'])}"
+                  f" hot_p95_us={fmt(stats['hot_p95_us'])}"
+                  f" cold_p50_us={fmt(stats['cold_p50_us'])}"
+                  f" cold_p95_us={fmt(stats['cold_p95_us'])}"
+                  f" hot_majflt_per_query={fmt4(stats['hot_majflt_per_query'])}"
+                  f" cold_majflt_per_query={fmt4(stats['cold_majflt_per_query'])}"
+                  f" axis_pages={axis_pages:.6f}")
+        if args.json:
+            Path(args.json).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.json).write_text(
+                json.dumps(json_out, ensure_ascii=False, indent=1) + "\n")
+        print(f"proto-merged: bench done table={d.name} rounds={args.rounds}"
+              f" secs={time.monotonic() - t0:.1f}"
+              f" peak_rss_mb={_peak_rss_mb():.0f}")
+        return 0
+    finally:
+        mt.close()
+
+
 def _bounded_int(lo: int, hi: int | None = None):
     """argparse type:[lo, hi] 内的整数(上界可选,由调用点给)。"""
     def parse(v: str) -> int:
@@ -1291,6 +1468,18 @@ def main(argv=None) -> int:
                     help="随机地址数(再抽同数的桶记录命中地址)")
     pe.add_argument("--seed", type=_bounded_int(0), default=2221)
     pe.set_defaults(fn=cmd_equiv)
+
+    pn = sub.add_parser(
+        "bench", help="查询量法(设计稿 §10):热查 p50/p95、首次触盘、每查缺页、"
+                      "段轴读页;三格按非密集成员数分")
+    pn.add_argument("--table", required=True, help="build 的输出表目录(只读)")
+    pn.add_argument("--n", type=_bounded_int(1), default=20000,
+                    help="样本地址数(一半段内随机、一半段起点)")
+    pn.add_argument("--rounds", type=_bounded_int(1), default=3,
+                    help="热查计时轮数(先整批预热,取中位数那一轮)")
+    pn.add_argument("--seed", type=_bounded_int(0), default=2221)
+    pn.add_argument("--json", default=None, help="机读件落盘路径")
+    pn.set_defaults(fn=cmd_bench)
 
     args = p.parse_args(argv)
     if getattr(args, "fn", None) is cmd_bucket:
