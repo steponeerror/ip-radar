@@ -143,9 +143,9 @@ def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
 def _make_small_table(tmp_path: Path, n: int = 1201):
     """三边车、约 n 个摘要(跨 ≥3 页),含跨 2 源与跨 3 源的摘要。"""
     base = list(range(1000, 1000 + n))
-    s1 = _write_sidecar(tmp_path / "a.u64", base)
-    s2 = _write_sidecar(tmp_path / "b.u64", base[:400] + base[800:])
-    s3 = _write_sidecar(tmp_path / "c.u64", base[:200] + base[400:600] + [base[-1]])
+    s1 = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", base)
+    s2 = _write_sidecar(tmp_path / "b.strkeys.lmdb.negidx.1.u64", base[:400] + base[800:])
+    s3 = _write_sidecar(tmp_path / "c.strkeys.lmdb.negidx.1.u64", base[:200] + base[400:600] + [base[-1]])
     out = tmp_path / "t"
     pk.merge_sidecars([s1, s2, s3], ["a", "b", "c"], out)
     meta = {"names": ["a", "b", "c"], "n_keys": None, "n_extra": None,
