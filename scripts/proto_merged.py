@@ -33,11 +33,12 @@ T12 的 copy1000-b 只传 ≤16 个后缀名即可);超过 ``--max-dense`` 位�
 ``bucket --buckets`` 一致:桶文件号超出位宽退 2;位宽给大(桶比声称的
 少)由桶内记录归属校验拦下,按坏输入退 1。
 
-成员表三件(设计稿 §3.1 后四行):同循环里把非密集源的 (段号, 来源号) 对
-按 (段号, 来源号) 稳定排序(段号主序、来源号次序),来源号顺序追加写
-``members.u16``(小端 u2;来源号是 u16,来源数超过 65,536 退 1——原型硬
-界,生产处置归 T18);去重后的段号升序追加写 ``tseg.u32``(段不跨桶,桶
-与桶之间全局单调,整文件升序);``toff.u32`` 写前缀和 + 哨兵,共
+成员表三件(设计稿 §3.1 后四行;#2259 / R10-① 改事件归并):把非密集源
+每条记录拆成加 / 删事件流(加事件在段起点 ``lo``、删事件在段终点 + 1
+``hi + 1``),按段位置逐位置归并,维护每来源的活跃覆盖计数;计数 > 0 的
+来源按来源号升序追加写 ``members.u16``(小端 u2;来源号是 u16,来源数超过
+65,536 退 1——原型硬界,生产处置归 T18);有成员的段号升序追加写
+``tseg.u32``(段不跨桶,桶与桶之间全局单调,整文件升序);``toff.u32`` 写前缀和 + 哨兵,共
 ``n_tseg + 1`` 项,第 i 项 = 第 i 个 tseg 段在 members 里的起始下标,末项
 = ``n_members``(读侧 ``members[toff[i]:toff[i+1]]`` 不特判最后一段);
 同一来源的重复记录在同段只计一次。段号布隆 ``sbloom.bin`` 用 T06 的
@@ -713,8 +714,9 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
     """第 2 遍(设计稿 §5.1 + §3.1 后四行):逐桶排序、事件去重算段轴,
     顺序追加写 starts.u32 与 enrich.u8(密集源位图),再写 sparse.idx;
-    同循环把非密集源的 (段号, 来源号) 对按 (段号, 来源号) 稳定排序追加进
-    members.u16(去重:同一来源的重复记录在同段只计一次),去重后的段号
+    同循环用「加事件(段起点)/ 删事件(段终点 + 1)」事件归并维护逐源覆盖
+    计数(T19 扫段式,不物化 (段号, 来源号) 对),把计数 > 0 的来源号升序
+    追加进 members.u16(去重:同一来源的重复记录在同段只计一次),去重后的段号
     写 tseg.u32,members 内偏移写 toff.u32(前缀和 + 哨兵,n_tseg + 1 项);
     循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写 meta.json(含
     content_digest)。来源号是 u16:来源数超过 65,536 抛 ValueError(退 1,
@@ -816,55 +818,104 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 if nb_dense:
                     np.zeros((len(bs), nb_dense), dtype=np.uint8).tofile(f_enrich)
                 continue
-            cum = np.concatenate(([0], np.cumsum(span[:-1])))
-            segp = np.repeat(lo, span) + (
-                np.arange(total, dtype=np.int64) - np.repeat(cum, span))
-            srcp = np.repeat(src, span)
+            # 密集源位图:只为 dense 源逐源展开覆盖段(T19 扫段式改造的一部分,
+            # 不再为成员表物化全量 (段, 源) 对);bitwise_or.at 按 d_pos 升序
+            # 逐源置位,与旧算法同序同结果
             if nb_dense:
-                # lo/hi/span/total/cum/segp/srcp 外层已算好;total == 0 已
-                # continue,进到这里 st 必非空,不再重算、也不需要守卫
                 buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
                 flatbuf = buf.ravel()
                 for d_pos, si in enumerate(dense_idx):
-                    segs = segp[srcp == si]
+                    m = src == si
+                    if not m.any():
+                        continue
+                    lo_d = lo[m]
+                    hi_d = hi[m]
+                    span_d = hi_d - lo_d + 1
+                    tot_d = int(span_d.sum())
+                    cum_d = np.concatenate(([0], np.cumsum(span_d[:-1])))
+                    segd = np.repeat(lo_d, span_d) + (
+                        np.arange(tot_d, dtype=np.int64) - np.repeat(cum_d, span_d))
                     np.bitwise_or.at(
-                        flatbuf, segs * nb_dense + (d_pos >> 3),
+                        flatbuf, segd * nb_dense + (d_pos >> 3),
                         np.uint8(1 << (d_pos & 7)))
                 buf.tofile(f_enrich)
-            # 成员表:非密集源的 (段号, 来源号) 对,(段号, 来源号) 稳定排序;
-            # 排序后同段同源的重复对相邻,只保留首个(同一来源的重复记录同段
-            # 只计一次)。段号用全局编号 = 本桶局部号 + 进桶前的段数
-            # nseg_before(段不跨桶,整文件段号升序;桶边界不补齐)
-            keep = (~np.isin(srcp, dense_ids) if len(dense_ids)
-                    else np.ones(total, dtype=bool))
-            msrc = srcp[keep]
-            mseg = segp[keep] + nseg_before
-            morder = np.lexsort((msrc, mseg))
-            msrc = msrc[morder]
-            mseg = mseg[morder]
-            # 同段同源的重复对相邻,只保留首个写进 members(同一来源的重复
-            # 记录同段只计一次);段首标记与对首标记分开算——tseg/toff 按
-            # 段界,members 按去重后的对
-            first_pair = np.ones(len(mseg), dtype=bool)
-            if len(mseg) > 1:
-                first_pair[1:] = (mseg[1:] != mseg[:-1]) | (msrc[1:] != msrc[:-1])
-            msrc = msrc[first_pair]
-            mseg = mseg[first_pair]
-            msrc.astype("<u2").tofile(f_members)
-            seg_first = np.ones(len(mseg), dtype=bool)
-            if len(mseg) > 1:
-                seg_first[1:] = mseg[1:] != mseg[:-1]
-            mseg[seg_first].astype("<u4").tofile(f_tseg)
-            # 前缀和(不含哨兵):toff 本桶各段项 = 全局成员起始下标
-            # (n_members 是进桶前的数,counts 是本桶各段的成员数);
-            # 末哨兵循环外统一写,末项 = n_members 总数
-            counts = np.diff(np.concatenate(
-                (np.flatnonzero(seg_first), [len(mseg)])))
-            starts_off = np.concatenate(([0], counts[:-1].cumsum())) \
-                if len(counts) else np.zeros(0, dtype=np.int64)
-            (n_members + starts_off).astype("<u4").tofile(f_toff)
-            n_tseg += int(seg_first.sum())
-            n_members += len(msrc)
+            # 成员表(扫段式,T19 #2259,所有者裁决 R10-①):不再把 (段, 源)
+            # 对物化出来 lexsort——jitter1000 最大单桶 27 亿对 ≈ 44 GB 必 OOM
+            # (T10 work-log 实测)。改事件归并:每条稀疏记录两枚事件——加事件
+            # 在段 lo(覆盖计数 +1)、删事件在段 hi+1(−1);段 [s_k, s_{k+1})
+            # 的成员 = 计数 > 0 的来源号(集合语义,同一来源的重复记录同段只
+            # 计一次),升序 = flatnonzero 的自然序。rec 已按 (st, en, src) 升序
+            # → 加事件流天然有序(lo 单调于 st);删事件流无序(en 只在同 st
+            # 内有序,hi+1 不单调),显式稳定排序(位置即段号,searchsorted
+            # 一次切批);只在事件位置推进(位置之间
+            # 活动集不变),同一 stretch 的段重复同一份成员行。桶内记录已按桶
+            # 裁边,活动集每桶独立重建不跨桶;prepend 段无记录覆盖 → 计数恒 0
+            # → 自然无成员。段号用全局编号 = 本桶局部号 + nseg_before
+            if len(dense_idx):
+                m = ~np.isin(src, dense_ids)
+                ev_src = src[m]
+                ev_add = lo[m].astype(np.int32)
+                ev_del = (hi[m] + 1).astype(np.int32)
+            else:
+                ev_src = src
+                ev_add = lo.astype(np.int32)
+                ev_del = (hi + 1).astype(np.int32)
+            # 删事件落在段号 local_n(桶尾伪终点后)的丢弃:没有段可出。
+            # 加事件流天然有序(lo 单调于 st),但 en 只在同 st 内有序 →
+            # hi+1 不单调,删事件流必须显式排序(stable 保同位置顺序确定)
+            local_n = len(bs)
+            dsel = np.flatnonzero(ev_del < local_n)
+            dord = np.argsort(ev_del[dsel], kind="stable")
+            ev_del = ev_del[dsel][dord]
+            ev_src_del = ev_src[dsel][dord]
+            change = np.unique(np.concatenate([ev_add, ev_del]))
+            # 逐事件位置推进:游标 + 逐位置标量 searchsorted,不把下标数组
+            # tolist——jitter1000 大桶事件位置千万级,Python int 列表把常驻
+            # 内存顶到 5.1 GB(2026-12-31 实测被 memlock 看门狗杀);改后
+            # 常驻 = 事件数组 + change 本体,无 per-位置副本
+            if len(change):
+                counts = np.zeros(len(names), dtype=np.int32)
+                n_src = len(names)
+                ai = 0  # 加事件游标:ev_add[ai:] 尚未消费(两流都有序)
+                di = 0  # 删事件游标:同上
+                for ci in range(len(change)):
+                    p = int(change[ci])
+                    p_next = int(change[ci + 1]) if ci + 1 < len(change) else local_n
+                    a1 = int(np.searchsorted(ev_add, p, side="right"))
+                    if a1 > ai:
+                        counts += np.bincount(ev_src[ai:a1], minlength=n_src)
+                        ai = a1
+                    d1 = int(np.searchsorted(ev_del, p, side="right"))
+                    if d1 > di:
+                        counts -= np.bincount(ev_src_del[di:d1], minlength=n_src)
+                        di = d1
+                    members = np.flatnonzero(counts)
+                    if not members.size:
+                        continue
+                    row = members.astype("<u2")
+                    run = p_next - p
+                    # members.u16:stretch 内每段重复同一份成员;分块 tile 控制
+                    # 临时数组(每块 ≤ 2^22 项 = 8 MB)
+                    w = 0
+                    while w < run:
+                        c = min(run - w, max(1, (1 << 22) // row.size))
+                        np.tile(row, c).tofile(f_members)
+                        w += c
+                    # tseg:stretch 内每段一项(都有成员);toff:各段成员起始
+                    # 下标 = n_members + k×行宽;末哨兵循环外统一写
+                    np.arange(nseg_before + p, nseg_before + p_next,
+                              dtype="<u4").tofile(f_tseg)
+                    (np.arange(run, dtype=np.int64) * row.size
+                     + n_members).astype("<u4").tofile(f_toff)
+                    n_tseg += run
+                    n_members += run * row.size
+                # 本桶记录侧临时全放开,下一桶重读:峰值常驻只留事件数组与
+                # change(任务书 J6 ≤ 300 MB;不放开则跨桶累计 GB 级)
+                del rec, flat, order, st, en, src, en1, lo, hi, span, total
+                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+                if members.size:
+                    del row
+                del counts, members
         _check_toff_u32(n_members)
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
@@ -1597,6 +1648,11 @@ def main(argv=None) -> int:
     pn.set_defaults(fn=cmd_bench)
 
     args = p.parse_args(argv)
+    if getattr(args, "fn", None) is cmd_bucket:
+        n = args.buckets
+        if n & (n - 1):
+            p.error(f"--buckets must be a power of two, got {n}")
+        args.bucket_bits = n.bit_length() - 1
     return args.fn(args)
 
 
