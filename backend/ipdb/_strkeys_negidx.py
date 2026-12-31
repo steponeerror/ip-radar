@@ -236,8 +236,8 @@ def load(base: Path) -> memoryview | None:
                     f"{entries} entries — rejected (scan failure suspected), "
                     "falling back to LMDB")
         # #2213(评审通报,同 review-2280-r2 P1-1):拒用的空边车当场删掉,
-        # 不留一份「下次还撞」的坏文件;每次 load 都重探(本分支不在
-        # _CACHE 命中路径上),复用分支与现做分支同一口径。
+        # 不留一份「下次还撞」的坏文件;文件已删,后续 load 在 p.stat()
+        # 即回 None、不再告警(拒用结果不入 _CACHE,坏 view 无缓存面)。
         try:
             p.unlink()
         except OSError:

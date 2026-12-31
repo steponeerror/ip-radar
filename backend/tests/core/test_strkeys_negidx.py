@@ -216,7 +216,7 @@ def test_build_empty_scan_with_nonempty_store_raises(store, monkeypatch):
 def test_load_rejects_empty_sidecar_when_store_nonempty(store,
                                                         monkeypatch, caplog):
     """空边车 + 键库有条目 → load 拒用(回 None 照旧问 LMDB)并告警
-    一次;第二次不再重复告警。"""
+    一次;文件被拒用后当场删掉,第二次 load 走「文件已缺」不再告警。"""
     import logging
     import struct as _struct
     from ipdb._sources import _lmdb
@@ -237,7 +237,8 @@ def test_load_rejects_empty_sidecar_when_store_nonempty(store,
         assert any("empty sidecar" in r.message for r in caplog.records)
         caplog.clear()
         assert _strkeys_negidx.load(store) is None
-        assert not caplog.records                # 告警一次
+        assert not p.exists()                    # 拒用时当场删档
+        assert not caplog.records                # 文件已缺,不再告警
 
 
 def test_load_rejects_legacy_header_with_digests(store, monkeypatch, caplog):
