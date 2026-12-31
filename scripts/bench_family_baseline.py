@@ -455,8 +455,8 @@ def _hot_tier(keys: list[str], seed: int, *, lookup) -> dict:
     return st
 
 
-def _cold_tier(registry, keys: list[str], paths, *, warm_first: bool,
-               lookup=None, refresh=None, release_flat=None) -> dict:
+def _cold_tier(registry, keys: list[str], paths, *,
+               warm_first: bool, lookup=None, refresh, release_flat) -> dict:
     """清缓存档的公共体(first-touch 与 cache 共用;cache 先保温再清,
     warm_first=True)。每个样本查之前 _drop_page_cache;lookup 缺省
     registry.lookup(键三族传 lookup_key,PR-B)。每 25 个样本抽 1 个
@@ -468,7 +468,8 @@ def _cold_tier(registry, keys: list[str], paths, *, warm_first: bool,
     bench_query_speed._run_cold_round 的冷态口径):load_db 挂着的只读
     LMDB env 一直 mmap 着,不先解映射 fadvise DONTNEED 逐不掉热页,
     first-touch 会量成「热页零缺页」;FlatReader 的 mmap 同理
-    (release_flat,OCR-2245-r5-1),解映射后重建开销落在查里 = 冷读语义。
+    (release_flat,OCR-2245-r5-1),解映射后数据页缺页落在查里(冷读语义);
+    env / FlatReader 句柄本身的重建在 io0 之前做完(见下段)。
 
     关掉之后不能让重开落在计时窗里(OCR-2240-r2-1):lookup 内部的
     open_env_read 复活路径会冷读全部现役库的 meta 页,每样本一次都算
@@ -479,13 +480,11 @@ def _cold_tier(registry, keys: list[str], paths, *, warm_first: bool,
     if warm_first:
         from ipdb import _warm
         _l.close_read_envs()
-        if release_flat is not None:
-            release_flat()
+        release_flat()
         bqs._drop_page_cache(paths)
         _warm.warm_files(paths)
         _l.close_read_envs()
-        if release_flat is not None:
-            release_flat()
+        release_flat()
         bqs._drop_page_cache(paths)
     wall: list[int] = []
     majflts: list[int] = []
@@ -493,25 +492,20 @@ def _cold_tier(registry, keys: list[str], paths, *, warm_first: bool,
     ratios: list[float] = []
     for i, key in enumerate(keys):
         _l.close_read_envs()
-        if release_flat is not None:
-            release_flat()
+        release_flat()
         bqs._drop_page_cache(paths)
         if i % 25 == 0:
             rs = bqs._resident_stats(paths)
             if rs.get("resident_ratio") is not None:
                 ratios.append(rs["resident_ratio"])
-        # 只重开 LMDB 纪元目录;扁平派生件落在兄弟目录
-        # <base>.lmdb.flat.<epoch>(_flatarray.flat_epoch_dir),里面没有
-        # data.mdb,open_env_read 会抛 NotFoundError(OCR-2245-r4-1 /
-        # OCR-2240-r5-1)
-        for d in dict.fromkeys(str(Path(p).parent) for p in paths
-                               if Path(p).name == "data.mdb"):
-            _l.open_env_read(d)
-        # 源槽也刷到新 env(OCR-2240-r3-2):close_read_envs 不碰源对象,
-        # 槽里 _reader4/_reader6 还指着已关的旧 env,不刷的话计时窗内
-        # lookup 会逐源抛 lmdb.Error 走 _reopen_after_fault
-        if refresh is not None:
-            refresh()
+        # env 重开与源槽刷新同在 refresh() 里做(OCR-2240-r3-2):
+        # close_read_envs 不碰源对象,槽里 _reader4/_reader6 还指着已关
+        # 的旧 env,不刷的话计时窗内 registry.lookup 会逐源抛 lmdb.Error
+        # 走 _reopen_after_fault;r2-1 时代先于 refresh 的独立重开循环
+        # 与 refresh() 打开的目录集合完全相同(open_env_read 按路径幂等),
+        # 纯平行旧路径,已删
+        refresh()
+
         io0 = bqs._io_snapshot()
         t0 = _perf_ns()
         (lookup or registry.lookup)(key)
@@ -596,6 +590,8 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     from ipdb._sources import _lmdb as _l
 
     def refresh() -> None:
+        # 镜像 SourceBase._load_body 槽段:先 ptr 判定 → disjoint 标志 →
+        # open_env_read → 写槽(→ 扁平槽);改一处要改两处,守卫扫不到这里。
         # 只把源槽 _reader4/_reader6 刷回重开的 env,不走 load():load()
         # 开头的 cleanup_stale 是启动期清理(iterdir + rmtree),每个冷样本
         # ×每源跑一遍违背「数据目录零写入」契约,也白付目录扫描
@@ -631,10 +627,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                 if e6 is None:
                     s._set_reader6(None, False)
                 else:
+                    # 先 read_disjoint_flag 后 open_env_read,与 v4 分支
+                    # 及 load_v6_side_state 文档序一致
+                    disjoint6 = _l.read_disjoint_flag(base6, e6)
                     s._set_reader6(
                         _l.open_env_read(
                             base6.parent / f"{base6.name}.{e6}"),
-                        _l.read_disjoint_flag(base6, e6))
+                        disjoint6)
 
     def release_flat():
         # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页
@@ -680,7 +679,9 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                       f"n={st['n']} p50={st['p50_ms']}ms "
                       f"p90={st['p90_ms']}ms "
                       + (f"majflt={st['majflt_mean']} "
-                         f"valid={st['valid_ratio']}"
+                         + (f"valid={st['valid_ratio']:.2f}"
+                            if st["valid_ratio"] is not None
+                            else "valid=None")
                          if st.get("majflt_mean") is not None else ""))
 
     # 口径同仓内判法("v4" in flat_array):flat_array 缺省是空元组不是
@@ -791,6 +792,14 @@ def cmd_report(results_paths, *, md, denominators=None) -> int:
 
 def _fmt_ms(v) -> str:
     return f"{v:.2f}" if v is not None else "—"
+def _bounded_int(lo: int):
+    """argparse type:拒绝小于 lo 的整数(下界由调用点给;T07 先例)。"""
+    def _f(s: str) -> int:
+        v = int(s)
+        if v < lo:
+            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        return v
+    return _f
 
 
 def main(argv=None) -> int:
@@ -814,8 +823,8 @@ def main(argv=None) -> int:
                     help="逗号分隔,hot / cache / first-touch")
     rp.add_argument("--families", default=None,
                     help="只跑样本文件里的这几族(缺省全跑)")
-    rp.add_argument("--limit", type=int, default=None,
-                    help="每格最多取 N 个样本(冒烟用)")
+    rp.add_argument("--limit", type=_bounded_int(1), default=None,
+                    help="每格最多取 N 个样本(冒烟用;0 或负数拒)")
     rp.add_argument("--seed", type=int, default=2220)
     rp.add_argument("--arm", choices=("today", "merged"), default="today",
                     help="分母口径;today 缺省把 SEGTABLE 关掉")
