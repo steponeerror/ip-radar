@@ -157,3 +157,132 @@ def test_lib_mtime_rewind_invalidates_sidecar(store, monkeypatch):
     os.utime(data_mdb, (past, past))
     _strkeys_negidx._CACHE.clear()
     assert _strkeys_negidx.contains(store, "dup.example") is None
+
+
+# ── #2213:扫描失败不落可信空边车;空结果要有出处 ──────────────────────
+
+
+def test_build_scan_failure_leaves_no_trusted_sidecar(store, monkeypatch):
+    """扫描中途抛异常 → 删半成品、不切换指针、原样抛出(#2213);
+    不落任何可信边车文件。"""
+    real = _strkeys.iter_canonical_keys
+
+    def flaky(base):
+        it = real(base)
+        yield next(it)
+        raise RuntimeError("scan boom")
+
+    monkeypatch.setattr(_strkeys, "iter_canonical_keys", flaky)
+    with pytest.raises(RuntimeError, match="scan boom"):
+        _strkeys_negidx.build(store)
+    assert not _strkeys_negidx.side_path(store, 1).exists()
+    assert not list(store.parent.glob("*.new.*"))          # 无半成品
+    assert (store.parent / f"{store.name}.ptr").read_text().strip() == "1"
+
+
+def test_build_empty_scan_with_nonempty_store_raises(store, monkeypatch):
+    """iter_canonical_keys 静默 yield 空(#2280 同病)而键库有条目
+    → build 拒建(同 #2279/_keytable.py 口径),不落空边车。"""
+    monkeypatch.setattr(_strkeys, "iter_canonical_keys", lambda base: iter(()))
+    with pytest.raises(RuntimeError, match="got 0 keys"):
+        _strkeys_negidx.build(store)
+    assert not _strkeys_negidx.side_path(store, 1).exists()
+
+
+def test_load_rejects_empty_sidecar_when_store_nonempty(store,
+                                                        monkeypatch, caplog):
+    """空边车 + 键库有条目 → load 拒用(回 None 照旧问 LMDB)并告警
+    一次;第二次不再重复告警。"""
+    import logging
+    import struct as _struct
+    from ipdb._sources import _lmdb
+
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
+    # 伪造成「扫描 0 条、命中 0 条、键库 4 条」的边车(锚正确)
+    p.write_bytes(_struct.pack(_strkeys_negidx._HEADER_FMT2,
+                               st.st_mtime_ns, st.st_size, 0, 0, 4))
+    _strkeys_negidx._CACHE.clear()
+    _strkeys_negidx._WARNED.clear()
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._strkeys_negidx"):
+        assert _strkeys_negidx.load(store) is None
+        assert _strkeys_negidx.contains(store, "dup.example") is None
+        assert any("empty sidecar" in r.message for r in caplog.records)
+        caplog.clear()
+        assert _strkeys_negidx.load(store) is None
+        assert not caplog.records                # 告警一次
+
+
+def test_load_rejects_old_header_sidecar_with_warning(store, monkeypatch,
+                                                      caplog):
+    """旧 16 字节头(#2213 之前)= 无出处,拒用并告警一次。"""
+    import logging
+    import struct as _struct
+    from ipdb._sources import _lmdb
+
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
+    p.write_bytes(_struct.pack(_strkeys_negidx._HEADER_FMT,
+                               st.st_mtime_ns, st.st_size))
+    _strkeys_negidx._CACHE.clear()
+    _strkeys_negidx._WARNED.clear()
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._strkeys_negidx"):
+        assert _strkeys_negidx.load(store) is None
+        assert any("provenance" in r.message for r in caplog.records)
+
+
+def test_empty_store_allows_empty_sidecar(tmp_path, monkeypatch):
+    """键库真 0 条(entries == 0)→ 允许空边车,contains 回 False。"""
+    base = tmp_path / "empty.csv.strkeys.lmdb"
+    epoch_dir = base.parent / f"{base.name}.1"
+    env = lmdb.open(str(epoch_dir), map_size=1 << 22, subdir=True, max_dbs=2)
+    env.sync(True)
+    env.close()
+    (base.parent / f"{base.name}.ptr").write_text("1\n")
+    (base.parent / f"{base.name}.count").write_text("0\n")
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    r = _strkeys_negidx.build(base)
+    assert r["n"] == 0
+    _strkeys_negidx._CACHE.clear()
+    assert _strkeys_negidx.load(base) is not None
+    assert _strkeys_negidx.contains(base, "absent.example") is False
+
+
+def test_bad_sidecar_rejected_and_deleted_every_round(store, monkeypatch,
+                                                      caplog):
+    """评审通报(#2213,同 review-2280-r2 P1-1):空边车探针不能只挂
+    现做分支——复用(落盘后)每轮 load 都重探、都拒用、都告警,并把
+    这份空边车删掉;连建三次每次都拒绝(fresh 状态)。"""
+    import logging
+    import struct as _struct
+    from ipdb._sources import _lmdb
+
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
+    empty_hdr = _struct.pack(_strkeys_negidx._HEADER_FMT2,
+                             st.st_mtime_ns, st.st_size, 0, 0, 4)
+    # 建侧:静默空扫描连建三次,每次都拒建
+    monkeypatch.setattr(_strkeys, "iter_canonical_keys", lambda b: iter(()))
+    for i in range(3):
+        with pytest.raises(RuntimeError, match="got 0 keys"):
+            _strkeys_negidx.build(store)
+    monkeypatch.undo()
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    # 读侧:同一份空边车连探三轮,每轮都拒用 + 告警 + 文件被删
+    for i in range(3):
+        p.write_bytes(empty_hdr)
+        _strkeys_negidx._CACHE.clear()
+        _strkeys_negidx._WARNED.clear()
+        with caplog.at_level(logging.WARNING,
+                             logger="ipdb._strkeys_negidx"):
+            assert _strkeys_negidx.load(store) is None
+        assert any("empty sidecar" in r.message for r in caplog.records)
+        assert not p.exists()                    # 拒用时当场删掉
