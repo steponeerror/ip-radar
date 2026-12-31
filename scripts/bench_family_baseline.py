@@ -31,10 +31,19 @@ cells_hist(n_sparse 直方图 0..4、5+)+ short(few / many 凑够 null,
 确定性:同数据同种子 → 两份文件逐字节相同。随机数只用一个
 random.Random(seed);源遍历一律按源名字母序;不依赖 PYTHONHASHSEED。
 
+键三族(domain / url / hash):未命中键由 gen_miss_keys 造
+(.invalid 保留顶级域,任何源都不会有),命中候选由
+bench_query_speed.sample_key_type 从带键源抽真实键,按带键源命中数分格
+(键没有富化源的概念,n_all = n_sparse = 带键源命中数,n_dense = 0,
+待裁点 R2 对键族无分歧);run 对键族走 registry.lookup_key,缓存层档
+(cache)在保温轮跑完后再清页缓存、每样本只查一次——开发机没有服务器的
+SSD 缓存层,这一档在开发机的数只能当上界参考。
+
 现成实现:抽样复用 bench_query_speed.sample_random_ips / _key_to_ip /
-sample_hit_ips 的游标读法与 bench_equiv.sample_random_v6 /
-_epochs_fingerprint / _git_head,只 import 不改;新写的只有「分类 + 分格
-+ 落盘」(任务书 §3)。
+sample_hit_ips / sample_key_type 的游标读法与 bench_equiv.sample_random_v6 /
+gen_miss_keys / _epochs_fingerprint / _git_head、ipdb._warm.warm_files,
+只 import 不改;
+新写的只有「分类 + 分格 + 落盘 + 三档循环 + 报表」(任务书 §3)。
 
 用法:
   python3 bench_family_baseline.py sample --data <数据目录> \
@@ -43,6 +52,7 @@ _epochs_fingerprint / _git_head,只 import 不改;新写的只有「分类 + 分
   python3 bench_family_baseline.py run --data <数据目录> \
       --samples samples.json --tiers hot,first-touch --limit 30 \
       --seed 2220 --out result.json
+  python3 bench_family_baseline.py report --result result.json --md 表.md
 """
 from __future__ import annotations
 
@@ -50,6 +60,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -72,6 +83,8 @@ _cpu_ns = time.process_time_ns
 # 三档固定顺序(doc 与打印都用它; tiers 参数可只取子集)
 TIER_ORDER = ("hot", "cache", "first-touch")
 CELL_ORDER = ("miss", "few", "many")
+IP_FAMILIES = ("ipv4", "ipv6")
+KEY_FAMILIES = ("domain", "url", "hash")  # 五族的后三族(#2220)
 
 # 富化源名单(设计稿 §3.1 封闭集合;裁决 R1。名单写进输出 dense_names)
 DENSE_NAMES = frozenset({
@@ -116,6 +129,47 @@ def classify(registry, ip: str, query_errors: list | None = None) -> dict:
             "n_sparse": n_all - n_dense, "sparse_hits": sorted(sparse_hits)}
 
 
+def classify_key(registry, key: str, query_errors: list | None = None) -> dict:
+    """键三族分类:对每个带键库(has_keys)的启用源 query_key,非空算
+    命中。键没有富化源的概念,所以 n_all = n_sparse = 带键源命中数、
+    n_dense = 0(待裁点 R2 对键族无分歧);shape 与 classify 对齐,
+    sparse_hits 不留名单(键分格只需要计数)。query_key 抛错记进
+    query_errors(OCR-2245-2:与 IP 族 classify 同律,坏源和未命中
+    在样本里要分得开)。"""
+    n = 0
+    for source in sorted(registry.enabled_sources(), key=lambda s: s.name):
+        if not getattr(source, "has_keys", False):
+            continue
+        try:
+            rows = source.query_key(key)
+        except Exception:
+            if query_errors is not None:
+                query_errors.append(source.name)
+            continue
+        if rows:
+            n += 1
+    return {"key": key, "n_all": n, "n_dense": 0, "n_sparse": n,
+            "sparse_hits": []}
+
+
+def _active_key_mdb_paths(registry) -> list:
+    """带键库的启用源现役纪元的键库 data.mdb(缓存层档 / 首触也要清
+    键库的页缓存)。取法同 _active_data_mdb_paths,属性换 keys_base。"""
+    from ipdb._sources._lmdb import env_dir, read_ptr
+    paths = []
+    for s in sorted(registry.enabled_sources(), key=lambda s: s.name):
+        if not getattr(s, "has_keys", False):
+            continue
+        base = Path(s.keys_base)
+        epoch = read_ptr(base)
+        if epoch is None:
+            continue
+        p = env_dir(base, epoch) / "data.mdb"
+        if p.is_file():
+            paths.append(p)
+    return paths
+
+
 def scan_candidate_ips(registry, family: str, per_source: int = 200,
                        cap_scan: int = 200_000) -> list[str]:
     """真实库里的命中候选:照 bench_query_speed.sample_hit_ips 的读法
@@ -158,8 +212,12 @@ def scan_candidate_ips(registry, family: str, per_source: int = 200,
 
 def _dir_fingerprint(data: Path) -> dict[str, tuple[int, int]]:
     out: dict[str, tuple[int, int]] = {}
+    # lock.mdb 豁免:LMDB 只读环境每次开/关都会碰 lock.mdb 的读者登记页
+    # (hash-retention 查询侧是每查开/关,_query.py lookup_all 的既定设
+    # 计),mtime 随查询跳;量具只看证据面(data.mdb / ptr / epoch 目录),
+    # 读者登记不算写(2026-12-31 键族冒烟 writes_seen=1 的根因)。
     for p in sorted(data.rglob("*")):
-        if p.is_file():
+        if p.is_file() and p.name != "lock.mdb":
             st = p.stat()
             out[str(p)] = (st.st_mtime_ns, st.st_size)
     return out
@@ -192,17 +250,46 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
     rng = random.Random(seed)
     before = _dir_fingerprint(data)
 
+    # 键三族的命中候选:sample_key_type 一次扫出 domain/url/hash 三型,
+    # 三个键族共用一次扫描(每族各扫一遍重复量大);用到才算(纯 IP
+    # 样本不多花这次扫描)
+    keytype_cands: dict | None = None
+
+    def _keytype_cands() -> dict:
+        nonlocal keytype_cands
+        if keytype_cands is None:
+            keytype_cands = bqs.sample_key_type(
+                registry, [], [], rng, per_type=n_candidates)
+        return keytype_cands
+
     fam_docs: dict[str, dict] = {}
     for fam in families:
         if fam == "ipv4":
-            random_ips = bqs.sample_random_ips(rng, n_miss)
+            random_keys = bqs.sample_random_ips(rng, n_miss)
         elif fam == "ipv6":
-            random_ips = be.sample_random_v6(rng, n_miss)
+            random_keys = be.sample_random_v6(rng, n_miss)
+        elif fam in KEY_FAMILIES:
+            # 现成实现闸:bench_equiv.gen_miss_keys(#2230 T04)同签名同
+            # 随机数消耗顺序,直接 import 不重写(评审 P1-1)。
+            # ipdb 只许在 cmd_* 里延迟导入:ipdb/__init__ 一进来就
+            # build_default_registry,数据目录在 import 期从
+            # IP_RADAR_DATA_DIR 定死;模块级导入会在还没设好 --data 对应
+            # env 之前把注册表绑到错误的目录上(2026-12-31 键族冒烟全部
+            # read_ptr=None 的根因)。
+            random_keys = be.gen_miss_keys(rng, n_miss, fam)
         else:
-            raise SystemExit(f"unknown family {fam!r} (ipv4 / ipv6)")
+            raise SystemExit(f"unknown family {fam!r} "
+                             "(ipv4 / ipv6 / domain / url / hash)")
         cells: dict[str, list] = {"miss": [], "few": [], "many": []}
         hist = dict.fromkeys(_HIST_KEYS, 0)
         errors: list[str] = []
+
+        # IP 族:富化源命中数分格;键族:带键源命中数分格(classify_key)
+        if fam in KEY_FAMILIES:
+            classify_one = (lambda key: classify_key(registry, key,
+                                                     query_errors=errors))
+        else:
+            classify_one = lambda key: classify(registry, key, errors)  # noqa: E731
 
         def _record(sample: dict) -> None:
             cell = cell_of(sample["n_sparse"])
@@ -212,22 +299,37 @@ def cmd_sample(data, families, *, n_miss: int, n_hit: int,
             if cell == "miss" or len(cells[cell]) < n_hit:
                 cells[cell].append(sample)
 
-        for ip in random_ips:
-            _record(classify(registry, ip, errors))
-        n_random = len(random_ips)
-        candidates = scan_candidate_ips(registry, fam)[:n_candidates]
+        for key in random_keys:
+            _record(classify_one(key))
+        n_random = len(random_keys)
+        if fam in KEY_FAMILIES:
+            kt = _keytype_cands()
+            cand_block = kt.get(fam) or {}
+            candidates = list(cand_block.get("keys") or [])
+            # 候选不够时要把原因写进 short,坏源与没带键源分得开
+            # (OCR-2245-r2-4/5)
+            cand_reason = kt.get(f"{fam}_reason")
+            kerr = kt.get("key_source_errors") or []
+            if kerr:
+                # 候选为空时 cand_reason 是 None,别拼出字面量 "None(...)"
+                bad = f"坏源: {','.join(e['source'] for e in kerr)}"
+                cand_reason = f"{cand_reason}({bad})" if cand_reason else bad
+        else:
+            cand_reason = None
+            candidates = scan_candidate_ips(registry, fam)[:n_candidates]
         n_cand_classified = 0
-        for ip in candidates:
+        for key in candidates:
             if len(cells["few"]) >= n_hit and len(cells["many"]) >= n_hit:
                 break
             n_cand_classified += 1
-            _record(classify(registry, ip, errors))
+            _record(classify_one(key))
         short = {"miss": None, "few": None, "many": None}
         for cellname in ("few", "many"):
             got = len(cells[cellname])
             if got < n_hit:
+                tail = f";{cand_reason}" if cand_reason else ""
                 short[cellname] = (f"候选 {len(candidates)} 个用完,"
-                                   f"只凑到 {got}/{n_hit}")
+                                   f"只凑到 {got}/{n_hit}{tail}")
         fam_docs[fam] = {
             "miss": cells["miss"], "few": cells["few"], "many": cells["many"],
             "classified": {"random": n_random,
@@ -283,9 +385,19 @@ def _host_section() -> dict:
             "platform": platform.platform()}
 
 
+# KEY 词根太宽:KEY_REVERSE_INDEX / KEY_ROWS_INLINE 这些是配置开关,
+# 不是密钥,全剔会让 env 证据看不出键族是在哪种开关组合下量的
+# (OCR-2245-r5-2)
+_SECRET_RE = re.compile(r"SECRET|PASSWORD|TOKEN|(API|PRIVATE|ACCESS)_KEY|JWT",
+                        re.I)
+
+
 def _env_section() -> dict:
+    # IP_RADAR_ 前缀下有 IP_RADAR_API_JWT_SECRET / IP_RADAR_ADMIN_PASSWORD
+    # 等管理密钥(ops 链一律在拉起前 unset 的那类),结果文件会当证据
+    # 流转,密钥类变量不许落盘(OCR-2245-1)。
     return {k: os.environ[k] for k in sorted(os.environ)
-            if k.startswith("IP_RADAR_")}
+            if k.startswith("IP_RADAR_") and not _SECRET_RE.search(k)}
 
 
 def _empty_stats() -> dict:
@@ -296,8 +408,8 @@ def _empty_stats() -> dict:
             "valid_ratio": None}
 
 
-def _hot_tier(registry, keys: list[str], seed: int) -> dict:
-    """热态:连查 3 轮,每轮用 random.Random(seed + 轮次) 打乱顺序;只留第 2、
+def _hot_tier(keys: list[str], seed: int, *, lookup) -> dict:
+    """热态:连查 3 轮,每轮用 random.Random(seed) 打乱顺序;只留第 2、
     3 轮过 _stats_from_ns(第 1 轮只负责焐热),CPU 另记一个 p50。"""
     wall: list[int] = []
     cpu: list[int] = []
@@ -309,7 +421,7 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
         for key in order:
             t0 = _perf_ns()
             c0 = _cpu_ns()
-            registry.lookup(key)
+            lookup(key)
             c1 = _cpu_ns()
             t1 = _perf_ns()
             if _round >= 1:
@@ -321,11 +433,13 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
     return st
 
 
-def _cold_tier(registry, keys: list[str], paths, *,
-               warm_first: bool, refresh, release_flat) -> dict:
-    """清缓存档的公共体(first-touch 与 PR-B 的 cache 共用;cache 先
-    保温再清,warm_first=True)。每个样本查之前 _drop_page_cache;
-    每 25 个样本抽 1 个在清完之后量一次常驻比例(≤0.5 才算有效,
+def _cold_tier(keys: list[str], paths, *,
+               warm_first: bool, lookup, refresh, release_flat) -> dict:
+    """清缓存档的公共体(first-touch 与 cache 共用;cache 先保温再清,
+    warm_first=True)。每个样本查之前 _drop_page_cache;lookup 必传
+    (IP 族 registry.lookup、键三族 registry.lookup_key;评审 P1-2:
+    唯一调用方 cmd_run 两分支都显式传,缺省路径是死的)。每 25 个样本抽 1 个
+    在清完之后量一次常驻比例(≤0.5 才算有效,
     口径照 bench_query_speed._cold_round_checks);前后各取一次
     _io_snapshot,差值 = 这一查的主缺页和读字节。
 
@@ -370,9 +484,10 @@ def _cold_tier(registry, keys: list[str], paths, *,
         # 与 refresh() 打开的目录集合完全相同(open_env_read 按路径幂等),
         # 纯平行旧路径,已删
         refresh()
+
         io0 = bqs._io_snapshot()
         t0 = _perf_ns()
-        registry.lookup(key)
+        lookup(key)
         t1 = _perf_ns()
         io1 = bqs._io_snapshot()
         wall.append(t1 - t0)
@@ -440,11 +555,19 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
         [f for f in sorted(fam_all) if f in families]
 
     before = _dir_fingerprint(data)
+    # 键库的 data.mdb 也要进清页缓存清单(键族首触 / cache 不清键库等于
+    # 没清;IP 族多清键库无害)
     # 扁平读派生件也吃页缓存(FlatReader 是 mmap);不并进清单,勾了
     # flat_array 的源在冷档量到的是热页,且 _resident_stats 看不见
     # (OCR-2245-r4-1,取法用现成的 _warm.flat_files)
     from ipdb import _warm
+    from ipdb import _strkeys
+    key_mdbs = _active_key_mdb_paths(registry)
+    # 键库纪元目录去重(共享 keys_base 的源只付一次):refresh 窗外
+    # 复活键库 env 用
+    key_env_dirs = list(dict.fromkeys(Path(p).parent for p in key_mdbs))
     paths = (bqs._active_data_mdb_paths(registry)
+             + key_mdbs
              + [str(p) for p in _warm.flat_files(registry.enabled_sources())])
     # 冷档每样本把源槽刷回新 env,重开开销留在计时窗外(OCR-2240-r3-2)
     from ipdb._sources import _flatarray as _farr
@@ -480,7 +603,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
             # → _reopen_after_fault,重开开销落在计时窗内。不走
             # load_v6_side_state:它开头的 cleanup_stale 是目录扫描 +
             # rmtree,违背「数据目录零写入」契约(同上不走 load() 的
-            # 缘由)。open_env_read 在计时窗外(本函数)调,meta 页
+            # 缘由)。open_env_read 在计时窗外的重开循环里调,meta 页
             # 冷读不算进读数(OCR-2240-r2-1 同口径)。
             base6 = getattr(s, "_lmdb6_base", None)
             if base6 is not None:
@@ -495,6 +618,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                         _l.open_env_read(
                             base6.parent / f"{base6.name}.{e6}"),
                         disjoint6)
+        # 键库槽同律(OCR-2245-r1 P2-2):close_read_envs 只关 _OPEN_ENVS,
+        # _KEY_ENVS(_strkeys.py 的强引用表)里留的是已关旧 env;不窗外
+        # 复活的话键族冷档每样本在计时窗内走 _key_env 的 env.info() 抛错
+        # 复活路径 + _payloads_db 预热。_key_env 按路径幂等,窗外调一次
+        # 复活就做完了,与 _reader4/_reader6 同口径。
+        for d in key_env_dirs:
+            _strkeys._key_env(d)
 
     def release_flat():
         # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页
@@ -507,7 +637,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     results: dict[str, dict] = {}
     for fam in fam_list:
         cells_doc = fam_all[fam]
+        # 键族走 registry.lookup_key(签名不同,不能直接给 registry.lookup)
+        lookup = registry.lookup if fam in IP_FAMILIES else registry.lookup_key
         results[fam] = {}
+        if cells_doc.get("short"):
+            # short 抄进结果,report 才能在 n 后面标括号说明(PR-A 的旧
+            # 结果没有这个键,report 容忍)
+            results[fam]["sample_meta"] = {"short": cells_doc["short"]}
         for cell in CELL_ORDER:
             samples = cells_doc.get(cell) or []
             if limit is not None:
@@ -520,13 +656,15 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                 if not keys:
                     st = _empty_stats()
                 elif tier == "hot":
-                    st = _hot_tier(registry, keys, seed)
+                    st = _hot_tier(keys, seed, lookup=lookup)
                 elif tier == "cache":
-                    st = _cold_tier(registry, keys, paths, warm_first=True,
-                                    refresh=refresh, release_flat=release_flat)
+                    st = _cold_tier(keys, paths, warm_first=True,
+                                    lookup=lookup, refresh=refresh,
+                                    release_flat=release_flat)
                 else:
-                    st = _cold_tier(registry, keys, paths, warm_first=False,
-                                    refresh=refresh, release_flat=release_flat)
+                    st = _cold_tier(keys, paths, warm_first=False,
+                                    lookup=lookup, refresh=refresh,
+                                    release_flat=release_flat)
                 results[fam][cell][tier] = st
                 print(f"bench-family-baseline: run {fam} {cell} {tier} "
                       f"n={st['n']} p50={st['p50_ms']}ms "
@@ -566,6 +704,85 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     return 0
 
 
+# ── report:三档结果对照验收线(T02)────────────────────────────
+
+# 分母口径 = 设计稿 §10 今天的验收线(单查询预算);hash 暂定的理由是
+# 设计稿 §10 附录 A R6「等停容器读数再定」,不是键库增长。ipv6 没有
+# 分母(基线不存在)。
+DEFAULT_DENOMINATORS = {"ipv4": 248, "domain": 232, "url": 217, "hash": 257}
+
+
+def cmd_report(results_paths, *, md, denominators=None) -> int:
+    """把一份或多份 run 结果拼成对照表:行 = 结果里出现过的每个
+    「族 × 格 × 档」(档照 TIER_ORDER 列满三行,没跑的档值写 —);
+    多份 --result 同族以后面的覆盖前面的(打一行 note,同族不同轮
+    比较时不迁就旧读数)。分母列固定报分母本身与 /100、/30 两档预算。"""
+    denom = dict(DEFAULT_DENOMINATORS)
+    if denominators:
+        denom.update(json.loads(Path(denominators).read_text()))
+    merged: dict[str, dict] = {}
+    meta: dict[str, dict] = {}
+    for rp in results_paths:
+        doc = json.loads(Path(rp).read_text())
+        # 与 cmd_run 同款:这份表是当证据流转的,喂进别的 JSON 会静默
+        # 出一张空表退 0(OCR-2245-r4-2)
+        if doc.get("schema") != RUN_SCHEMA:
+            raise SystemExit(f"{rp}: schema={doc.get('schema')!r} 不是 "
+                             f"{RUN_SCHEMA!r},只收 run 子命令的结果文件")
+        for fam, cells in doc.get("results", {}).items():
+            if fam in merged:
+                print(f"bench-family-baseline: note {fam} 重复,"
+                      f"取后一份({Path(rp).name})")
+            merged[fam] = cells
+            # 与 merged 同步覆盖:后面的文件没带 short 就清空,不借前一份的
+            # 说明(OCR-2245-r2-3;混用 PR-A 旧结果时不把旧 n 贴错 short)
+            meta[fam] = cells.get("sample_meta") or {}
+    lines = [
+        "# 五族基线对照表(bench-family-baseline run 结果)", "",
+        "| 族 | 格 | 档 | n | p50 ms | p90 ms | 主缺页/查 |"
+        " 分母 ms | 分母/100 | 分母/30 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    nrows = 0
+    for fam in sorted(merged):
+        d = denom.get(fam)
+        if d is None:
+            # 补齐三格:列数不齐的表在部分渲染器 / awk、pandas 读表时会错位
+            # (OCR-2245-r2-2)
+            denom_cell = "无基线|—|—"
+        else:
+            note = "(暂定)" if fam == "hash" else ""
+            denom_cell = f"{d}{note}|{d / 100:.2f}|{d / 30:.2f}"
+        short_map = (meta.get(fam) or {}).get("short") or {}
+        cells = merged[fam]
+        for cell in CELL_ORDER:
+            tiers_doc = cells.get(cell) or {}
+            for tier in TIER_ORDER:
+                st = tiers_doc.get(tier)
+                if st is None:
+                    n_cell = p50 = p90 = maj = "—"
+                else:
+                    n_cell = str(st["n"])
+                    sh = short_map.get(cell)
+                    if sh:
+                        n_cell = f"{n_cell}({sh})"
+                    p50 = _fmt_ms(st["p50_ms"])
+                    p90 = _fmt_ms(st["p90_ms"])
+                    maj = (_fmt_ms(st["majflt_mean"])
+                           if st.get("majflt_mean") is not None else "—")
+                lines.append(
+                    f"| {fam} | {cell} | {tier} | {n_cell} | {p50} | "
+                    f"{p90} | {maj} | {denom_cell} |")
+                nrows += 1
+    md_path = Path(md)
+    md_path.parent.mkdir(parents=True, exist_ok=True)
+    md_path.write_text("\n".join(lines) + "\n")
+    print(f"bench-family-baseline: report rows={nrows} md={md_path}")
+    return 0
+
+
+def _fmt_ms(v) -> str:
+    return f"{v:.2f}" if v is not None else "—"
 def _bounded_int(lo: int):
     """argparse type:拒绝小于 lo 的整数(下界由调用点给;T07 先例)。"""
     def _f(s: str) -> int:
@@ -578,12 +795,13 @@ def _bounded_int(lo: int):
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="五族基线量具(#2220;sample 抽三格样本,run 三档计时)")
+        description="五族基线量具(#2220;sample 三格样本 / run 三档计时 "
+                    "/ report 对照验收线)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sp = sub.add_parser("sample", help="抽三格样本文件")
     sp.add_argument("--data", required=True, help="数据目录(只读)")
     sp.add_argument("--families", default="ipv4,ipv6",
-                    help="逗号分隔,ipv4 / ipv6")
+                    help="逗号分隔,ipv4 / ipv6 / domain / url / hash")
     sp.add_argument("--n-miss", type=int, default=1000)
     sp.add_argument("--n-hit", type=int, default=60)
     sp.add_argument("--n-candidates", type=int, default=4000)
@@ -604,12 +822,23 @@ def main(argv=None) -> int:
     rp.add_argument("--allow-epoch-drift", action="store_true",
                     help="样本纪元对不上也照跑(结果里记 epoch_drift)")
     rp.add_argument("--out", required=True, help="输出 JSON 路径")
+    tp = sub.add_parser("report", help="把 run 结果拼成对照验收线的表")
+    tp.add_argument("--result", action="append", required=True,
+                    help="run 产出的结果 JSON;可重复,同族后覆盖先")
+    tp.add_argument("--denominators", default=None,
+                    help="分母 JSON 文件(缺省 {" +
+                         ", ".join(f"{k}: {v}" for k, v in
+                                   DEFAULT_DENOMINATORS.items()) + "})")
+    tp.add_argument("--md", required=True, help="输出 Markdown 路径")
     args = ap.parse_args(argv)
     if args.cmd == "sample":
         fams = [f.strip() for f in args.families.split(",") if f.strip()]
         return cmd_sample(args.data, fams, n_miss=args.n_miss,
                           n_hit=args.n_hit, n_candidates=args.n_candidates,
                           seed=args.seed, out=args.out)
+    if args.cmd == "report":
+        return cmd_report(args.result, md=args.md,
+                          denominators=args.denominators)
     return cmd_run(args.data, args.samples, tiers=args.tiers,
                    families=args.families, limit=args.limit, seed=args.seed,
                    out=args.out, arm=args.arm,
