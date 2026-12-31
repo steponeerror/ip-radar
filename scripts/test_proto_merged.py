@@ -611,7 +611,8 @@ def test_members_table_matches_brute_force(tmp_path):
         sources.append(_src(name, pairs))
     bdir = _make_buckets(tmp_path, sources)
     out = tmp_path / "out"
-    stats, _ = proto_merged.build_table(bdir, out, {"dense_a", "dense_b"})
+    stats, _ = proto_merged.build_table(bdir, out, {"dense_a", "dense_b"},
+                             n_buckets_bits=2)
     starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
     members = np.fromfile(out / "members.u16", dtype="<u2").tolist()
     tseg = np.fromfile(out / "tseg.u32", dtype="<u4").tolist()
@@ -677,8 +678,8 @@ def test_rebuild_same_input_same_digest_and_meta_fields(tmp_path):
                _src("s0", [(10, 20)]), _src("s1", [(15, 25)])]
     bdir = _make_buckets(tmp_path, sources)
     o1, o2 = tmp_path / "o1", tmp_path / "o2"
-    proto_merged.build_table(bdir, o1, {"d"})
-    proto_merged.build_table(bdir, o2, {"d"})
+    proto_merged.build_table(bdir, o1, {"d"}, n_buckets_bits=2)
+    proto_merged.build_table(bdir, o2, {"d"}, n_buckets_bits=2)
     m1 = json.loads((o1 / "meta.json").read_text(encoding="utf-8"))
     m2 = json.loads((o2 / "meta.json").read_text(encoding="utf-8"))
     assert m1["content_digest"] == m2["content_digest"]
@@ -694,9 +695,9 @@ def test_rebuild_same_input_same_digest_and_meta_fields(tmp_path):
     # 桶里再加一个源重建 → digest 不同
     sources2 = sources + [_src("s2", [(30, 35)])]
     bdir2 = tmp_path / "bk2"
-    proto_merged.write_buckets(sources2, bdir2)
+    proto_merged.write_buckets(sources2, bdir2, n_buckets_bits=2)
     o3 = tmp_path / "o3"
-    proto_merged.build_table(bdir2, o3, {"d"})
+    proto_merged.build_table(bdir2, o3, {"d"}, n_buckets_bits=2)
     m3 = json.loads((o3 / "meta.json").read_text(encoding="utf-8"))
     assert m3["content_digest"] != m1["content_digest"]
 
@@ -710,7 +711,8 @@ def test_cli_build_prints_members_and_digest(tmp_path, capsys):
     out_text = capsys.readouterr().out
     assert "n_tseg=" in out_text and "n_members=" in out_text
     tail = [l for l in out_text.splitlines() if "content_digest=" in l][-1]
-    digest = tail.split("content_digest=")[1].strip()
+    tail = [l for l in out_text.splitlines() if "content_digest=" in l][-1]
+    digest = tail.split("content_digest=")[1].split()[0]
     assert len(digest) == 64 and int(digest, 16) >= 0
     assert not (out / "build.partial.json").exists()
     assert (out / "meta.json").is_file()

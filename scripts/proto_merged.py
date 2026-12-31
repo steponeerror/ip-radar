@@ -762,8 +762,9 @@ def _bounded_int(lo: int, hi: int | None = None):
     """argparse type:[lo, hi] 内的整数(上界可选,由调用点给)。"""
     def parse(v: str) -> int:
         n = int(v)
-        if n < lo:
-            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        if n < lo or (hi is not None and n > hi):
+            raise argparse.ArgumentTypeError(
+                f"must be in [{lo}, {hi}]" if hi is not None else f"must be >= {lo}")
         return n
     return parse
 
