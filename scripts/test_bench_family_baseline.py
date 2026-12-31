@@ -260,14 +260,11 @@ class _Tick:
     def __init__(self, start=0):
         self.now = start
 
-    def read(self):
-        return self.now
-
     def advance(self, ns):
         self.now += ns
 
 
-def _mk_run_reg(hits=None):
+def _mk_run_reg():
     """run 用的假注册表:lookup 按样本末字推进假时钟(毫秒数 = 末字)。"""
     clock = _Tick()
 
@@ -329,7 +326,6 @@ def test_run_hot_keeps_last_two_rounds(tmp_path, monkeypatch):
     # _perf_ns 读同一只 lookup 推进的钟:墙钟差 = 每次 lookup 的推进量
     monkeypatch.setattr(fb, "_perf_ns", lambda: clock.now)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: clock.now)
-    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
     # 样本 10.0.0.0..4 末字 0..4 → 每次 lookup 推进 i ms;5 样本两轮
     rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot",
                               out_name="hot.json")
@@ -364,8 +360,6 @@ def test_run_today_arm_forces_segtable_off(tmp_path, monkeypatch):
     samples = _samples_doc(reg)
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
-    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
-    monkeypatch.setattr(fb, "_dir_fingerprint", lambda data: {})
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot", arm="today",
                           out_name="today.json")
@@ -415,8 +409,9 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
                 "rchar": None, "read_bytes": None}
 
     monkeypatch.setattr(fb.bqs, "_io_snapshot", fake_io)
-    # 源槽刷新(OCR-2240-r3-2):带 _lmdb_base 的源每样本 load 一次,
-    # 重开开销留在计时窗外;不带 _lmdb_base 的源不被碰
+    # refresh 只刷槽不走 load()(OCR-2240-r5-2):重开 env 与槽刷新都在
+    # refresh 里做,read_ptr / read_disjoint_flag / open_reader 假实现,
+    # 槽刷新记 events
     loads = []
     class _LmdbSrc:
         name = "fake"
@@ -436,6 +431,13 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
 
         def _set_reader6(self, env, disjoint):
             events.append("slot6")
+    # 评审一轮 P2-4:无 _lmdb_base / _lmdb6_base、flat_array = () 的源
+    # 不产生任何事件,也不该被 flat_sources 计入——旧 is not None 判法
+    # 会把它算成第 2 个扁平源
+    class _BareSrc:
+        name = "bare"
+        filename = "bare"
+        flat_array = ()
     # refresh 只刷槽不走 load()(OCR-2240-r5-2):read_ptr /
     # read_disjoint_flag / open_reader 假实现,槽刷新记 events
     monkeypatch.setattr(_lmdb_mod, "read_ptr", lambda base: 1)
@@ -444,7 +446,7 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     import ipdb._sources._flatarray as _farr_mod
     monkeypatch.setattr(_farr_mod, "open_reader",
                         lambda base, source_name=None: _LmdbSrc._flat4())
-    reg._srcs = [_LmdbSrc()]
+    reg._srcs = [_LmdbSrc(), _BareSrc()]
     # epochs 指纹也要跟 enabled_sources 一致,免得撞保鲜检查
     monkeypatch.setattr(fb.be, "_epochs_fingerprint",
                         lambda _reg: ({"fake": 1}, "fake-md5"))
@@ -461,14 +463,11 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     assert len(drops) == 7
     assert all(events[i - 1] == "flatclose" and events[i - 2] == "close"
                    for i in drops)
-    # 每样本 close → flatclose → drop → 重开三个现役 env 目录(去重后;
-    # meta 页不进计时窗,OCR-2240-r2-1:重开落在 [t0,t1] 里会把 meta 页
-    # 冷读算进 wall)
-    # v6 槽同刷(OCR-2240-r6-1):refresh 在 v4 槽后重开 v6 env 并写
-    # _set_reader6;close_read_envs 关掉的 v6 env 不重开的话,ipv6 冷档
-    # 每样本首查都在计时窗内走 _reopen_after_fault
-    assert events == ["close", "flatclose", "drop", "open", "open",
-                      "open", "slot", "open", "slot6"] * 7
+    # 每样本 close → flatclose → drop → refresh 重开 env + 刷槽(旧
+    # r2-1 独立重开循环已删:与 refresh 打开的目录集合相同,纯平行旧路径;
+    # v6 槽同刷,OCR-2240-r6-1)
+    assert events == ["close", "flatclose", "drop", "open", "slot",
+                      "open", "slot6"] * 7
     # 清页缓存清单 = data.mdb ×2 + 扁平派生件(OCR-2245-r4-1)
     assert sorted(dropped[0]) == ["/fake/a/data.mdb", "/fake/b/data.mdb",
                                   "/fake/flat/flat.bin"]
@@ -482,7 +481,7 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     assert ft_miss["valid_ratio"] == 1.0
 
 
-# ── 9. 样本保鲜:纪元对不上退 2;带 --allow-epoch-drift 照跑 ──────
+# ── 9. v6-only 源刷槽:v4 ptr 缺失不跳过 v6(OCR-2240-r7-1)────
 
 def test_refresh_reaches_v6_even_when_v4_ptr_missing(tmp_path, monkeypatch):
     """OCR-2240-r7-1:refresh 的 v6 判定独立于 v4 分支——v4 ptr 缺失
@@ -546,7 +545,6 @@ def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
     samples = _samples_doc(reg)
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
-    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
     samples["schema"] = fb.RUN_SCHEMA
     with pytest.raises(SystemExit) as ei:
         _run_cmd(tmp_path, monkeypatch, reg, samples,
@@ -560,12 +558,12 @@ def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
     assert "unknown family" in str(ei.value)
 
 def test_stale_samples_are_refused(tmp_path, monkeypatch):
+    """样本保鲜:纪元对不上退 2;带 --allow-epoch-drift 照跑。"""
     reg, _ = _mk_run_reg()
     samples = _samples_doc(reg)
     samples["epochs_md5"] = "0" * 32
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
-    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
     rc, _, out = _run_cmd(tmp_path, monkeypatch, reg, samples, tiers="hot",
                           out_name="stale.json")
     assert rc == 2
@@ -586,3 +584,15 @@ def test_run_rejects_empty_tiers(tmp_path, monkeypatch):
                               out_name="empty.json")
     assert rc == 2, out_s
     assert not out.exists()
+
+
+def test_run_rejects_nonpositive_limit(tmp_path, monkeypatch):
+    """--limit 下界:0 或负数没有意义(空切片 / 怪切片语义),
+    argparse 拒(T07 _bounded_int 先例)。"""
+    reg, _ = _mk_run_reg()
+    for bad in ("0", "-3"):
+        with pytest.raises(SystemExit) as ei:
+            _run_cmd(tmp_path, monkeypatch, reg, _samples_doc(reg),
+                     tiers="hot", extra=("--limit", bad),
+                     out_name="badlimit.json")
+        assert ei.value.code == 2

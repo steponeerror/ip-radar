@@ -33,7 +33,7 @@
 - `test_audit_sample_vs_ingest.py` — audit_sample_vs_ingest 的测试
 - `test_backup_rehearsal.py` — backup_rehearsal 的测试
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
-- `test_bench_family_baseline.py` — bench_family_baseline sample 的行为钉子测试(#2220:三格分格 / short / 自证)
+- `test_bench_family_baseline.py` — bench_family_baseline 的行为钉子测试(#2220:sample 三格分格/short/自证 + run 热/首触计时钉子)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
@@ -103,7 +103,7 @@
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
 - `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
-- `bench_family_baseline.py` — 五族基线量具第一步:IP 两族三格样本(#2220 sample;run 子命令归 T02)
+- `bench_family_baseline.py` — 五族基线量具(#2220:sample = IP 两族三格样本;run = 热/首触逐源计时,输出 bench-family-baseline-v1;键三族/cache/report 见 PR-B)
 - `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键)
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
