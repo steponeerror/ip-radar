@@ -3,7 +3,8 @@
 
 本文件是合并建表原型的子命令入口;T09–T12(建表、读侧、bench)继续往
 同一个文件追加子命令。现有 ``synth``(T07)、``bucket``(T08 第 1 遍)与
-``build``(T09 第 2 遍上半:段轴 / 稀疏索引 / 富化位图)。
+``build``(T09 第 2 遍上半 + T10 第 2 遍下半:段轴 / 稀疏索引 / 富化位图 /
+成员表 / 段号布隆 / meta 摘要)。
 
 build:顺序读 ``bucket`` 落好的桶目录,逐桶按(起点, 终点, 来源号)排序,
 用「全部起点 ∪ (终点 + 1)」去重得到该桶的段起点,追加写 ``starts.u32``
@@ -13,8 +14,26 @@ build:顺序读 ``bucket`` 落好的桶目录,逐桶按(起点, 终点, 来源�
 同 ``SegTable.members`` 的读法)。密集源 = ``names.json`` 的 ``base`` 在
 富源名单里的来源;超过 ``--max-dense`` 位宽不报错退出、打 ``fallback=1``
 整体回退全稀疏(生产报错口径归 T18)。终点 + 1 == 本桶终点 + 1 的裁剪
-伪边界丢弃(与 T07 丢弃回绕边界同理);延续记录的起点会补上这个点。成员表与 ``meta.json`` 归 T10,本命令只写
-``build.partial.json`` 过渡件。设计稿 design-scale-1000.md §3.1 / §5.1。
+伪边界丢弃(与 T07 丢弃回绕边界同理);延续记录的起点会补上这个点。
+
+成员表三件(设计稿 §3.1 后四行):同循环里把非密集源的 (段号, 来源号) 对
+按 (段号, 来源号) 稳定排序(段号主序、来源号次序),来源号顺序追加写
+``members.u16``(小端 u2;来源号是 u16,来源数超过 65,536 退 1——原型硬
+界,生产处置归 T18);去重后的段号升序追加写 ``tseg.u32``(段不跨桶,桶
+与桶之间全局单调,整文件升序);``toff.u32`` 写前缀和 + 哨兵,共
+``n_tseg + 1`` 项,第 i 项 = 第 i 个 tseg 段在 members 里的起始下标,末项
+= ``n_members``(读侧 ``members[toff[i]:toff[i+1]]`` 不特判最后一段);
+同一来源的重复记录在同段只计一次。段号布隆 ``sbloom.bin`` 用 T06 的
+``ipdb._bloom``(``Bloom.sized`` 建好后在建表侧从 ``tseg.u32`` 分块 mmap
+读回、numpy uint64 批量置位——``_bloom._bit_positions`` 的 splitmix64 /
+(h + i·delta) mod nbits / 位序公式原样照抄成 uint64 运算,自然回卷,与
+逐键 ``add`` 同一份位,测试钉等价;纯 Python add 实测约 48 万键/秒,千万
+级段号要几分钟,批量版几秒,见 ``_bloom`` docstring 性能段),``_bloom.py``
+格式与接口一行不改。最后写 ``meta.json``(format 2,字段清单见设计稿
+§3.1 表末行)并按 §5.3 算 ``content_digest`` = 七个数据文件各流式 sha256,
+``"<文件名>:<hex>\n"`` 按文件名排序拼起来再 sha256(meta 自身不计);落盘
+顺序照 §5.3:七个数据文件各 fsync → meta.json + fsync → fsync 目录,不再
+产出过渡件。设计稿 design-scale-1000.md §3.1 / §5.1 / §5.3。
 
 bucket:把记录流按地址前 n_buckets_bits 位(生产 8 位 = 256 个桶)切桶落盘,
 写 ``<out>/names.json`` 与 ``<out>/buckets/b0000.u32 …``。桶文件是裸定宽
@@ -43,6 +62,7 @@ _read_records() / _merge_v4_starts()(readonly + lock=False 打开),不重写;
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import mmap
 import os
@@ -345,7 +365,10 @@ class BuildStats:
     dense: int  # 进位图的来源数
     nb_dense: int  # 每段字节数 = ceil(dense / 8);全稀疏时 0
     fallback: int  # 1 = 密集源超位宽上限,整体回退全稀疏
-    files_bytes: int  # starts.u32 / sparse.idx / enrich.u8 三个文件字节和
+    files_bytes: int  # 七个数据文件字节和
+    n_tseg: int  # 有稀疏成员的段数(= tseg.u32 的项数)
+    n_members: int  # members.u16 的项数
+    bloom_bytes: int  # sbloom.bin 的字节数(= 14 + nbits / 8)
 
 
 def load_names(bucket_dir) -> list[dict]:
@@ -386,27 +409,114 @@ def write_sparse_idx(starts_path, sparse_path, every: int = _SPARSE_EVERY) -> in
         mm.close()
 
 
+_DATA_FILES = ("starts.u32", "sparse.idx", "enrich.u8", "members.u16",
+               "tseg.u32", "toff.u32", "sbloom.bin")
+
+
+def _bloom_add_many(bloom, keys) -> None:
+    """numpy uint64 批量置位,结果与逐键 ``Bloom.add`` 相同:``_bloom
+    ._bit_positions`` 的公式原样照抄成 uint64 数组运算——splitmix64 混响、
+    delta = h 循环右移 47、(h + i·delta) mod nbits、位序 1 << (7 − (b & 7));
+    uint64 加 / 乘 / 移位都按 2^64 自然回卷,接近 2^64 − 1 的键与纯 Python
+    整数先 & 2^64−1 再取模同式(测试钉逐字节等价)。``bloom.bits`` 是
+    bytearray,``np.frombuffer`` 拿共享视图,``np.bitwise_or.at`` 置位。"""
+    h = np.asarray(keys, dtype=np.uint64).copy()
+    h += np.uint64(0x9E3779B97F4A7C15)          # splitmix64,与 _bloom._mix64 同
+    h ^= h >> np.uint64(30)
+    h *= np.uint64(0xBF58476D1CE4E5B9)
+    h ^= h >> np.uint64(27)
+    h *= np.uint64(0x94D049BB133111EB)
+    h ^= h >> np.uint64(31)
+    delta = (h >> np.uint64(47)) | (h << np.uint64(17))  # 循环右移 47(LevelDB bloom.cc)
+    bits = np.frombuffer(bloom.bits, dtype=np.uint8)
+    nbits = np.uint64(bloom.nbits)
+    for i in range(bloom.k):
+        b = (h + np.uint64(i) * delta) % nbits
+        byte = (b >> np.uint64(3)).astype(np.int64)
+        mask = np.right_shift(np.uint8(128), (b & np.uint64(7)).astype(np.uint8))
+        np.bitwise_or.at(bits, byte, mask)
+
+
+def write_seg_bloom(tseg_path, out_path, bits_per_key: float = 10.0,
+                    k: int = 5) -> dict:
+    """从 tseg.u32 灌段号布隆写 sbloom.bin(T06 的 ``ipdb._bloom``,本函数
+    只在建表侧加批量灌入,读侧格式不变)。``Bloom.sized`` 要预知键数,段号
+    总数先由文件字节数得出;mmap 分块(每块 100 万项)读回转 uint64 批量
+    置位。返回 {"bits_per_key", "k", "nbits"}(meta.json 的 bloom 段)。"""
+    from ipdb import _bloom
+
+    n = Path(tseg_path).stat().st_size // 4
+    bloom = _bloom.Bloom.sized(n, bits_per_key, k)
+    if n:
+        with open(tseg_path, "rb") as f:
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            step = 1 << 20
+            for off in range(0, n, step):
+                cnt = min(step, n - off)
+                keys = np.frombuffer(mm, dtype="<u4", count=cnt, offset=off * 4)
+                _bloom_add_many(bloom, keys.astype(np.uint64))
+            del keys  # frombuffer 持有 mmap 导出指针,先解除再 close
+        finally:
+            # 同 write_sparse_idx:先解除 frombuffer 的引用再 close
+            mm.close()
+    with open(out_path, "wb") as f:
+        f.write(bloom.to_bytes())
+        f.flush()
+        os.fsync(f.fileno())
+    return {"bits_per_key": bits_per_key, "k": k, "nbits": bloom.nbits}
+
+
+def content_digest(dir_, filenames) -> str:
+    """content_digest(设计稿 §5.3):各数据文件流式 sha256,按文件名排序拼
+    ``"<文件名>:<hex>\n"`` 再 sha256;meta.json 自身不在名单里。文件名字节
+    序排序,摘要与平台字节序无关。"""
+    top = hashlib.sha256()
+    for name in sorted(filenames):
+        h = hashlib.sha256()
+        with open(Path(dir_) / name, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        top.update(f"{name}:{h.hexdigest()}\n".encode("ascii"))
+    return top.hexdigest()
+
+
 def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
-                n_buckets_bits: int = 8) -> BuildStats:
-    """第 2 遍上半(设计稿 §5.1):逐桶排序、事件去重算段轴,顺序追加写
-    starts.u32 与 enrich.u8,再写 sparse.idx。返回统计;不写成员表与 meta.json。
-    """
+                n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
+    """第 2 遍(设计稿 §5.1 + §3.1 后四行):逐桶排序、事件去重算段轴,
+    顺序追加写 starts.u32 与 enrich.u8(密集源位图),再写 sparse.idx;
+    同循环把非密集源的 (段号, 来源号) 对按 (段号, 来源号) 稳定排序追加进
+    members.u16(去重:同一来源的重复记录在同段只计一次),去重后的段号
+    写 tseg.u32,members 内偏移写 toff.u32(前缀和 + 哨兵,n_tseg + 1 项);
+    循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写 meta.json(含
+    content_digest)。来源号是 u16:来源数超过 65,536 抛 ValueError(退 1,
+    生产处置归 T18)。返回 (统计, 稀疏索引项数)。"""
+    t0 = time.monotonic()
     names = load_names(bucket_dir)
+    if len(names) > 65536:
+        raise ValueError(
+            f"proto-merged: {len(names)} sources exceed u16 source ids (65536)")
     dense_want = set(dense_base_names)
     dense_idx = sorted(
         i for i, n in enumerate(names) if n["base"] in dense_want)
-    dense = len(dense_idx)
     fallback = 0
-    if dense > max_dense:
+    if len(dense_idx) > max_dense:
         # 原型不报错退出,拿全稀疏的读数;生产口径(报错 / 阈值)归 T18
-        fallback, dense_idx, dense = 1, [], 0
+        fallback, dense_idx = 1, []
+    dense = len(dense_idx)
     nb_dense = (dense + 7) // 8
     out = Path(out_dir)
     out.mkdir(parents=True)
     nseg = 0
+    n_tseg = 0
+    n_members = 0
+    dense_ids = np.array(dense_idx, dtype=np.int64)
     bdir = Path(bucket_dir) / "buckets"
     with open(out / "starts.u32", "wb") as f_starts, \
-            open(out / "enrich.u8", "wb") as f_enrich:
+            open(out / "enrich.u8", "wb") as f_enrich, \
+            open(out / "members.u16", "wb") as f_members, \
+            open(out / "tseg.u32", "wb") as f_tseg, \
+            open(out / "toff.u32", "wb") as f_toff:
         for b in range(256):
             p = bdir / f"b{b:04d}.u32"
             if not p.exists():
@@ -427,15 +537,19 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 [st.astype(np.uint64), en1[en1 != (b + 1) << (32 - n_buckets_bits)]]))
             bs = events.astype(np.uint32)  # 本桶的段起点,升序去重
             bs.tofile(f_starts)
+            if not len(bs):
+                continue
+            lo = np.searchsorted(bs, st, side="right") - 1
+            hi = np.searchsorted(bs, en, side="right") - 1
+            span = hi - lo + 1
+            total = int(span.sum())
+            if not total:
+                continue
+            cum = np.concatenate(([0], np.cumsum(span[:-1])))
+            segp = np.repeat(lo, span) + (
+                np.arange(total, dtype=np.int64) - np.repeat(cum, span))
+            srcp = np.repeat(src, span)
             if nb_dense:
-                lo = np.searchsorted(bs, st, side="right") - 1
-                hi = np.searchsorted(bs, en, side="right") - 1
-                span = hi - lo + 1
-                total = int(span.sum())
-                cum = np.concatenate(([0], np.cumsum(span[:-1])))
-                segp = np.repeat(lo, span) + (
-                    np.arange(total, dtype=np.int64) - np.repeat(cum, span))
-                srcp = np.repeat(src, span)
                 buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
                 flatbuf = buf.ravel()
                 for d_pos, si in enumerate(dense_idx):
@@ -444,26 +558,85 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                         flatbuf, segs * nb_dense + (d_pos >> 3),
                         np.uint8(1 << (d_pos & 7)))
                 buf.tofile(f_enrich)
+            # 成员表:非密集源的 (段号, 来源号) 对,(段号, 来源号) 稳定排序;
+            # 排序后同段同源的重复对相邻,只保留首个(同一来源的重复记录同段
+            # 只计一次)。段号用全局编号 = 本桶局部号 + 进桶前的段数
+            # nseg_before(段不跨桶,整文件段号升序;桶边界不补齐)
+            nseg_before = nseg
             nseg += len(bs)
-        f_starts.flush()
-        os.fsync(f_starts.fileno())
-        f_enrich.flush()
-        os.fsync(f_enrich.fileno())
+            keep = (~np.isin(srcp, dense_ids) if len(dense_ids)
+                    else np.ones(total, dtype=bool))
+            msrc = srcp[keep]
+            mseg = segp[keep] + nseg_before
+            morder = np.lexsort((msrc, mseg))
+            msrc = msrc[morder]
+            mseg = mseg[morder]
+            # 同段同源的重复对相邻,只保留首个写进 members(同一来源的重复
+            # 记录同段只计一次);段首标记与对首标记分开算——tseg/toff 按
+            # 段界,members 按去重后的对
+            first_pair = np.ones(len(mseg), dtype=bool)
+            if len(mseg) > 1:
+                first_pair[1:] = (mseg[1:] != mseg[:-1]) | (msrc[1:] != msrc[:-1])
+            msrc = msrc[first_pair]
+            mseg = mseg[first_pair]
+            msrc.astype("<u2").tofile(f_members)
+            seg_first = np.ones(len(mseg), dtype=bool)
+            if len(mseg) > 1:
+                seg_first[1:] = mseg[1:] != mseg[:-1]
+            mseg[seg_first].astype("<u4").tofile(f_tseg)
+            # 前缀和(不含哨兵):toff 本桶各段项 = 全局成员起始下标
+            # (n_members 是进桶前的数,counts 是本桶各段的成员数);
+            # 末哨兵循环外统一写,末项 = n_members 总数
+            counts = np.diff(np.concatenate(
+                (np.flatnonzero(seg_first), [len(mseg)])))
+            starts_off = np.concatenate(([0], counts[:-1].cumsum())) \
+                if len(counts) else np.zeros(0, dtype=np.int64)
+            (n_members + starts_off).astype("<u4").tofile(f_toff)
+            n_tseg += int(seg_first.sum())
+            n_members += len(msrc)
+        np.array([n_members], dtype="<u4").tofile(f_toff)
+        for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
+            f.flush()
+            os.fsync(f.fileno())
     n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
-    files_bytes = sum((out / n).stat().st_size
-                      for n in ("starts.u32", "sparse.idx", "enrich.u8"))
-    partial = {
-        "nseg": nseg, "dense": dense, "nb_dense": nb_dense,
-        "fallback": fallback, "sparse_every": _SPARSE_EVERY,
+    if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
+        raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")
+    bloom = write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
+    files_bytes = sum((out / n).stat().st_size for n in _DATA_FILES)
+    dense_set = set(dense_idx)
+    meta = {
+        "format": 2,
+        "family": "v4",
         "names": [n["name"] for n in names],
+        "epochs": [n["epoch_label"] for n in names],
+        "dense_names": [names[i]["name"] for i in dense_idx],
+        "sparse_names": [n["name"] for i, n in enumerate(names)
+                         if i not in dense_set],
+        "nseg": nseg,
+        "nb_dense": nb_dense,
+        "n_tseg": n_tseg,
+        "n_members": n_members,
+        "bloom": bloom,
+        "max_dense": max_dense,
+        "fallback": fallback,
+        "sparse_every": _SPARSE_EVERY,
+        "build_seconds": round(time.monotonic() - t0, 2),
+        "content_digest": content_digest(out, _DATA_FILES),
     }
-    with open(out / "build.partial.json", "w", encoding="utf-8") as f:
-        json.dump(partial, f, ensure_ascii=False)
+    with open(out / "meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())
+    dfd = os.open(out, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
     return BuildStats(
         sources=len(names), nseg=nseg, dense=dense, nb_dense=nb_dense,
-        fallback=fallback, files_bytes=files_bytes), n_items
+        fallback=fallback, files_bytes=files_bytes, n_tseg=n_tseg,
+        n_members=n_members,
+        bloom_bytes=(out / "sbloom.bin").stat().st_size), n_items
 
 
 def cmd_build(args) -> int:
@@ -479,19 +652,25 @@ def cmd_build(args) -> int:
         return 2
     dense_names = [s for s in args.dense_names.split(",") if s]
     try:
-        stats, n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
-                                     n_buckets_bits=args.bucket_bits)
+        stats, _n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
+                                      n_buckets_bits=args.bucket_bits)
     except (OSError, ValueError) as e:
-        # 缺键 / 桶文件长度不是 12 的倍数 = 坏输入退 1;目录读不到走上面的 2
+        # 缺键 / 桶文件长度不是 12 的倍数 / 来源数超 u16 硬界 = 坏输入退 1;
+        # 目录读不到走上面的 2
         print(f"proto-merged: {e}", file=sys.stderr)
         return 1
     print(
         f"proto-merged: build v4 sources={stats.sources} nseg={stats.nseg}"
-        f" dense={stats.dense} nb_dense={stats.nb_dense}"
-        f" fallback={stats.fallback} files_bytes={stats.files_bytes}"
+        f" nb_dense={stats.nb_dense} dense={stats.dense}"
+        f" fallback={stats.fallback} sparse={stats.sources - stats.dense}"
+        f" n_tseg={stats.n_tseg} n_members={stats.n_members}"
+        f" bloom_mib={stats.bloom_bytes / (1 << 20):.1f}"
+        f" files_bytes={stats.files_bytes}"
         f" peak_rss_mb={_peak_rss_mb():.0f} secs={time.monotonic() - t0:.1f}")
+    digest = json.loads(
+        (out_dir / "meta.json").read_text(encoding="utf-8"))["content_digest"]
     print(f"proto-merged: build out={out_dir.resolve()}"
-          f" sparse_items={n_items}")
+          f" content_digest={digest}")
     return 0
 
 
@@ -532,7 +711,8 @@ def main(argv=None) -> int:
     pb.set_defaults(fn=cmd_bucket)
 
     pd = sub.add_parser(
-        "build", help="第 2 遍上半:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图")
+        "build", help="第 2 遍:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图 / "
+                      "成员表 / 段号布隆 / meta 摘要")
     pd.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
     pd.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
     pd.add_argument("--dense-names", default=",".join(_DENSE_DEFAULT_NAMES),
