@@ -1297,7 +1297,7 @@ def test_v6_buckets_roundtrip_and_34byte_records(tmp_path):
     assert stats.split_records == 1 + 3 + 1 + 1
     assert stats.bytes_ == stats.split_records * 34
     bdir = tmp_path / "buckets"
-    # 桶号 = hi >> 56,b 名十进制(与 v4 b%04d.u32 同格式):0x20=32、0x2f=47
+    # 桶号 = hi >> 56,b 名十进制(与 v4 的 b%04d.u32 同格式);0x20 即 32、0x2f 即 47
     files = sorted(p.name for p in bdir.glob("b*.v6"))
     assert files == ["b0032.v6", "b0047.v6", "b0048.v6", "b0049.v6",
                      "b0255.v6"]
