@@ -25,7 +25,7 @@ build:对本地每个键库(``*.strkeys.lmdb``)先做(或复用)摘要边车
 + 两个布隆;1000 源外推要压进 J6 预算得分块读边车 + fadvise,归 T23
 (评审 2026-12-31,#2249 r1)。耗时两个口径:``sidecar_seconds`` = 各源
 边车现做/复用耗时之和;``build_seconds`` = ``ensure_sidecars`` 之后到
-meta 落盘前的归并 + 索引 + 布隆 + 摘要。
+归并 + 索引 + 布隆的耗时(content_digest 摘要在取时点之后,不计入)。
 本文件独立,不 import ``scripts/proto_merged.py``(并行票 T08–T12 在改它;
 ``_bounded_int`` 系照抄其同名助手)。
 """
