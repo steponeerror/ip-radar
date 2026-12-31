@@ -388,18 +388,18 @@ def test_negidx_header_len_follows_len2(tmp_path):
                   + b"".join(struct.pack("<Q", d)
                              for d in (0xA1, 0xA2, 0xA3, 0xA4, 0xA5)))
     prev = getattr(_strkeys_negidx, "_HEADER_LEN2", None)
-    _strkeys_negidx._HEADER_LEN2 = 40
     try:
+        _strkeys_negidx._HEADER_LEN2 = 40
         hl = kt._negidx_header_len()
+        assert hl == 40
+        n_hdr = struct.unpack_from("<qqqqq", p.read_bytes())[3]
+        assert kt._sidecar_n(p, hl) == n_hdr == 5
+        # 回落支:#2284 合入后常量本就在(=40),只能删掉模拟旧态
+        delattr(_strkeys_negidx, "_HEADER_LEN2")
+        assert kt._negidx_header_len() == _strkeys_negidx._HEADER_LEN
     finally:
-        if prev is None:
-            delattr(_strkeys_negidx, "_HEADER_LEN2")
-        else:
+        if prev is not None:
             _strkeys_negidx._HEADER_LEN2 = prev
-    assert hl == 40
-    n_hdr = struct.unpack_from("<qqqqq", p.read_bytes())[3]
-    assert kt._sidecar_n(p, hl) == n_hdr == 5
-    assert kt._negidx_header_len() == _strkeys_negidx._HEADER_LEN   # 回落支
 
 
 def test_probe_rejection_pops_sidecar_cache(tmp_path):
@@ -421,8 +421,13 @@ def test_probe_rejection_pops_sidecar_cache(tmp_path):
     env.close()
     st = (lib / "data.mdb").stat()
     side = root / "keytable-sidecars" / "alpha.strkeys.lmdb.negidx.1.u64"
-    _make_sidecar(side, [], anchor=(st.st_mtime_ns, st.st_size))
-    anchor = struct.pack("<qq", st.st_mtime_ns, st.st_size)
+    # #2284 起头是 40 字节 <qqqqq(锚 + scanned, n, entries):缓存命中
+    # 时 load() 不读盘,但复用分支 _sidecar_n 读盘头 n 字段 → 盘上放
+    # n=0 的 40 字节头空边车;缓存锚按 load() 的同形 tuple 存。
+    side.parent.mkdir(parents=True)
+    side.write_bytes(struct.pack("<qqqqq",
+                                 st.st_mtime_ns, st.st_size, 0, 0, 0))
+    anchor = (st.st_mtime_ns, st.st_size)
     _strkeys_negidx._CACHE[str(base)] = (1, anchor, None,
                                          memoryview(b"").cast("Q"))
     try:
