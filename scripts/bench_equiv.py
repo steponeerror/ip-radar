@@ -184,7 +184,6 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
         n_hit = int(n * _PROPORTIONS["ip_hit"])
     if keys_n is None:
         keys_n = int(n * _PROPORTIONS["keys"])
-    n_keys = keys_n
     per_type: dict[str, int] = {}
 
     records: list[dict] = []
@@ -209,7 +208,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
         # 键:域名/网址/哈希按 sample_key_type 的取法(等距游标、扫键库),
         # 某种键没数据就记 0 并写明原因
         key_type = bqs.sample_key_type(registry, [], [], rng,
-                                       per_type=max(1, n_keys // 3))
+                                       per_type=max(1, keys_n // 3))
         for t in ("domain", "url", "hash"):
             raw = key_type.get(t)
             if raw is None:
