@@ -26,7 +26,7 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:pytest 收 55 个 .py,dist_gates 的 node --test 收 5 个 .mjs(61)
+## 测试:pytest 收 56 个 .py,dist_gates 的 node --test 收 5 个 .mjs(61)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
@@ -82,6 +82,7 @@
 - `test_pre_commit_hook.py` — pre-commit 钩子的测试
 - `test_probe_egress.py` — probe-egress 的测试
 - `test_psl_update_check.py` — psl_update_check 的测试
+- `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221)
 - `test_pytest_ipradar_wrapper.py` — pytest_ipradar.sh 包装器的测试
 - `test_reject_roster_shape.py` — 名册形状负例的测试
 - `test_render_readme_diagrams.mjs` — README 图表渲染的测试(node --test)
@@ -94,7 +95,7 @@
 - `test_verify_deploy.py` — verify_deploy 的测试
 - `test_worktree_prep.py` — worktree-prep / worktree_init 的测试
 
-## 工具:活的小管线与运维脚本(58)
+## 工具:活的小管线与运维脚本(59)
 
 - `_browser.py` — Playwright 浏览器垫层(截图与取证家族的共享 import;ci.yml 里仅注释提到)
 - `audit_sample_vs_ingest.py` — 抽样与入库对账
@@ -144,6 +145,7 @@
 - `pr_body_set.py` — PR 正文设置
 - `probe-egress.sh` — 出口探测
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
+- `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成 1000 源记录流并数段轴点数)
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
 - `render_social_preview.py` — 社交预览图渲染
