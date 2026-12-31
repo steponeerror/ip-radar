@@ -297,7 +297,7 @@ def _empty_stats() -> dict:
 
 
 def _hot_tier(registry, keys: list[str], seed: int) -> dict:
-    """热态:连查 3 轮,每轮用 random.Random(seed) 打乱顺序;只留第 2、
+    """热态:连查 3 轮,每轮用 random.Random(seed + 轮次) 打乱顺序;只留第 2、
     3 轮过 _stats_from_ns(第 1 轮只负责焐热),CPU 另记一个 p50。"""
     wall: list[int] = []
     cpu: list[int] = []
@@ -480,7 +480,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
             # → _reopen_after_fault,重开开销落在计时窗内。不走
             # load_v6_side_state:它开头的 cleanup_stale 是目录扫描 +
             # rmtree,违背「数据目录零写入」契约(同上不走 load() 的
-            # 缘由)。open_env_read 在计时窗外的重开循环里调,meta 页
+            # 缘由)。open_env_read 在计时窗外(本函数)调,meta 页
             # 冷读不算进读数(OCR-2240-r2-1 同口径)。
             base6 = getattr(s, "_lmdb6_base", None)
             if base6 is not None:

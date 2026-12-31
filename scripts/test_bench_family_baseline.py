@@ -255,7 +255,7 @@ def test_writes_seen_counts_deletions(tmp_path, monkeypatch):
 
 
 class _Tick:
-    """假时钟:每次读都前进,lookup 可按样本再推进。"""
+    """假时钟:lookup 可按样本推进。"""
 
     def __init__(self, start=0):
         self.now = start
@@ -438,8 +438,6 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
         name = "bare"
         filename = "bare"
         flat_array = ()
-    # refresh 只刷槽不走 load()(OCR-2240-r5-2):read_ptr /
-    # read_disjoint_flag / open_reader 假实现,槽刷新记 events
     monkeypatch.setattr(_lmdb_mod, "read_ptr", lambda base: 1)
     monkeypatch.setattr(_lmdb_mod, "read_disjoint_flag",
                         lambda base, epoch: False)
