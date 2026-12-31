@@ -52,11 +52,20 @@
 # ValveCeiling」的抽象本就覆盖任意真实调用方)。调用方是段表建表
 # (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
 # PASS 后推进。
-edeeb338ba55ec3c0983dfbbf8949c118d91671c
-backend/ipdb/_tasks.py 62d4fa31a1cd1a65c0de0b5d09da024711b884bd
+b4958df52e59beb1748f2d4b1c802c567fe3d89e
+backend/ipdb/_tasks.py 8b8ea238ed0e228f4590b08c713ebf704d2484b6
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
 # 只改本 spec 的 Promise 6 头注(补一句「开关开时 Promise 6 只对 worker 侧
 # 成立:段表建表是模型之外的外部持槽方」)与本说明;三个覆盖文件零变化,
 # 建模动作与锁边界零变化。
+# Advance note edeeb338… → b4958df5(#2287):
+# _tasks.py 新增登记动作 _shutdown/_join + _stop_event:①_worker 循环顶
+# 与 _queue_cv 等待谓词里看 _stop_event(置位即 return)——模型永不置位
+# 该事件(只在登记的停止动作里置,调度面 pause/resume/_go 不碰),故所有
+# 建模动作的前置/锁边界/步序不变,这层卫兵在模型里是死分支,不入模;
+# ②_shutdown = cancel_all + set + notify_all(锁外补 notify 同款,
+# cancel_all 的建模边界不变);③_join 只读线程对象,不动锁与任务状态。
+# wait_idle/cancel_all 建模不变(仍被模型用)。repro_findings 6/6 OK +
+# --passing 三不变量 PASS 后推进;--all 见门尾。
