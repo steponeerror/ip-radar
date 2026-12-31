@@ -1,0 +1,616 @@
+"""键表建表(键摘要小文件归并去重 → ``keys.bin`` + 例外表 + 键布隆;
+#2279 / T23,父票 #2221「提速 100 倍」;设计 `design-scale-1000.md`
+§3.2 / §5.2 / §5.3 / §5.4 / §6,实现 = ``scripts/proto_keytable.py``
+(T14 / T15 / H1)建表部分整体移植,格式与原型逐字节相同,T15 的
+``verify`` 能直接对拍本模块建的表)。
+
+一张表装全部键源(目录名 ``keytable.keys.*``):摘要边车按源建、不分
+键型,源可混三型(任务书 §8 R1:分三表要重写已合入的
+``_strkeys_negidx.build``,不值;键型过滤在读侧按 meta 的每源
+``key_types`` 做,布隆只多报不漏报)。
+
+两段提交照 ``_segtable.build_family`` 的顺序(§5.3):新纪元目录 →
+逐数据文件 fsync → ``meta.json`` → fsync 目录 → ``.ptr`` 最后写 →
+删旧纪元目录;ptr 没换之前任何失败 = 旧表原样。
+
+本票(2279/T23)只交建表:读侧 / 视图缓存 / 对账在 T25,终态钩子 /
+计时线程 / 子进程派发在 T26,Registry 接线在 T27——合入后模块没有
+生产调用方,开关 ``IP_RADAR_KEYTABLE`` 缺省关,唯一入口是
+``python -m ipdb._keytable build``。
+"""
+
+from __future__ import annotations
+
+import argparse
+import array
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import struct
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+# 环境开关名:值恰好 "1" 才启用(读侧 T25 消费);缺省关。
+ENV_VAR = "IP_RADAR_KEYTABLE"
+
+logger = logging.getLogger(__name__)
+
+SPARSE_EVERY = 400          # 稀疏索引每 400 条一项(原型 T14 规格)
+KEYS_FORMAT = 1             # 表格式版本(meta.json 的 format)
+RECORD_FMT = ">QH"          # keys.bin / extra.bin 记录:摘要 + 源号
+RECORD_SIZE = struct.calcsize(RECORD_FMT)   # 10
+IDX_FMT = ">QI"             # eidx / sparse.idx 项:摘要 + 记录号
+IDX_SIZE = struct.calcsize(IDX_FMT)         # 12
+_DATA_FILES = ("keys.bin", "extra.bin", "eidx", "sparse.idx",
+               "kbloom.bin", "ebloom.bin")
+_REC_DTYPE = np.dtype([("d", ">u8"), ("s", ">u2")])
+
+# 留档虚拟源名(设计稿 D2,#2261):留档摘要合成一路源参与归并,不按源
+# 切——读侧只要「留档里有没有」,具体哪些源由 _hashretention 给全。
+RETENTION_SOURCE = "retention"
+
+# 纪元目录命名:本模块只清理自己认得出的 ``keytable.keys.<数字>``。
+_EPOCH_DIR_RE = re.compile(r"^keytable\.keys\.\d+$")
+
+
+def keytable_enabled() -> bool:
+    """开关是否打开(缺省关)。"""
+    return os.environ.get(ENV_VAR) == "1"
+
+
+def table_base(root: Path | None = None) -> Path:
+    """键表基名 ``<root>/keytable.keys``;纪元目录 = ``.<epoch>`` 后缀,
+    ptr = 同名 ``.ptr``(同 LMDB 源库 / 段表口径)。"""
+    if root is None:
+        from ipdb import _paths
+        root = _paths.data_dir()
+    return Path(root) / "keytable.keys"
+
+
+@dataclass(frozen=True, slots=True)
+class KeySource:
+    """一个键库:名字(数据文件名)与 base 路径。"""
+
+    name: str
+    base: Path
+
+
+def collect_key_sources(data_dir: Path) -> list[KeySource]:
+    """按现役指针 ``*.strkeys.lmdb.ptr`` 发现键库(键库 base 本体不是
+    落盘路径,纪元目录 ``<base>.<epoch>`` 与 ``.ptr`` 才是;同
+    ``_strkeys_negidx`` CLI 以 read_ptr 现役指针为准的口径),按文件名字
+    母序;源号 = 下标,不剔任何源。"""
+    ptrs = sorted(Path(data_dir).glob("*.strkeys.lmdb.ptr"), key=lambda p: p.name)
+    return [KeySource(name=p.name.removesuffix(".strkeys.lmdb.ptr"),
+                      base=p.with_name(p.name[:-4]))
+            for p in ptrs]
+
+
+def ensure_sidecars(sources: list[KeySource],
+                    sidecar_dir: Path) -> tuple[list[Path], list[int], float]:
+    """每个键库取现役纪元边车(load 非 None 复用,None 就 build);边车
+    目录经 ``_strkeys_negidx.DIR_VAR`` 指过去。第三返回值 = 各源边车耗时
+    之和(meta 的 ``sidecar_seconds``)。"""
+    from ipdb import _strkeys_negidx
+    from ipdb._sources import _lmdb
+    sidecar_dir = Path(sidecar_dir)
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    os.environ[_strkeys_negidx.DIR_VAR] = str(sidecar_dir)
+    paths: list[Path] = []
+    epochs: list[int] = []
+    total_seconds = 0.0
+    for src in sources:
+        t0 = time.monotonic()
+        reused = _strkeys_negidx.load(src.base) is not None
+        n = None
+        if not reused:
+            info = _strkeys_negidx.build(src.base, sidecar_dir)
+            if "skipped" in info:
+                raise RuntimeError(
+                    f"{src.base.name}: sidecar skipped ({info['skipped']})")
+            epochs.append(info["epoch"])
+            paths.append(_strkeys_negidx.side_path(src.base, info["epoch"]))
+        else:
+            epoch = _lmdb.read_ptr(src.base)
+            p = _strkeys_negidx.side_path(src.base, epoch)
+            n = (p.stat().st_size - 16) // 8
+            epochs.append(epoch)
+            paths.append(p)
+        total_seconds += time.monotonic() - t0
+        logger.info("keytable: sidecar %s n=%s seconds=%.1f reused=%d",
+                    src.base.name, n, time.monotonic() - t0,
+                    1 if reused else 0)
+    return paths, epochs, total_seconds
+
+
+def ensure_retention_sidecar(root: Path,
+                             sidecar_dir: Path) -> tuple[Path | None,
+                                                          int | None, float]:
+    """留档摘要边车(H1,#2261,设计稿 D1/D2):只读扫留档统计表,把每个
+    (算法号, 摘要字节) 还原成规范写法后走 ``_strkeys._digest`` 前 8 字节,
+    攒进 array('Q') 再 np.unique(统计表按 (算法号, 摘要字节) 排、不按摘要
+    整数排,所以要先攒后排)。文件与现役边车同摘要空间:16 字节头
+    ``<qq`` = 留档 data.mdb 的 (st_mtime_ns, st_size),其后升序去重裸字节;
+    旧纪元只删严格同名。留档根目录或 .ptr 缺 → (None, None, 0.0),表照建。
+    只读打开用 lock=False(扫描不走读者登记,统计表只读不写)。撕页与读
+    多久无关:lock=False 下写者原地提交可能复用读者还在读的页,所以扫完
+    关环境后复核 data.mdb 的头锚,锚变了就抛错让 build 重跑(见
+    _hashretention._index.open_env_read docstring 的撕页警告)。"""
+    import lmdb
+    from ipdb import _keys, _strkeys
+    from ipdb._hashretention import _layout as _ret_layout
+    from ipdb._sources import _lmdb
+    t0 = time.monotonic()
+    root = Path(root)
+    base = root / "index.lmdb"
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None, None, 0.0
+    epoch_dir = _lmdb.env_dir(base, epoch)
+    try:
+        st = (epoch_dir / "data.mdb").stat()
+    except OSError:
+        return None, None, 0.0
+    anchor = struct.pack("<qq", st.st_mtime_ns, st.st_size)
+    p = _retention_side_path(Path(sidecar_dir), epoch)
+    # 复用:头锚相等即当新鲜(与 _strkeys_negidx.load 同口径)
+    try:
+        if p.stat().st_size >= 16:
+            with open(p, "rb") as f:
+                fresh = f.read(16) == anchor   # 只读头 16 字节
+        else:
+            fresh = False
+    except OSError:
+        fresh = False
+    if fresh:
+        return p, epoch, time.monotonic() - t0
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
+                    readonly=True, lock=False, readahead=False)
+    try:
+        with env.begin() as txn:
+            arr = array.array("Q")
+            try:
+                # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部
+                # 开写事务,只读环境直接 Permission denied);create=False
+                # 且库里没有这个命名表时是 lmdb.NotFoundError(2027-01-01
+                # 实测;镜像上那次 ReadonlyError 是缺省 create=True 在只读
+                # 环境的表现)——只认 NotFoundError 才回落未命名主库
+                # (.eval-prod-data 12-28 快照的纪元数据就长在主库里,
+                # 34 条断言,2027-01-01 实测);别的 lmdb.Error(坏库 /
+                # 撕页)向上抛,不许静默回落
+                sdb = env.open_db(b"stats", txn=txn, create=False)
+            except lmdb.NotFoundError:
+                sdb = None
+            for key, _ in txn.cursor(db=sdb):
+                # 键尾 2 字节是源号,留档边车丢源号(D2,多源重复只留一条)
+                canonical = _keys.normalize_hash(
+                    _ret_layout.decode_hash_key(key)[0])
+                if canonical is None:
+                    raise ValueError(
+                        f"hash-retention: key bytes not a canonical hash: "
+                        f"{key!r}")
+                arr.append(int.from_bytes(_strkeys._digest(canonical)[:8],
+                                          "big"))
+        # 回落扫到空 = 不知道有没有留档,不当「已覆盖 0 条」:走今天的
+        # 无留档路径(covered=false),别落一个只有头锚的空边车
+        if sdb is None and not len(arr):
+            return None, None, time.monotonic() - t0
+    finally:
+        env.close()
+    # 扫后复核头锚:lock=False 下写者可能在扫描期间原地提交(撕页,
+    # 与读多久无关),锚变了这份快照不可信
+    try:
+        st2 = (epoch_dir / "data.mdb").stat()
+    except OSError:
+        st2 = None
+    if st2 is None or (st2.st_mtime_ns, st2.st_size) != (st.st_mtime_ns,
+                                                         st.st_size):
+        raise RuntimeError("hash-retention: data.mdb 在扫描期间被改写,"
+                           "请重跑 build")
+    uniq = np.unique(np.frombuffer(arr, dtype=np.uint64))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.parent / f"{p.name}.new.{os.getpid()}"
+    with open(tmp, "wb") as f:
+        f.write(anchor)
+        f.write(uniq.astype("<u8").tobytes())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+    # 删旧纪元边车:只删严格同名(_strkeys_negidx.build 同法)
+    for e in range(epoch):
+        _retention_side_path(sidecar_dir, e).unlink(missing_ok=True)
+    return p, epoch, time.monotonic() - t0
+
+
+def _retention_side_path(sidecar_dir: Path, epoch: int) -> Path:
+    return Path(sidecar_dir) / f"hash-retention.{epoch}.retidx.u64"
+
+
+def load_sidecar(path: Path) -> np.ndarray:
+    """16 字节头(锚比对在 ``_strkeys_negidx.load`` 已管,这里复用其
+    产物)之后是本机序 ``array('Q')`` 裸字节;按小端 u64 读出,升序去重
+    由建边车的 ``build`` 保证。"""
+    raw = Path(path).read_bytes()
+    if len(raw) < 16 or (len(raw) - 16) % 8 != 0:
+        raise ValueError(f"{Path(path).name}: sidecar 长度不对 {len(raw)}")
+    return np.frombuffer(raw, dtype="<u8", offset=16)
+
+
+def _flush(buf: list[bytes], f) -> None:
+    if buf:
+        f.write(b"".join(buf))
+        buf.clear()
+
+
+def _write_sparse_index(out_dir: Path, name: str, n: int,
+                        data_path: Path) -> None:
+    """每 400 条一项的稀疏索引 + 末项哨兵(记录号 = n,摘要 0);
+    摘要从 data_path 逐条 seek 读,整个索引只开一次文件。"""
+    items = bytearray()
+    with open(data_path, "rb") as f:
+        for i in range(0, n, SPARSE_EVERY):
+            f.seek(i * RECORD_SIZE)
+            digest = struct.unpack(">Q", f.read(8))[0]
+            items += struct.pack(IDX_FMT, digest, i)
+    items += struct.pack(IDX_FMT, 0, n)
+    (Path(out_dir) / name).write_bytes(bytes(items))
+
+
+def _iter_record_digests(path: Path):
+    """流式产出 10 字节记录文件里的摘要(按落盘序;extra.bin 按 (摘要,
+    源号) 升序,keys.bin 按摘要升序)。文件长是 RECORD_SIZE 的整倍数,
+    末段短读也是整倍数,记录不会跨块裂开。"""
+    with open(path, "rb") as f:
+        while chunk := f.read(RECORD_SIZE * 65536):
+            for d in np.frombuffer(chunk, dtype=_REC_DTYPE)["d"]:
+                yield int(d)
+
+
+def _count_unique_digests(path: Path) -> int:
+    """数升序记录文件里的不同摘要个数(流式,不攒集合)。"""
+    n = 0
+    prev = -1
+    for d in _iter_record_digests(path):
+        if d != prev:
+            n += 1
+            prev = d
+    return n
+
+
+def _make_bloom(n: int, bits_per_key: float):
+    from ipdb import _bloom
+    return _bloom.Bloom.sized(max(n, 1), bits_per_key, 5)
+
+
+def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
+                   bits_per_key: float = 10.0) -> dict:
+    """归并去重(设计稿 §5.2):每源一个升序数组 + 游标,循环取当前最小
+    摘要,``np.searchsorted`` 一次切出该源的整个同摘要游程;同摘要取最小
+    源号为首源号,其余进例外表。逐条流式写 keys.bin / extra.bin,不攒
+    整表;两个布隆都在落盘后按条数定尺、流式重读记录文件逐键 add(布隆
+    尺寸要去重后条数;例外摘要不攒集合——例外比例没读数,集合是外推
+    内存里最没底的一项,评审 #2249 r1 P2-2)。返回里带逐源条数/例外数
+    与两个布隆的 (bits_per_key, k, nbits),供 build_table 写进 meta
+    (布隆文件头只存 k / nbits,bits_per_key 建完复原不了)。"""
+    arrays = [load_sidecar(p) for p in sidecars]
+    cursors = [0] * len(arrays)
+    # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention
+    # 源 → retention 只进布隆不写表;整段全是 retention 才写 keys.bin,
+    # 源号 = retention 下标(这些是孤儿,现役键库都不含)
+    r_idx = (names.index(RETENTION_SOURCE)
+             if RETENTION_SOURCE in names else None)
+    n_orphan = 0
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    kb_buf: list[bytes] = []
+    eb_buf: list[bytes] = []
+    extra_by_source = [0] * len(arrays)
+    n_keys = 0
+    n_extra = 0
+    with open(out_dir / "keys.bin", "wb") as kf, \
+            open(out_dir / "extra.bin", "wb") as ef:
+        while True:
+            heads = [(arrays[s][cursors[s]], s)
+                     for s in range(len(arrays)) if cursors[s] < len(arrays[s])]
+            if not heads:
+                break
+            digest = min(d for d, _ in heads)
+            first = min(s for d, s in heads if d == digest)
+            kb_buf.append(struct.pack(RECORD_FMT, digest, first))
+            n_keys += 1
+            for s, arr in enumerate(arrays):
+                c = cursors[s]
+                if c >= len(arr) or arr[c] != digest:
+                    continue
+                end = int(np.searchsorted(arr[c:], digest, side="right")) + c
+                if s != first and s != r_idx:
+                    # retention 不进例外表:例外是「现役源之间谁漏了」的
+                    # 修正,留档不是现役源,写成例外会让读侧把留档命中
+                    # 当现役冲突
+                    eb_buf.append(struct.pack(RECORD_FMT, digest, s))
+                    extra_by_source[s] += 1
+                    n_extra += 1
+                cursors[s] = end
+            if first == r_idx:
+                n_orphan += 1
+            if len(kb_buf) >= 65536:
+                _flush(kb_buf, kf)
+            if len(eb_buf) >= 65536:
+                _flush(eb_buf, ef)
+        _flush(kb_buf, kf)
+        _flush(eb_buf, ef)
+    kbloom = _make_bloom(n_keys, bits_per_key)
+    for d in _iter_record_digests(out_dir / "keys.bin"):
+        kbloom.add(d)
+    # 例外布隆固定 10.0 位/键:原型任务书 §4.2 的规格本身,不是归并参数
+    n_extra_digests = _count_unique_digests(out_dir / "extra.bin")
+    ebloom = _make_bloom(max(n_extra_digests, 1), 10.0)
+    for d in _iter_record_digests(out_dir / "extra.bin"):
+        ebloom.add(d)
+    (out_dir / "kbloom.bin").write_bytes(kbloom.to_bytes())
+    (out_dir / "ebloom.bin").write_bytes(ebloom.to_bytes())
+    _write_sparse_index(out_dir, "sparse.idx", n_keys,
+                        out_dir / "keys.bin")
+    _write_sparse_index(out_dir, "eidx", n_extra,
+                        out_dir / "extra.bin")
+    return {"n_keys": n_keys, "n_extra": n_extra,
+            "n_extra_digests": n_extra_digests,
+            "n_orphan": n_orphan,
+            "n_by_source": [int(a.size) for a in arrays],
+            "extra_by_source": extra_by_source,
+            "kbloom": {"bits_per_key": bits_per_key,
+                       "k": kbloom.k, "nbits": kbloom.nbits},
+            "ebloom": {"bits_per_key": 10.0,
+                       "k": ebloom.k, "nbits": ebloom.nbits}}
+
+
+def content_digest(table_dir: Path) -> str:
+    """沿用 T10 口径:各数据文件各算 sha256,按文件名排序拼
+    ``"<文件名>:<hex>\\n"`` 再 sha256;meta.json 不算(建表秒数等运行
+    参数不进摘要,同输入重建摘要相等)。"""
+    table_dir = Path(table_dir)
+    h = hashlib.sha256()
+    for name in sorted(_DATA_FILES):
+        # 分块读(1 MB),不整文件进内存——外推 1.11 亿键时 keys.bin
+        # 约 1 GB;分块喂 sha256 输出不变(评审 #2249 r1 P2-2)
+        fh = hashlib.sha256()
+        with open(table_dir / name, "rb") as f:
+            while chunk := f.read(1 << 20):
+                fh.update(chunk)
+        h.update(f"{name}:{fh.hexdigest()}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _peak_rss_mb() -> float:
+    import resource
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+
+
+def _fsync_dir(p: Path) -> None:
+    fd = os.open(str(p), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _write_fsync(path: Path, data: bytes) -> None:
+    with open(path, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _key_types_for(names: list[str]) -> dict[str, list[str]]:
+    """每源声明的键型(取 Registry 源对象的 ``key_types``;任务书 §4.2)。
+    键表源名 = 数据文件名,与注册表源名不同名,按 ``source.filename``
+    对回;取不到(未启用 / 未加载 / 异常)记 ``[]``——键型过滤在读侧
+    (T25),缺声明 = 不过滤 = 宁多问,不静默裁源(宁少算)。"""
+    out = {n: [] for n in names}
+    try:
+        from ipdb import _registry
+        for s in _registry.enabled_sources():
+            fn = getattr(s, "filename", None)
+            if fn in out:
+                kt = getattr(s, "key_types", ()) or ()
+                out[fn] = list(kt)
+    except Exception:
+        logger.debug("keytable: key_types lookup failed; meta records []",
+                     exc_info=True)
+    return out
+
+
+def cleanup_stale(base: Path) -> None:
+    """只删本模块命名规则认得出的 ``keytable.keys.<数字>`` 纪元目录、
+    且不是 ptr 当前指的目录(逐个 rmtree;segtable.build_family 同口径)。
+    ptr 读不出时只保留不动——盲删可能删掉现役表。"""
+    from ipdb._sources import _lmdb
+    base = Path(base)
+    cur = _lmdb.read_ptr(base)
+    keep = None if cur is None else f"{base.name}.{cur}"
+    if not base.parent.exists():
+        return
+    for child in base.parent.iterdir():
+        if not _EPOCH_DIR_RE.match(child.name) or not child.is_dir():
+            continue
+        if child.name == keep:
+            continue
+        shutil.rmtree(child, ignore_errors=True)
+
+
+def build_table(data_dir: Path, out_root: Path, *,
+                bits_per_key: float = 10.0) -> dict:
+    """建一张键表并提交(仿源库两段提交:数据 fsync → meta → ptr 最后)。
+    返回 meta dict(同时写进 ``meta.json``,多带 sources / build_seconds /
+    peak_rss_mb 运行读数)。"""
+    if sys.byteorder != "little":
+        # 边车是本机序 array('Q'),不做字节序转换(原型同款断言)
+        raise RuntimeError("keytable: 只在小端机上跑")
+    from ipdb import _strkeys
+    from ipdb._sources import _lmdb
+    t0 = time.monotonic()
+    data_dir = Path(data_dir)
+    out_root = Path(out_root)
+    base = table_base(out_root)
+    cleanup_stale(base)
+    sources = collect_key_sources(data_dir)
+    if not sources:
+        raise RuntimeError(f"{data_dir}: 没有键库(*.strkeys.lmdb)")
+    names = [s.name for s in sources]
+    if RETENTION_SOURCE in names:
+        raise RuntimeError(f"keytable: 键库源名 {RETENTION_SOURCE!r} "
+                           "与留档虚拟源撞车,请重命名该键库")
+    epoch = _lmdb.next_epoch(base)
+    target = _lmdb.env_dir(base, epoch)
+    target.mkdir(parents=True, exist_ok=False)
+    committed = False
+    try:
+        sidecar_dir = out_root / "keytable-sidecars"
+        sidecars, epochs, sidecar_seconds = ensure_sidecars(sources,
+                                                            sidecar_dir)
+        # 留档边车一路(H1,#2261,设计稿 D1/D2):root 缺 / .ptr 缺 /
+        # data.mdb 不可读时回 (None, None, 0.0),表照建(covered=false);
+        # 不接进 ensure_sidecars 是因为 meta.retention 要单记留档自己的
+        # 秒数,而 ensure_sidecars 的三返回值契约(T15 已冻)装不下它
+        ret_path, ret_epoch, ret_seconds = ensure_retention_sidecar(
+            data_dir / "hash-retention", sidecar_dir)
+        ret_info = {"covered": ret_path is not None, "epoch": ret_epoch,
+                    "n_orphan": 0,
+                    "sidecar_seconds": round(ret_seconds, 3)}
+        if ret_path is not None:
+            names.append(RETENTION_SOURCE)
+            sidecars.append(ret_path)
+            epochs.append(ret_epoch)
+            sidecar_seconds += ret_seconds
+        t_merge = time.monotonic()
+        stats = merge_sidecars(sidecars, names, target, bits_per_key)
+        build_seconds = time.monotonic() - t_merge
+        digest = content_digest(target)
+        # 两段提交 F2 同款:写 .ptr 前对数据文件逐一 fsync
+        for name in _DATA_FILES:
+            with open(target / name, "rb") as f:
+                os.fsync(f.fileno())
+        meta = {
+            "format": KEYS_FORMAT,
+            "names": names,
+            "epochs": epochs,
+            "KEYS_FORMAT_REV": _strkeys.KEYS_FORMAT_REV,
+            "key_types": _key_types_for(names),
+            "n_keys": stats["n_keys"],
+            "n_extra": stats["n_extra"],
+            "n_extra_digests": stats["n_extra_digests"],
+            "n_by_source": dict(zip(names, stats["n_by_source"])),
+            "extra_by_source": dict(zip(names, stats["extra_by_source"])),
+            "bloom": stats["kbloom"],
+            "ebloom": stats["ebloom"],
+            "sparse_every": SPARSE_EVERY,
+            "byte_order": sys.byteorder,
+            "sidecar_bytes": sum(p.stat().st_size for p in sidecars),
+            "sidecar_seconds": round(sidecar_seconds, 3),
+            "build_seconds": round(build_seconds, 3),
+            "retention": ret_info,
+            "content_digest": digest,
+        }
+        _write_fsync(target / "meta.json",
+                     (json.dumps(meta, ensure_ascii=False, indent=2)
+                      + "\n").encode("utf-8"))
+        _fsync_dir(target)
+        _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
+        committed = True
+        # 提交完成,裁掉旧纪元目录(仿 segtable.build_family 提交尾清理;
+        # 容错,不因清旧目录失败毁掉已提交的表)
+        cleanup_stale(base)
+        ret_info["n_orphan"] = stats["n_orphan"]
+        total = time.monotonic() - t0
+        out = dict(meta)
+        out.update({"sources": len(sources), "build_seconds_total": total,
+                    "peak_rss_mb": _peak_rss_mb(), "epoch": epoch})
+        return out
+    except BaseException:
+        # ptr 从未指向新纪元,删它安全(segtable.build_family P1-1 同款:
+        # 只对提交之前生效;_write_staged 返回即已提交,之后出错不清)
+        if not committed:
+            shutil.rmtree(target, ignore_errors=True)
+        raise
+
+
+def needs_rebuild(root: Path | None = None) -> bool:
+    """ptr 缺、或现役 meta 的 format / KEYS_FORMAT_REV 与现码不符 →
+    True(写法规则一变旧表自动作废;meta 读不出也当要重建,宁重建不
+    用旧表,§5.3 纪元与 ptr 口径)。"""
+    from ipdb import _strkeys
+    from ipdb._sources import _lmdb
+    base = table_base(root)
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return True
+    try:
+        meta = json.loads(
+            (_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+    except (OSError, ValueError):
+        return True
+    if not isinstance(meta, dict):
+        return True
+    return (meta.get("format") != KEYS_FORMAT
+            or meta.get("KEYS_FORMAT_REV") != _strkeys.KEYS_FORMAT_REV)
+
+
+def _log_build_tail(stats: dict) -> None:
+    """尾行(logging.INFO,一条;父进程以后取尾用,任务书 §4.2):"""
+    ret = stats.get("retention") or {}
+    logger.info(
+        "keytable: build sources=%s n_keys=%s n_extra=%s "
+        "n_extra_digests=%s build_s=%.1f peak_rss_mb=%.0f digest=%s "
+        "retention covered=%s n_orphan=%s",
+        stats.get("sources"), stats.get("n_keys"), stats.get("n_extra"),
+        stats.get("n_extra_digests"), stats.get("build_seconds_total", 0.0),
+        stats.get("peak_rss_mb", 0.0), stats.get("content_digest"),
+        str(bool(ret.get("covered"))).lower(), ret.get("n_orphan"))
+
+
+def main(argv: list[str] | None = None, *, _set_io_priority=None,
+         _set_cpu_priority=None) -> int:
+    """CLI:``python -m ipdb._keytable build --data <数据目录> --out <输出根>``。
+
+    独立子进程跑(T26 起由终态钩子派发;py-lmdb 同路径同进程单句柄,
+    同 segtable 纪律)。IO / CPU 优先级在子进程入口设,与
+    ``_segtable.main`` 的参数缝同形(评审 F3:不用 preexec_fn)。"""
+    p = argparse.ArgumentParser(
+        prog="python -m ipdb._keytable",
+        description="键表建表(键摘要小文件归并去重,#2221 T23)")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    ps = sub.add_parser("build", help="建表(边车归并去重)")
+    ps.add_argument("--data", required=True, help="数据目录(含各键库)")
+    ps.add_argument("--out", required=True,
+                    help="输出根(keytable.keys.* 纪元与 keytable-sidecars/ "
+                         "都放这下面)")
+    args = p.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)  # 尾行进管道,父进程取尾用
+    if _set_io_priority is None or _set_cpu_priority is None:
+        from ipdb._rebuild_child import (
+            _maybe_set_cpu_low_priority,
+            _maybe_set_io_low_priority,
+        )
+        _set_io_priority = (_set_io_priority or _maybe_set_io_low_priority)
+        _set_cpu_priority = (_set_cpu_priority or _maybe_set_cpu_low_priority)
+    _set_io_priority()
+    _set_cpu_priority()
+    stats = BUILD_TABLE(args.data, args.out)
+    _log_build_tail(stats)
+    return 0
+
+
+# 公开测试缝(§4.6 私名补丁基线口径:测试换建表实现 setattr 到这里,
+# 不 monkeypatch 私名);main 经它调建表,测试传桩验优先级顺序。
+BUILD_TABLE = build_table
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
