@@ -714,3 +714,60 @@ def test_cli_build_prints_members_and_digest(tmp_path, capsys):
     assert len(digest) == 64 and int(digest, 16) >= 0
     assert not (out / "build.partial.json").exists()
     assert (out / "meta.json").is_file()
+
+def test_build_last_bucket_wrap_still_dropped_and_bits_bounds(tmp_path, capsys):
+    # bits=1 的末桶(2^32 是桶终点 + 1)照旧丢回绕;--bucket-bits 上界 10(OCR-2248-1)
+    sources = [_src("s0", [(2**31, 2**32 - 1)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 0
+    got = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    assert got == [2**31]  # en+1 = 2^32 回绕,不进轴
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "build", "--buckets", str(bdir), "--out", str(tmp_path / "o2"),
+            "--bucket-bits", "11", "--dense-names", ""])
+    assert ei.value.code == 2
+
+
+def test_cli_build_ignores_non_bucket_files_in_buckets_dir(tmp_path, capsys):
+    # 杂散文件名(b backup.u32 之类)不是桶文件,跳过不炸(OCR r2 跟修)
+    sources = [_src("s0", [(0, 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    (bdir / "buckets" / "backup.u32").write_bytes(b"")
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
+
+
+def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
+    # 位宽与 bucket --buckets 不一致(桶比声称的少)时按坏输入退 1,
+    # 不再静默写坏 starts.u32(OCR r2 跟修三)
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]  # bits=2 下横跨桶 0/1
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 1
+    assert "outside bucket" in capsys.readouterr().err
+
+
+def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
+    # 桶内记录越界退 1 时清掉半成品输出件,重跑不再撞「out dir not empty」
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+    assert proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""]) == 1
+    assert not any(out.iterdir())
+    # 清场后改对位宽即可重跑成功
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
