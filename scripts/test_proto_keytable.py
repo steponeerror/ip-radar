@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import array
+import json
 import struct
 import sys
 from pathlib import Path
@@ -58,6 +59,8 @@ def test_merge_dedups_and_records_extra(tmp_path: Path):
     assert stats["n_keys"] == 5
     assert stats["n_extra"] == 3
     assert stats["n_extra_digests"] == 2
+    assert stats["n_by_source"] == [3, 2, 3]
+    assert stats["extra_by_source"] == [0, 1, 2]
 
 
 def test_sparse_index_covers_every_page(tmp_path: Path):
@@ -106,6 +109,33 @@ def test_build_table_is_byte_identical_twice(tmp_path: Path):
     assert pk.content_digest(outs[0]) == pk.content_digest(outs[1])
 
 
+def test_build_table_meta_has_bloom_params_and_source_counts(
+        tmp_path: Path, monkeypatch):
+    """meta.json 的键集合钉子:布隆参数(bits_per_key 文件头不存,
+    建完复原不了)、逐源条数/例外数、sidecar_seconds 都得在
+    (评审 #2249 r1 P1-1 / P2-4 / P2-3)。"""
+    s1 = _write_sidecar(tmp_path / "s1.u64", [1, 2])
+    s2 = _write_sidecar(tmp_path / "s2.u64", [2, 3, 4])
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="a", base=tmp_path / "a"),
+        pk.KeySource(name="b", base=tmp_path / "b")])
+    monkeypatch.setattr(pk, "ensure_sidecars",
+                        lambda sources, d: ([s1, s2], [7, 8], 0.5))
+    from ipdb import _bloom
+    pk.build_table(tmp_path / "data", tmp_path / "out", bits_per_key=8.0)
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text())
+    assert set(meta["bloom"]) == {"bits_per_key", "k", "nbits"}
+    assert meta["bloom"] == {"bits_per_key": 8.0, "k": 5,
+                             "nbits": _bloom.Bloom.sized(4, 8.0, 5).nbits}
+    assert set(meta["ebloom"]) == {"bits_per_key", "k", "nbits"}
+    assert meta["ebloom"]["bits_per_key"] == 10.0
+    assert meta["ebloom"]["nbits"] == _bloom.Bloom.sized(1, 10.0, 5).nbits
+    assert meta["n_by_source"] == {"a": 2, "b": 3}
+    assert meta["extra_by_source"] == {"a": 0, "b": 1}
+    assert meta["sidecar_seconds"] == 0.5
+    assert "build_seconds" in meta and "content_digest" in meta
+
+
 def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
                                                    monkeypatch):
     from ipdb import _strkeys_negidx
@@ -125,17 +155,32 @@ def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
     monkeypatch.setattr(_strkeys_negidx, "side_path",
                         lambda base, epoch: side)
 
-    paths, epochs = pk.ensure_sidecars([src], tmp_path / "neg")
+    paths, epochs, sidecar_secs = pk.ensure_sidecars([src], tmp_path / "neg")
     assert calls["build"] == 0
-    assert paths == [side] and epochs == [3]
+    assert paths == [side] and epochs == [3] and sidecar_secs >= 0
 
-    # load 回 None(边车过期)→ 现做一次;纪元与路径取 build 的返回
+    # load 回 None(边车过期)→ 现做恰好一次;纪元与路径取 build 的返回
     monkeypatch.setattr(_strkeys_negidx, "load", lambda base: None)
-    monkeypatch.setattr(_strkeys_negidx, "build",
-                        lambda base, out_dir: {"epoch": 4, "n": 1})
-    paths, epochs = pk.ensure_sidecars([src], tmp_path / "neg")
-    assert calls["build"] == 0          # 上面 boom 已换桩,这里不再自增
-    assert epochs == [4] and paths == [side]
+    built = {"n": 0}
+
+    def fake_build(base, out_dir):
+        built["n"] += 1
+        return {"epoch": 4, "n": 1}
+
+    monkeypatch.setattr(_strkeys_negidx, "build", fake_build)
+    paths, epochs, sidecar_secs = pk.ensure_sidecars([src], tmp_path / "neg")
+    assert built["n"] == 1         # 恰好一次,不是「至少一次」(P2-5)
+    assert epochs == [4] and paths == [side] and sidecar_secs >= 0
+
+
+def test_bits_per_key_rejects_non_positive_or_non_finite():
+    """OCR #2249 r2-2:nan / inf 原先漏到 Bloom.sized 才裸崩
+    (ValueError / OverflowError),argparse 必须先拒并退 2。"""
+    import pytest
+    for v in ("0", "-1", "nan", "inf"):
+        with pytest.raises(SystemExit):
+            pk.main(["build", "--data-dir", "x", "--out", "y",
+                     "--bits-per-key", v])
 
 
 # ---- 读侧 + verify + bench(T15;先红后绿) ----
@@ -144,29 +189,29 @@ def _make_small_table(tmp_path: Path, n: int = 1201):
     """三边车、约 n 个摘要(跨 ≥3 页),含跨 2 源与跨 3 源的摘要。"""
     base = list(range(1000, 1000 + n))
     s1 = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", base)
-    s2 = _write_sidecar(tmp_path / "b.strkeys.lmdb.negidx.1.u64", base[:400] + base[800:])
-    s3 = _write_sidecar(tmp_path / "c.strkeys.lmdb.negidx.1.u64", base[:200] + base[400:600] + [base[-1]])
+    s2 = _write_sidecar(tmp_path / "b.strkeys.lmdb.negidx.1.u64",
+                        base[:400] + base[800:])
+    s3 = _write_sidecar(tmp_path / "c.strkeys.lmdb.negidx.1.u64",
+                        base[:200] + base[400:600] + [base[-1]])
     out = tmp_path / "t"
     pk.merge_sidecars([s1, s2, s3], ["a", "b", "c"], out)
     meta = {"names": ["a", "b", "c"], "n_keys": None, "n_extra": None,
             "content_digest": pk.content_digest(out)}
-    import json as _json
-    (out / "meta.json").write_text(_json.dumps(meta))
+    (out / "meta.json").write_text(json.dumps(meta))
+    _fill_meta_counts(out)
     return out, [s1, s2, s3]
 
 
 def _fill_meta_counts(out: Path):
-    import json as _json
-    meta = _json.loads((out / "meta.json").read_text())
+    meta = json.loads((out / "meta.json").read_text())
     meta["n_keys"] = (out / "keys.bin").stat().st_size // pk.RECORD_SIZE
     meta["n_extra"] = (out / "extra.bin").stat().st_size // pk.RECORD_SIZE
-    (out / "meta.json").write_text(_json.dumps(meta))
+    (out / "meta.json").write_text(json.dumps(meta))
     return meta
 
 
 def test_sources_returns_first_then_rest_sorted(tmp_path: Path):
     out, _ = _make_small_table(tmp_path)
-    meta = _fill_meta_counts(out)
     kt = pk.KeyTable(out)
     try:
         records = _read_records(out / "keys.bin")
@@ -192,7 +237,6 @@ def test_sources_returns_first_then_rest_sorted(tmp_path: Path):
 
 def test_miss_touches_no_page_and_hit_reads_one_page(tmp_path: Path):
     out, _ = _make_small_table(tmp_path)
-    _fill_meta_counts(out)
     kt = pk.KeyTable(out)
     try:
         before = kt.pages_read()
@@ -213,9 +257,71 @@ def test_miss_touches_no_page_and_hit_reads_one_page(tmp_path: Path):
         kt.close()
 
 
+def test_sources_cross_page_run_head_not_skipped(tmp_path: Path):
+    """OCR-2256-1(high):同摘要游程跨 400 条页界时,bisect_right 定
+    位到游程尾页、头部页漏读 → sources() 少返回源号。构造:399 条
+    填充例外记录把 shared 的例外游程推到跨页界(第 399 条在第 0 页末、
+    第 400 条在第 1 页首),shared 落在三个源(源号 0/1/2)。修前只读到第 1 页、
+    少返回源号 1;修后齐。"""
+    fillers = list(range(100, 100 + 399))
+    shared = 7_000_000_000
+    s0 = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64",
+                        fillers + [shared])
+    s1 = _write_sidecar(tmp_path / "b.strkeys.lmdb.negidx.1.u64",
+                        [d for d in fillers if d % 2 == 0] + [shared])
+    s2 = _write_sidecar(tmp_path / "c.strkeys.lmdb.negidx.1.u64",
+                        [d for d in fillers if d % 2 == 1] + [shared])
+    out = tmp_path / "t"
+    pk.merge_sidecars([s0, s1, s2], ["a", "b", "c"], out)
+    (out / "meta.json").write_text(json.dumps(
+        {"names": ["a", "b", "c"], "n_keys": None, "n_extra": None,
+         "content_digest": pk.content_digest(out)}))
+    _fill_meta_counts(out)
+    # shared 的例外游程恰跨页界:第 399 条(shared,1) 在第 0 页末、
+    # 第 400 条(shared,2) 在第 1 页首
+    extra = _read_records(out / "extra.bin")
+    assert len(extra) == 401 and extra[399] == (shared, 1) \
+        and extra[400] == (shared, 2)
+    kt = pk.KeyTable(out)
+    try:
+        assert kt.sources(shared) == (0, 1, 2)   # 修前丢头部源号
+        # 逐条对拍:每个摘要的源号集都要齐
+        by_d: dict[int, set[int]] = {}
+        for d, s in _read_records(out / "keys.bin") + extra:
+            by_d.setdefault(d, set()).add(s)
+        for d, srcs in by_d.items():
+            assert kt.sources(d) == tuple(sorted(srcs)), d
+    finally:
+        kt.close()
+
+
+def test_verify_extra_bin_adjacent_pairs_checked(tmp_path: Path):
+    """OCR-2256-2(medium):extra.bin 严格升序校验要块内相邻记录也比,
+    只比块首对上一块末会漏掉块内的乱序对。构造一个块内倒序对。"""
+    out, sidecars = _make_small_table(tmp_path)
+    meta = json.loads((out / "meta.json").read_text())
+    raw = bytearray((out / "extra.bin").read_bytes())
+    assert len(raw) >= 2 * pk.RECORD_SIZE
+    a = struct.unpack_from(pk.RECORD_FMT, raw, 0)
+    b = struct.unpack_from(pk.RECORD_FMT, raw, pk.RECORD_SIZE)
+    # 交换前两条(同摘要不同源号 → 交换后 (摘要,源号) 降序),
+    # 且确保两条在同一 64 KiB 块内(小表必然是)
+    struct.pack_into(pk.RECORD_FMT, raw, 0, *b)
+    struct.pack_into(pk.RECORD_FMT, raw, pk.RECORD_SIZE, *a)
+    (out / "extra.bin").write_bytes(bytes(raw))
+    meta["content_digest"] = pk.content_digest(out)
+    (out / "meta.json").write_text(json.dumps(meta))
+    side_dir = tmp_path / "neg"
+    side_dir.mkdir(exist_ok=True)
+    for p in sidecars:
+        (side_dir / p.name).write_bytes(p.read_bytes())
+    res = pk.verify(out, side_dir, seed=15)
+    assert not res["structure_ok"]
+    assert any("extra.bin" in p for p in res["problems"])
+
+
 def test_verify_passes_and_catches_tampering(tmp_path: Path):
     out, sidecars = _make_small_table(tmp_path)
-    _fill_meta_counts(out)
     side_dir = tmp_path / "neg"
     side_dir.mkdir()
     for p in sidecars:
@@ -240,11 +346,10 @@ def test_verify_passes_and_catches_tampering(tmp_path: Path):
     assert recs
     kept = b"".join(struct.pack(pk.RECORD_FMT, *r) for r in recs[1:])
     (out / "extra.bin").write_bytes(kept)
-    import json as _json
-    meta = _json.loads((out / "meta.json").read_text())
+    meta = json.loads((out / "meta.json").read_text())
     meta["content_digest"] = pk.content_digest(out)
     meta["n_extra"] = len(recs) - 1
-    (out / "meta.json").write_text(_json.dumps(meta))
+    (out / "meta.json").write_text(json.dumps(meta))
     # eidx 哨兵同步(否则先炸在结构项,到不了对拍)
     raw = bytearray((out / "eidx").read_bytes())
     raw[-pk.IDX_SIZE:] = struct.pack(pk.IDX_FMT, 0, len(recs) - 1)
@@ -257,7 +362,6 @@ def test_verify_passes_and_catches_tampering(tmp_path: Path):
 
 def test_bench_partitions_and_counts(tmp_path: Path):
     out, sidecars = _make_small_table(tmp_path)
-    _fill_meta_counts(out)
     side_dir = tmp_path / "neg"
     side_dir.mkdir()
     for p in sidecars:

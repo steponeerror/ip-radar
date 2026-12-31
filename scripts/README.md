@@ -81,6 +81,7 @@
 - `test_pr_body_set.py` — pr_body_set 的测试
 - `test_pre_commit_hook.py` — pre-commit 钩子的测试
 - `test_probe_egress.py` — probe-egress 的测试
+- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221,含读侧六条)
 - `test_psl_update_check.py` — psl_update_check 的测试
 - `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘)
 - `test_pytest_ipradar_wrapper.py` — pytest_ipradar.sh 包装器的测试
@@ -96,7 +97,7 @@
 - `test_verify_deploy.py` — verify_deploy 的测试
 - `test_worktree_prep.py` — worktree-prep / worktree_init 的测试
 
-## 工具:活的小管线与运维脚本(59)
+## 工具:活的小管线与运维脚本(62)
 
 - `_browser.py` — Playwright 浏览器垫层(截图与取证家族的共享 import;ci.yml 里仅注释提到)
 - `audit_sample_vs_ingest.py` — 抽样与入库对账
@@ -147,7 +148,6 @@
 - `probe-egress.sh` — 出口探测
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
 - `proto_keytable.py` — 键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆;读侧 + verify + bench(T15))
-- `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221;读侧四条(T15))
 - `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘)
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
