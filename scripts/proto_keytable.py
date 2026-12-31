@@ -26,9 +26,12 @@ build:对本地每个键库(``*.strkeys.lmdb``)先做(或复用)摘要边车
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
+import mmap
 import os
+import random
 import resource
 import struct
 import sys
@@ -49,6 +52,51 @@ IDX_FMT = ">QI"             # eidx / sparse.idx 项:摘要 + 记录号
 IDX_SIZE = struct.calcsize(IDX_FMT)         # 12
 _DATA_FILES = ("keys.bin", "extra.bin", "eidx", "sparse.idx",
                "kbloom.bin", "ebloom.bin")
+PAGE_SIZE = 4096            # 缺页计数按 4 KiB 页(设计稿 §4.2 / 任务书 §4.2)
+_FP_PROBES = 100_000        # verify 误判率探针数(任务书 §4.2 ④)
+_REC_DTYPE = np.dtype([("d", ">u8"), ("s", ">u2")])
+
+# 源名 → 键族归属:手工表(T14 §8 口径,归错族只影响分族读数);
+# 新键库上线时在此补一行,事实包里列「源名 → 族」让所有者能核。
+_FAMILY_BY_SOURCE = {
+    "netapi_domains.jsonl": "域名",
+}
+
+
+def _family_of(name: str) -> str:
+    if name in _FAMILY_BY_SOURCE:
+        return _FAMILY_BY_SOURCE[name]
+    n = name.lower()
+    if "hash" in n or "digest" in n:
+        return "哈希"
+    if "url" in n or "http" in n:
+        return "网址"
+    return "域名"
+
+
+def _percentile(sorted_us: list[float], q: float) -> float:
+    """最近邻分位:sorted_us 已升序,q ∈ (0, 1]。"""
+    if not sorted_us:
+        return 0.0
+    return sorted_us[min(len(sorted_us) - 1, int(len(sorted_us) * q))]
+
+
+def _majflt() -> int:
+    return resource.getrusage(resource.RUSAGE_SELF).ru_majflt
+
+
+def _fadvise_evict(table_dir: Path) -> None:
+    """把表的数据页从页缓存逐出(布隆必驻,不在逐出名单;设计稿 §10
+    首触档 = 查前清页缓存)。对 keys.bin / extra.bin / 两个稀疏索引
+    fadvise DONTNEED;调用方应先 close 掉映射,否则已映射页不会被逐出。"""
+    for name in ("keys.bin", "extra.bin", "eidx", "sparse.idx"):
+        p = table_dir / name
+        if p.exists() and p.stat().st_size > 0:
+            fd = os.open(p, os.O_RDONLY)
+            try:
+                os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+            finally:
+                os.close(fd)
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +303,303 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
     return stats
 
 
+class KeyTable:
+    """键表只读句柄(设计稿 §4.2 读顺序):键布隆说否 → 回 (),0 页;
+    说是 → sparse.idx 定页 → keys.bin 一页二分取首源号;例外小布隆说有
+    → eidx 定页 → extra.bin 逐页取其余来源号。布隆与稀疏索引在打开时
+    常驻(mmap + 小数组),keys.bin / extra.bin 按 4 KiB 页计读数。"""
+
+    def __init__(self, table_dir, family=None):
+        from ipdb import _bloom
+        table_dir = Path(table_dir)
+        self.dir = table_dir
+        self.family = family
+        self.meta = json.loads((table_dir / "meta.json").read_text())
+        self.n_keys = int(self.meta["n_keys"])
+        self.n_extra = int(self.meta["n_extra"])
+        self._pages = 0
+        self._files: dict[str, object] = {}
+        self._maps: dict[str, object] = {}
+        for name in _DATA_FILES:
+            p = table_dir / name
+            f = open(p, "rb")
+            self._files[name] = f
+            self._maps[name] = None if f.seek(0, 2) == 0 else mmap.mmap(
+                f.fileno(), 0, prot=mmap.PROT_READ)
+        self.kbloom = _bloom.Bloom.from_bytes(
+            self._maps["kbloom.bin"].read(self._files["kbloom.bin"].seek(0, 2)))
+        self.ebloom = _bloom.Bloom.from_bytes(
+            self._maps["ebloom.bin"].read(self._files["ebloom.bin"].seek(0, 2)))
+        self._sparse = self._read_index("sparse.idx", self.n_keys)
+        self._eidx = self._read_index("eidx", self.n_extra)
+
+    def _read_index(self, name: str, n: int) -> list[tuple[int, int]]:
+        """稀疏索引项(不含哨兵);哨兵 (0, n) 只做边界,不进列表。"""
+        mm = self._maps[name]
+        items = [struct.unpack_from(IDX_FMT, mm, off)
+                 for off in range(0, len(mm), IDX_SIZE)]
+        if not items or items[-1] != (0, n):
+            raise ValueError(f"{name}: 末项不是哨兵 (0, {n})")
+        return items[:-1]
+
+    @staticmethod
+    def digest(key: str) -> int:
+        """规范键 → 摘要 u64:与 `_strkeys_negidx.build` 同口径
+        (sha256 前 8 字节大端,key 须已是规范键)。"""
+        from ipdb import _strkeys
+        return int.from_bytes(_strkeys._digest(key)[:8], "big")
+
+    def pages_read(self) -> int:
+        return self._pages
+
+    def _page(self, name: str, idx: list[tuple[int, int]], n: int,
+              digest: int) -> tuple[int, int] | None:
+        """稀疏索引定位页并取整页记录,返回页内 (起始记录号, 记录数组)。"""
+        j = bisect.bisect_right([d for d, _ in idx], digest) - 1
+        if j < 0:
+            return None
+        start = idx[j][1]
+        end = idx[j + 1][1] if j + 1 < len(idx) else n
+        mm = self._maps[name]
+        off = start * RECORD_SIZE
+        length = (end - start) * RECORD_SIZE
+        self._pages += (length + PAGE_SIZE - 1) // PAGE_SIZE
+        arr = np.frombuffer(mm, dtype=_REC_DTYPE, count=end - start, offset=off)
+        return start, arr
+
+    def sources(self, digest: int) -> tuple[int, ...]:
+        if digest not in self.kbloom:
+            return ()
+        page = self._page("keys.bin", self._sparse, self.n_keys, digest)
+        if page is None:
+            return ()                      # 布隆假阳性:页里没有
+        arr = page[1]
+        hit = np.searchsorted(arr["d"], digest)
+        if hit >= len(arr) or int(arr["d"][hit]) != digest:
+            return ()
+        out = [int(arr["s"][hit])]
+        if self.n_extra and digest in self.ebloom:
+            k = 0
+            while True:
+                page_e = self._page("extra.bin", self._eidx, self.n_extra,
+                                    digest)
+                if page_e is None:
+                    break
+                arr_e = page_e[1]
+                h = int(np.searchsorted(arr_e["d"], digest))
+                while h < len(arr_e) and int(arr_e["d"][h]) == digest:
+                    out.append(int(arr_e["s"][h]))
+                    h += 1
+                # 游程跨页:下一页首条仍是同一摘要才续读
+                if h < len(arr_e) or (page_e[0] + len(arr_e) >= self.n_extra):
+                    break
+                if int(np.frombuffer(
+                        self._maps["extra.bin"], dtype=_REC_DTYPE, count=1,
+                        offset=(page_e[0] + len(arr_e)) * RECORD_SIZE)["d"][0]) \
+                        != digest:
+                    break
+                k += 1
+                if k > self.n_extra:
+                    break
+        return tuple(sorted(set(out)))
+
+    def close(self) -> None:
+        for mm in self._maps.values():
+            if mm is not None:
+                mm.close()
+        for f in self._files.values():
+            f.close()
+
+
+def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
+    """四项(任务书 §4.2):① 摘要重算;② 结构(尺寸、严格升序、哨兵);
+    ③ 对边车全量对拍无假阴性;④ 布隆误判率实测 vs 理论并排。
+    任一不过 ok=False;打印哪一项。"""
+    from ipdb import _bloom
+    table_dir, sidecar_dir = Path(table_dir), Path(sidecar_dir)
+    meta = json.loads((table_dir / "meta.json").read_text())
+    problems: list[str] = []
+
+    digest = content_digest(table_dir)
+    digest_ok = digest == meta["content_digest"]
+    if not digest_ok:
+        problems.append(f"digest: 重算 {digest[:12]} != meta "
+                        f"{meta['content_digest'][:12]}")
+
+    rec = np.dtype([("d", ">u8"), ("s", ">u2")])
+    structure_ok = True
+    kb = (table_dir / "keys.bin").stat().st_size
+    eb = (table_dir / "extra.bin").stat().st_size
+    if kb != 10 * int(meta["n_keys"]):
+        structure_ok = False
+        problems.append(f"structure: keys.bin {kb} != 10×{meta['n_keys']}")
+    if eb != 10 * int(meta["n_extra"]):
+        structure_ok = False
+        problems.append(f"structure: extra.bin {eb} != 10×{meta['n_extra']}")
+    prev_d = None
+    with open(table_dir / "keys.bin", "rb") as f:
+        while chunk := f.read(RECORD_SIZE * 65536):
+            a = np.frombuffer(chunk, dtype=rec)
+            ds = a["d"].tolist()
+            if any(b <= a_ for a_, b in zip(ds, ds[1:])):
+                structure_ok = False
+                problems.append("structure: keys.bin 有非严格升序/重复")
+                break
+            if prev_d is not None and ds[0] <= prev_d:
+                structure_ok = False
+                problems.append("structure: keys.bin 跨块非严格升序")
+                break
+            prev_d = ds[-1] if ds else prev_d
+    prev_pair = None
+    with open(table_dir / "extra.bin", "rb") as f:
+        while chunk := f.read(RECORD_SIZE * 65536):
+            a = np.frombuffer(chunk, dtype=rec)
+            pairs = list(zip(a["d"].tolist(), a["s"].tolist()))
+            if any(prev_pair is not None and p <= prev_pair
+                   for p in pairs):
+                structure_ok = False
+                problems.append("structure: extra.bin 非 (摘要,源号) 严格升序")
+                break
+            prev_pair = pairs[-1] if pairs else prev_pair
+    for name, n in (("sparse.idx", int(meta["n_keys"])),
+                    ("eidx", int(meta["n_extra"]))):
+        raw = (table_dir / name).read_bytes()
+        last = struct.unpack_from(IDX_FMT, raw, len(raw) - IDX_SIZE) \
+            if len(raw) >= IDX_SIZE else None
+        if last != (0, n):
+            structure_ok = False
+            problems.append(f"structure: {name} 末项哨兵 {last} != (0, {n})")
+
+    kt = KeyTable(table_dir)
+    checked = 0
+    miss = 0
+    try:
+        for p in sorted(sidecar_dir.glob("*.u64")):
+            name = p.name.removesuffix(".u64")
+            if name not in meta["names"]:
+                problems.append(f"sidecar {name}: 不在 meta.names")
+                continue
+            src = meta["names"].index(name)
+            for d in load_sidecar(p).tolist():
+                checked += 1
+                if src not in kt.sources(int(d)):
+                    miss += 1
+                    if miss <= 3:
+                        problems.append(f"miss: {name}[{src}] 摘要 {d:x} 不在表"
+                                        "或不含该源")
+        fp = 0
+        rng = random.Random(seed)
+        for _ in range(_FP_PROBES):
+            if rng.getrandbits(64) in kt.kbloom:
+                fp += 1
+    finally:
+        kt.close()
+    fp_rate = fp / _FP_PROBES
+    expected = _bloom.theoretical_fp_rate(10.0, 5)
+    ok = digest_ok and structure_ok and miss == 0 \
+        and not any(p.startswith("sidecar") for p in problems)
+    res = {"ok": ok, "digest_ok": digest_ok, "structure_ok": structure_ok,
+           "n_keys": int(meta["n_keys"]), "checked": checked, "miss": miss,
+           "fp_rate": fp_rate, "fp_expected": expected, "problems": problems}
+    return res
+
+
+def _load_family_hits(table_dir: Path, sidecar_dir: Path
+                      ) -> dict[str, list[int]]:
+    """各族的命中样本 = 该族各源边车摘要的并集(边车只有摘要没有原文,
+    任务书 §4.2);族归属按 `_family_by_source` 手工表。"""
+    meta = json.loads((table_dir / "meta.json").read_text())
+    out: dict[str, list[int]] = {}
+    for p in sorted(sidecar_dir.glob("*.u64")):
+        name = p.name.removesuffix(".u64")
+        if name not in meta["names"]:
+            continue
+        out.setdefault(_family_of(name), []).extend(
+            int(d) for d in load_sidecar(p).tolist())
+    return out
+
+
+def bench(table, samples_by_family: dict[str, list[int]], n: int,
+          rounds: int, seed: int, miss_ratio: float = 0.5,
+          only_family: str | None = None) -> dict:
+    """热查 p50/p95(单条 perf_counter_ns,先 rounds 轮热身)、首次触盘
+    p50(fadvise DONTNEED 后重开表)、命中 / 未命中每查 ru_majflt。
+    未命中样本 = 随机 64 位数且布隆说否(任务书 §4.2;假阳性另算,
+    不掺进「未收录」档)。"""
+    rng = random.Random(seed)
+    out = {"n": n, "miss_ratio": miss_ratio, "rounds": rounds, "seed": seed,
+           "families": {}}
+    probe = KeyTable(table)
+    probe_bloom = probe.kbloom
+    miss_pools: dict[str, list[int]] = {}
+    for fam, hits in sorted(samples_by_family.items()):
+        if only_family and fam != only_family:
+            continue
+        n_miss = int(n * miss_ratio)
+        miss_samples: list[int] = []
+        while len(miss_samples) < n_miss:
+            d = rng.getrandbits(64)
+            if d not in probe_bloom:
+                miss_samples.append(d)
+        miss_pools[fam] = miss_samples
+    probe.close()
+    for fam, hits in sorted(samples_by_family.items()):
+        if only_family and fam != only_family:
+            continue
+        n_miss = len(miss_pools[fam])
+        n_hit = n - n_miss
+        if n_hit > len(hits):
+            raise RuntimeError(f"{fam}: 命中样本只有 {len(hits)} < {n_hit}")
+        hit_samples = rng.sample(hits, n_hit)
+        miss_samples = miss_pools[fam]
+        kt = KeyTable(table)
+        try:
+            for _ in range(rounds):
+                for d in hit_samples:
+                    kt.sources(d)
+            t_hot = [_time_one(kt, d) for d in hit_samples]
+            t_miss = [_time_one(kt, d) for d in miss_samples]
+            f0 = _majflt()
+            for d in miss_samples:
+                kt.sources(d)
+            miss_majflt = (_majflt() - f0) / max(len(miss_samples), 1)
+        finally:
+            kt.close()
+        # 首触:逐出数据页 → 重开表(布隆重读也要页,先热两下布隆)
+        _fadvise_evict(Path(table))
+        kt = KeyTable(table)
+        cold_samples = hit_samples[:min(len(hit_samples), 1000)]
+        try:
+            kt.sources(hit_samples[0])    # 布隆页进缓存,不计冷
+            kt._pages = 0
+            f0 = _majflt()
+            t_cold = [_time_one(kt, d) for d in cold_samples]
+            hit_majflt = (_majflt() - f0) / max(len(cold_samples), 1)
+        finally:
+            kt.close()
+        t_hot.sort()
+        t_miss.sort()
+        t_cold.sort()
+        out["families"][fam] = {
+            "n_hit": n_hit, "n_miss": n_miss,
+            "hit_p50_us": _percentile(t_hot, 0.50),
+            "hit_p95_us": _percentile(t_hot, 0.95),
+            "miss_p50_us": _percentile(t_miss, 0.50),
+            "miss_p95_us": _percentile(t_miss, 0.95),
+            "cold_p50_us": _percentile(t_cold, 0.50),
+            "cold_n": len(t_cold),
+            "hit_majflt_per_query": hit_majflt,
+            "miss_majflt_per_query": miss_majflt,
+        }
+    return out
+
+
+def _time_one(kt: KeyTable, digest: int) -> float:
+    t0 = time.perf_counter_ns()
+    kt.sources(digest)
+    return (time.perf_counter_ns() - t0) / 1000.0
+
+
 def cmd_build(args) -> None:
     stats = build_table(Path(args.data_dir), Path(args.out),
                         args.limit_sources, args.bits_per_key)
@@ -276,6 +621,40 @@ def cmd_inspect(args) -> None:
         print(f"{name}: {p.stat().st_size if p.exists() else 'missing'}")
 
 
+def cmd_verify(args) -> int:
+    res = verify(Path(args.table), Path(args.sidecars), args.seed)
+    tag = "ok" if res["ok"] else "FAIL"
+    print(f"proto-keytable: verify {tag} n_keys={res.get('n_keys', '')}"
+          f" checked={res['checked']} miss={res['miss']}")
+    for p in res["problems"]:
+        print(f"proto-keytable: verify problem: {p}")
+    print(f"proto-keytable: verify bloom_fp={res['fp_rate']:.5f} "
+          f"expected={res['fp_expected']:.5f}(理论)")
+    return 0 if res["ok"] else 1
+
+
+def cmd_bench(args) -> int:
+    table = Path(args.table)
+    sidecars = Path(args.sidecars) if args.sidecars else table / "negidx"
+    hits = _load_family_hits(table, sidecars)
+    res = bench(str(table), hits, n=args.n, rounds=args.rounds,
+                seed=args.seed, miss_ratio=args.miss_ratio,
+                only_family=args.family)
+    if args.json:
+        Path(args.json).write_text(
+            json.dumps(res, ensure_ascii=False, indent=2) + "\n")
+    for fam, f in res["families"].items():
+        print(f"proto-keytable: bench done family={fam} n={res['n']} "
+              f"hit_p50_us={f['hit_p50_us']:.2f} "
+              f"hit_p95_us={f['hit_p95_us']:.2f} "
+              f"miss_p50_us={f['miss_p50_us']:.2f} "
+              f"miss_p95_us={f['miss_p95_us']:.2f} "
+              f"cold_p50_us={f['cold_p50_us']:.2f} "
+              f"hit_majflt_per_query={f['hit_majflt_per_query']:.3f} "
+              f"miss_majflt_per_query={f['miss_majflt_per_query']:.3f}")
+    return 0
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="proto_keytable")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -288,8 +667,28 @@ def main(argv=None) -> None:
     pi = sub.add_parser("inspect", help="打印表目录 meta 与各数据文件字节数")
     pi.add_argument("--table", required=True)
     pi.set_defaults(fn=cmd_inspect)
+    pv = sub.add_parser("verify", help="四项自证:摘要 / 结构 / 对边车全量对拍 / 误判率")
+    pv.add_argument("--table", required=True)
+    pv.add_argument("--sidecars", default=None,
+                    help="边车目录(缺省 = <table>/negidx)")
+    pv.add_argument("--seed", type=int, default=2221)
+    pv.add_argument("--json", default=None, help="机读件落盘路径")
+    pv.set_defaults(fn=cmd_verify)
+    pb = sub.add_parser("bench", help="热查 / 首触 / 缺页量法(任务书 T15 §4.2)")
+    pb.add_argument("--table", required=True)
+    pb.add_argument("--sidecars", default=None,
+                    help="边车目录(缺省 = <table>/negidx,取命中样本)")
+    pb.add_argument("--n", type=int, default=20000)
+    pb.add_argument("--miss-ratio", type=float, default=0.5)
+    pb.add_argument("--rounds", type=int, default=2)
+    pb.add_argument("--seed", type=int, default=2221)
+    pb.add_argument("--json", default=None)
+    pb.add_argument("--family", default=None, help="只跑一族;缺省全部")
+    pb.set_defaults(fn=cmd_bench)
     args = ap.parse_args(argv)
-    args.fn(args)
+    rc = args.fn(args)
+    if rc:
+        sys.exit(rc)
 
 
 if __name__ == "__main__":
