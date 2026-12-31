@@ -3,6 +3,7 @@
 跑法:cwd=backend(或工作树根跑 pytest scripts)。
 """
 import importlib.util
+import ipaddress
 import json
 import math
 import random
@@ -1367,6 +1368,152 @@ def test_v6_build_wrapped_tail_sparse_sentinel_and_nseg(tmp_path):
     assert (out / "sparse.idx").stat().st_size == 24 * (pages + 1)
     assert tuple(sparse[-1].tolist()) == (0, 0, nseg, 0)
     assert (out / "starts.u32").exists() is False        # v6 不写 v4 文件名
+# ── T13b:v6 读侧(MergedTableV6 + query / verify / equiv / bench)──────
+
+def _build_v6_table(tmp_path, sources, dense=()):
+    """写侧两遍跑完,返回表目录路径。"""
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(
+        tmp_path, tmp_path / "tbl", list(dense) or
+        [s.name for s in sources], n_buckets_bits=8)
+    return tmp_path / "tbl"
+
+
+def test_v6_read_side_locate_members_match_bruteforce(tmp_path):
+    # OCR-2292-1 的读侧端到端:locates/members 对 Python 区间覆盖独立参照;
+    # 含 F1 回绕尾段、hi 相同 lo 不同的相邻段、首段之前的地址
+    b = 1 << 56
+    mask = (1 << 64) - 1
+    sources = [
+        _src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+        _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)]),
+        _src_v6("c", [(b * 0x30, 0, mask, mask)]),  # F1 回绕涂轴尾
+        # 同 hi 不同 lo 的相邻段(d 起点 lo=0x2000,夹在 a 起点与
+        # a 终点之间,页内二分必须比字典序 (hi, lo),只比 hi 会错到
+        # d 的终点段)
+        _src_v6("d", [(b * 0x20, 0x2000, b * 0x20, 0x3000)]),
+    ]
+    out = _build_v6_table(tmp_path, sources)
+    mt = proto_merged.MergedTableV6(out)
+    try:
+        recs = {0: [((b * 0x20) << 64, ((b * 0x20 + 0x4000) << 64) + 1)],
+                1: [(((b * 0x20 + 0x100) << 64),
+                     ((b * 0x21 + 0x200) << 64) + 8)],
+                2: [((b * 0x30) << 64, 1 << 128)],
+                3: [(((b * 0x20) << 64) + 0x2000,
+                     ((b * 0x20) << 64) + 0x3001)]}
+        def brute(addr):
+            return sorted(src.name for i, src in enumerate(sources)
+                          if any(lo <= addr < hi for lo, hi in recs[i]))
+        axis = list(zip(mt._starts_hi.tolist(), mt._starts_lo.tolist()))
+        pts: set[int] = set()
+        for k, (h, l) in enumerate(axis):
+            pts.add((h << 64) | l)
+            nxt = ((axis[k + 1][0] << 64) | axis[k + 1][1]
+                   if k + 1 < len(axis) else 1 << 128)
+            pts.add(((h << 64) | l + (nxt - ((h << 64) | l)) // 2))
+        rng = random.Random(2288)
+        for _ in range(2000):
+            pts.add(rng.randrange(1, 1 << 128))
+        pts.add(0)  # 首段之前
+        pts.add((1 << 128) - 1)  # F1 轴尾
+        diff = 0
+        for p in sorted(pts):
+            got = mt.member_names(p)
+            if got != brute(p):
+                diff += 1
+                if diff <= 5:
+                    print(f"addr={hex(p)} got={got}", file=sys.stderr)
+        assert diff == 0, f"member mismatch {diff}/{len(pts)}"
+        assert mt.locate(0) is None  # 首段 (b*0x20<<64) 之前
+        assert mt.axis_pages_read > 0
+    finally:
+        mt.close()
+
+
+def test_v6_verify_ok_and_red_on_corruption(tmp_path):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    rc = proto_merged.main(["build", "--buckets", str(tmp_path),
+                            "--out", str(tmp_path / "tbl"),
+                            "--family", "v6"])
+    assert rc == 0
+    rc = proto_merged.main(["verify", "--table", str(tmp_path / "tbl"),
+                            "--buckets", str(tmp_path), "--family", "v6",
+                            "--sample", "500"])
+    assert rc == 0
+    # 变异:翻一个成员字节 → 摘要失配退 1
+    mpath = tmp_path / "tbl" / "members.u16"
+    data = bytearray(mpath.read_bytes())
+    data[0] ^= 0xFF
+    mpath.write_bytes(bytes(data))
+    rc = proto_merged.main(["verify", "--table", str(tmp_path / "tbl"),
+                            "--buckets", str(tmp_path), "--family", "v6",
+                            "--sample", "500"])
+    assert rc == 1
+
+
+def test_v6_equiv_against_production_view(tmp_path, monkeypatch):
+    # equiv v6 管道:抽样(随机 128 位 / 桶记录中点 / 每源首条)对拍;
+    # 生产段表用替身实现(真库要 LMDB 纪元,由 #2288 读数 PR 用真表对拍)
+    from ipdb import _segtable
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+
+    class FakeView:
+        names = ["a", "b"]
+
+        def members(self, addr):
+            rngs = (((b * 0x20) << 64, ((b * 0x20 + 0x4000) << 64) + 1),
+                    (((b * 0x20 + 0x100) << 64,
+                      ((b * 0x21 + 0x200) << 64) + 8)))
+            got = {n for i, n in enumerate(("a", "b"))
+                   if any(lo <= addr < hi for lo, hi in (rngs[i],))}
+            return sorted(got)
+
+    monkeypatch.setattr(_segtable, "load",
+                        lambda family, root=None: FakeView())
+    rc = proto_merged.main(["equiv", "--table", str(out),
+                            "--buckets", str(tmp_path / "bkt"),
+                            "--data", str(tmp_path), "--family", "v6",
+                            "--n-random", "500", "--seed", "2288"])
+    assert rc == 0
+
+
+def test_v6_bench_smoke(tmp_path, capsys):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path / "bkt", family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+    rc = proto_merged.main(["bench", "--table", str(out), "--family", "v6",
+                            "--n", "60", "--rounds", "2", "--seed", "2288",
+                            "--json", str(tmp_path / "bench.json")])
+    assert rc == 0
+    j = json.loads((tmp_path / "bench.json").read_text())
+    assert set(j["cells"]) == {"miss", "few", "many"}
+    assert j["cells"]["miss"]["n"] + j["cells"]["few"]["n"] \
+        + j["cells"]["many"]["n"] == 60
+
+
+def test_v6_query_cli_prints_ipv6(tmp_path, capsys):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)])]
+    proto_merged.write_buckets(sources, tmp_path / "bkt", family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+    ip = ipaddress.IPv6Address((b * 0x20 + 0x200) << 64)
+    rc = proto_merged.main(["query", "--table", str(out), "--family", "v6",
+                            "--addr", str(ip), "--count-pages"])
+    assert rc == 0
+    out_line = capsys.readouterr().out
+    assert "members=1 names=a" in out_line and "axis_pages_read=" in out_line
+
+
 def test_bench_fadvise_evicts_data_files_but_not_bloom(tmp_path, monkeypatch):
     """首次触盘逐出六个数据文件、一次也不碰 sbloom.bin(布隆必驻;
     review-2289-r1 P1-1/OCR-2289-1:逐出名单曾错含布隆)。探针包住

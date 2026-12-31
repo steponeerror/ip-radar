@@ -1377,9 +1377,17 @@ class MergedTable:
         self._starts = np.frombuffer(_mm("starts.u32"), dtype="<u4")
         # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
         self._enrich = _mm("enrich.u8") if self.nb_dense else None
-        self._members = np.frombuffer(_mm("members.u16"), dtype="<u2")
-        self._tseg = np.frombuffer(_mm("tseg.u32"), dtype="<u4")
-        self._toff = np.frombuffer(_mm("toff.u32"), dtype="<u4")
+
+        def _arr(name: str, dt) -> np.ndarray:
+            # 全密集表 members.u16 是合法的 0 字节文件,mmap 不了,给空视图
+            p = d / name
+            if p.stat().st_size == 0:
+                return np.empty(0, dtype=dt)
+            return np.frombuffer(_mm(name), dtype=dt)
+
+        self._members = _arr("members.u16", "<u2")
+        self._tseg = _arr("tseg.u32", "<u4")
+        self._toff = _arr("toff.u32", "<u4")
         from ipdb import _bloom
         self._bloom = _bloom.Bloom.from_bytes(_mm("sbloom.bin"))
         # sparse.idx 每项 8 字节(起点 + 段号);拆成两个 Python 列表预算好,
@@ -1483,11 +1491,110 @@ class MergedTable:
         self._closed = True
 
 
+class MergedTableV6(MergedTable):
+    """v6(格式 2)读侧:文件面与 v4 差异全在段轴——starts 拆 hi / lo 两个
+    u64 文件、sparse.idx 24 B 一项(末项是哨兵 (0, 0, nseg, 0),不进二分名
+    单:(0, 0) 恒 ≤ 任何地址,进了会恒中最后一项)、页内二分改手写
+    ((hi, lo) 字典序,u64 对没有现成 bisect);enrich / members / tseg /
+    toff / sbloom 五件与 v4 同格式同算法,直接复用父类。地址是 128 位
+    int(调用方把 IPv6Address 转好)。"""
+
+    def __init__(self, dir_):
+        d = Path(dir_)
+        self.meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        if self.meta.get("family") != "v6":
+            raise ValueError(f"not a v6 table (meta.family): {d}")
+        self.names: list[str] = self.meta["names"]
+        self.nseg: int = self.meta["nseg"]
+        self.nb_dense: int = self.meta["nb_dense"]
+        self._dense_ids = [self.names.index(n)
+                           for n in self.meta.get("dense_names", [])]
+        self._every = int(self.meta.get("sparse_every", _SPARSE_EVERY))
+        self._mmaps: list[mmap.mmap] = []
+
+        def _mm(name: str) -> mmap.mmap:
+            f = open(d / name, "rb")
+            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            f.close()
+            self._mmaps.append(m)
+            return m
+
+        # ndarray 视图不用 memoryview 切片(同父类,Copy 1000 教训)
+        self._starts_hi = np.frombuffer(_mm("starts.hi.u64"), dtype="<u8")
+        self._starts_lo = np.frombuffer(_mm("starts.lo.u64"), dtype="<u8")
+        self._enrich = _mm("enrich.u8") if self.nb_dense else None
+
+        def _arr(name: str, dt) -> np.ndarray:
+            # 全密集表 members.u16 是合法的 0 字节文件,mmap 不了,给空视图
+            p = d / name
+            if p.stat().st_size == 0:
+                return np.empty(0, dtype=dt)
+            return np.frombuffer(_mm(name), dtype=dt)
+
+        self._members = _arr("members.u16", "<u2")
+        self._tseg = _arr("tseg.u32", "<u4")
+        self._toff = _arr("toff.u32", "<u4")
+        from ipdb import _bloom
+        self._bloom = _bloom.Bloom.from_bytes(_mm("sbloom.bin"))
+        sparse = np.frombuffer(_mm("sparse.idx"), dtype=_DT_SPARSE_V6)
+        # 末项哨兵不进二分名单(见类 docstring);段号 == nseg 钉哨兵身份
+        if len(sparse) == 0 or int(sparse[-1]["seg"]) != self.nseg:
+            raise ValueError(f"sparse.idx missing sentinel: {d}")
+        body = sparse[:-1]
+        self._sparse_keys = list(zip(body["hi"].tolist(), body["lo"].tolist()))
+        self._sparse_segnos = body["seg"].tolist()
+        self._axis_pages = 0
+        self._closed = False
+
+    def locate(self, addr: int) -> int | None:
+        """段号 = 最后一个起点 ≤ addr 的段(v6 语义同 v4);addr 在首段
+        之前 → None。addr 是 128 位 int。"""
+        if self._closed:
+            raise ValueError("MergedTableV6 is closed")
+        if addr < 0 or addr >> 128:
+            raise ValueError(f"not a 128-bit address: {addr}")
+        if not self._sparse_keys:
+            return None
+        qh, ql = addr >> 64, addr & _MASK64
+        if (qh, ql) < self._sparse_keys[0]:
+            return None
+        j = bisect.bisect_right(self._sparse_keys, (qh, ql)) - 1
+        base = self._sparse_segnos[j]
+        end = min(base + self._every, self.nseg)
+        his, los = self._starts_hi, self._starts_lo
+        lo_b, hi_b = base, end  # 手写 bisect_right on (hi, lo) 字典序
+        while lo_b < hi_b:
+            mid = (lo_b + hi_b) // 2
+            if (int(his[mid]), int(los[mid])) <= (qh, ql):
+                lo_b = mid + 1
+            else:
+                hi_b = mid
+        self._axis_pages += 1
+        seg = lo_b - 1
+        # 稀疏项起点 ≤ addr 保证 seg 不越出本页往前
+        return seg if seg >= base else None
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        for attr in ("_starts_hi", "_starts_lo"):
+            v = getattr(self, attr, None)
+            if v is not None:
+                delattr(self, attr)
+        del v  # 循环变量本身持最后一个视图引用(父类同款教训)
+        super().close()
+
+
 def cmd_query(args) -> int:
-    mt = MergedTable(args.table)
+    if args.family == "v6":
+        mt = MergedTableV6(args.table)
+        conv = lambda a: int(ipaddress.IPv6Address(a))
+    else:
+        mt = MergedTable(args.table)
+        conv = lambda a: int(ipaddress.IPv4Address(a))
     try:
         for a in args.addr:
-            ip = int(ipaddress.IPv4Address(a))
+            ip = conv(a)
             seg = mt.locate(ip)
             names = [] if seg is None else [
                 mt.names[i] for i in mt._members_at(seg)]
@@ -1575,18 +1682,93 @@ def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
             yield out
 
 
+def _verify_structure_v6(d: Path, meta: dict) -> list[str]:
+    """v6(格式 2)结构与计数自证,口径同 v4 版:条数由字节数折算。
+    starts 拆 hi / lo 两个 u64 文件、sparse.idx 24 B 一项(含哨兵)。"""
+    errs: list[str] = []
+    n = {name: (d / name).stat().st_size for name in _files_for("v6")}
+    nseg_items = n["starts.hi.u64"] // 8
+    if (meta["nseg"] != nseg_items
+            or meta["nseg"] != n["starts.lo.u64"] // 8):
+        errs.append(f"nseg {meta['nseg']} != starts.hi/lo items"
+                    f" {nseg_items} / {n['starts.lo.u64'] // 8}")
+    n_sparse = n["sparse.idx"] // 24
+    if n["sparse.idx"] % 24 or n_sparse < 1:
+        errs.append(f"sparse.idx {n['sparse.idx']} bytes not 24B items")
+    if meta["n_tseg"] != n["tseg.u32"] // 4 or n["toff.u32"] // 4 != meta["n_tseg"] + 1:
+        errs.append(f"n_tseg {meta['n_tseg']} != tseg {n['tseg.u32'] // 4}"
+                    f" or toff {n['toff.u32'] // 4} != tseg+1")
+    if meta["n_members"] != n["members.u16"] // 2:
+        errs.append(f"n_members {meta['n_members']} != members items"
+                    f" {n['members.u16'] // 2}")
+    want = meta["nseg"] * meta["nb_dense"]
+    if n["enrich.u8"] != want:
+        errs.append(f"enrich.u8 {n['enrich.u8']} bytes != nseg*nb_dense {want}")
+    bloom_len = n["sbloom.bin"]
+    if bloom_len != 14 + meta["bloom"]["nbits"] // 8:
+        errs.append(f"sbloom.bin {bloom_len} bytes != 14+nbits/8"
+                    f" {14 + meta['bloom']['nbits'] // 8}")
+    return errs
+
+
+def _brute_pairs_by_seg_v6(bdir: Path, bs_hi: np.ndarray, bs_lo: np.ndarray,
+                           seg_filter: np.ndarray):
+    """v6 暴力算法(同 v4 版口径,块式流桶):每条 34 B 记录用 _v6_segidx
+    算 lo..hi 段号(与建表侧同式),落 seg_filter 的 (段号, 来源位掩码)
+    逐桶 yield。终点 = 2^128−1 的 F1 回绕记录 en1 = (0, 0) 会定位到 −1,
+    归末段(nseg−1)——轴尾闭区间。"""
+    _CHUNK_ROWS = 1 << 20
+    seg_filter = np.asarray(seg_filter, dtype=np.int64)
+    n_axis = len(bs_hi)
+    for p in sorted((Path(bdir) / "buckets").glob("b*.v6")):
+        out: dict[int, int] = {}
+        n_rows = p.stat().st_size // 34
+        for row0 in range(0, n_rows, _CHUNK_ROWS):
+            rows = min(_CHUNK_ROWS, n_rows - row0)
+            rec = np.fromfile(p, dtype=_DT_REC_V6, count=rows,
+                              offset=row0 * 34)
+            lo = _v6_segidx(bs_hi, bs_lo, rec["sh"], rec["sl"]) - 1
+            en1h, en1l = _v6_en1(rec["eh"], rec["el"])
+            hi = _v6_segidx(bs_hi, bs_lo, en1h, en1l) - 1
+            # 覆盖到 en1−1 为止:恰好有轴点 == en1 时(某源起点压在另一源
+            # 排他终点上),末段从 en1 起、不在覆盖内,回退一段
+            hcl = np.maximum(hi, 0)
+            adj = (bs_hi[hcl] == en1h) & (bs_lo[hcl] == en1l)
+            hi = np.where(adj, hi - 1, hi)
+            wrapped = (rec["eh"] == _MASK64) & (rec["el"] == _MASK64)
+            hi = np.where(wrapped, n_axis - 1, hi)
+            a = np.searchsorted(seg_filter, lo, side="left")
+            b = np.searchsorted(seg_filter, hi, side="right")
+            hit = b > a
+            if not hit.any():
+                continue
+            aa = a[hit]
+            cnt = (b - a)[hit]
+            cum = np.concatenate(([0], np.cumsum(cnt[:-1])))
+            total = int(cnt.sum())
+            segp = seg_filter[np.repeat(aa, cnt) + (
+                np.arange(total, dtype=np.int64) - np.repeat(cum, cnt))]
+            srcp = np.repeat(rec["src"][hit].astype(np.int64), cnt)
+            for seg, sid in zip(segp.tolist(), srcp.tolist()):
+                out[int(seg)] = out.get(int(seg), 0) | (1 << int(sid))
+        if out:
+            yield out
+
+
 def cmd_verify(args) -> int:
     """峰值随内核预读窗口(read_ahead_kb)变:换机器复测先看这个值,
     300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。"""
     t0 = time.monotonic()
     d = Path(args.table)
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    dig = content_digest(d, _DATA_FILES)
+    v6 = args.family == "v6"
+    dig = content_digest(d, _files_for("v6") if v6 else _DATA_FILES)
     if dig != meta["content_digest"]:
         print(f"proto-merged: verify digest mismatch: computed {dig} != meta"
               f" {meta['content_digest']}", file=sys.stderr)
         return 1
-    if errs := _verify_structure(d, meta):
+    if errs := (_verify_structure_v6(d, meta) if v6
+                else _verify_structure(d, meta)):
         print("proto-merged: verify structure:\n" + "\n".join(errs),
               file=sys.stderr)
         return 1
@@ -1594,9 +1776,15 @@ def cmd_verify(args) -> int:
     rng = random.Random(args.seed)
     segs = list(range(nseg)) if nseg <= args.sample \
         else rng.sample(range(nseg), args.sample)
-    starts = np.fromfile(d / "starts.u32", dtype="<u4")
+    if v6:
+        sh = np.fromfile(d / "starts.hi.u64", dtype="<u8")
+        sl = np.fromfile(d / "starts.lo.u64", dtype="<u8")
+        seg_addr = lambda seg: (int(sh[seg]) << 64) | int(sl[seg])
+    else:
+        starts = np.fromfile(d / "starts.u32", dtype="<u4")
+        seg_addr = lambda seg: int(starts[seg])
     segs_set = set(segs)
-    mt = MergedTable(d)
+    mt = MergedTableV6(d) if v6 else MergedTable(d)
     try:
         mismatches = 0
 
@@ -1608,7 +1796,7 @@ def cmd_verify(args) -> int:
         def _check(seg, brute_mask):
             nonlocal mismatches, dropped
             table_mask = 0
-            for i in mt.members(int(starts[seg])):
+            for i in mt.members(seg_addr(seg)):
                 table_mask |= 1 << i
             dropped += 1
             if dropped >= _DROP_EVERY:
@@ -1620,8 +1808,12 @@ def cmd_verify(args) -> int:
                     print(f"seg={seg} table={table_mask:#x}"
                           f" brute={brute_mask:#x}", file=sys.stderr)
 
-        for local in _brute_pairs_by_seg(Path(args.buckets), starts,
-                                         np.array(sorted(segs), dtype=np.int64)):
+        pairs = (_brute_pairs_by_seg_v6(Path(args.buckets), sh, sl,
+                                       np.array(sorted(segs), dtype=np.int64))
+                 if v6 else
+                 _brute_pairs_by_seg(Path(args.buckets), starts,
+                                     np.array(sorted(segs), dtype=np.int64)))
+        for local in pairs:
             for seg, brute_ids in local.items():
                 segs_set.discard(seg)
                 _check(seg, brute_ids)
@@ -1642,29 +1834,38 @@ def cmd_equiv(args) -> int:
     t0 = time.monotonic()
     os.environ["IP_RADAR_SEGTABLE"] = "1"
     from ipdb import _segtable
-    view = _segtable.load("v4", root=Path(args.data))
+    v6 = args.family == "v6"
+    view = _segtable.load(args.family, root=Path(args.data))
     if view is None:
         print("proto-merged: 现有段表没建,对拍无从做起", file=sys.stderr)
         return 2
-    mt = MergedTable(args.table)
+    mt = MergedTableV6(args.table) if v6 else MergedTable(args.table)
     try:
         rng = random.Random(args.seed)
         addrs: set[int] = set()
         while len(addrs) < args.n_random:
-            addrs.add(rng.randrange(1, 2**32 - 1))
+            addrs.add(rng.randrange(1, 2**128 if v6 else 2**32 - 1))
         # 桶记录抽样:总条数先由文件大小得出,随机抽全局行号再流式提取
         bsub = Path(args.buckets) / "buckets"
-        files = sorted(bsub.glob("b*.u32"))
-        total = sum(p.stat().st_size // 12 for p in files)
+        ext, row_bytes = ("v6", 34) if v6 else ("u32", 12)
+        files = sorted(bsub.glob(f"b*.{ext}"))
+        total = sum(p.stat().st_size // row_bytes for p in files)
         picks = sorted(rng.randrange(total) for _ in range(args.n_random))
         cursor, off = 0, 0
         for p in files:
-            n = p.stat().st_size // 12
+            n = p.stat().st_size // row_bytes
             end = off + n
             while cursor < len(picks) and picks[cursor] < end:
                 row = picks[cursor] - off
-                flat = np.fromfile(p, dtype="<u4", count=3, offset=row * 12)
-                addrs.add(int((int(flat[0]) + int(flat[1])) // 2))
+                if v6:
+                    r = np.fromfile(p, dtype=_DT_REC_V6, count=1,
+                                    offset=row * 34)[0]
+                    st = (int(r["sh"]) << 64) | int(r["sl"])
+                    en = (int(r["eh"]) << 64) | int(r["el"])
+                    addrs.add((st + en) // 2)
+                else:
+                    flat = np.fromfile(p, dtype="<u4", count=3, offset=row * 12)
+                    addrs.add(int((int(flat[0]) + int(flat[1])) // 2))
                 cursor += 1
             off = end
             if cursor >= len(picks):
@@ -1674,6 +1875,20 @@ def cmd_equiv(args) -> int:
         # (OCR-2277-2:O(来源数 × 记录数))
         first: dict[int, int] = {}
         for p in files:
+            if v6:
+                rec = np.fromfile(p, dtype=_DT_REC_V6)
+                if not rec.size:
+                    continue
+                order = np.lexsort((rec["sl"], rec["sh"], rec["src"]))
+                ro = rec[order]
+                src_s = ro["src"].tolist()
+                st_s = [(int(r["sh"]) << 64) | int(r["sl"]) for r in ro]
+                first_in_file = np.flatnonzero(np.r_[
+                    True, np.array(src_s[1:]) != np.array(src_s[:-1])])
+                for src, v in zip(np.array(src_s)[first_in_file].tolist(),
+                                  np.array(st_s, dtype=object)[first_in_file].tolist()):
+                    first[src] = min(first.get(src, v), v)
+                continue
             rec = np.fromfile(p, dtype="<u4")
             if not rec.size:
                 continue
@@ -1698,7 +1913,8 @@ def cmd_equiv(args) -> int:
             if a != b:
                 diff += 1
                 if diff <= 10:
-                    ip = str(ipaddress.IPv4Address(addr))
+                    ip = (str(ipaddress.IPv6Address(addr)) if v6
+                          else str(ipaddress.IPv4Address(addr)))
                     print(f"addr={ip} proto={a} view={b}", file=sys.stderr)
         print(f"proto-merged: equiv rows={len(addrs)} diff={diff}"
               f" stale={len(stale)} secs={time.monotonic() - t0:.1f}")
@@ -1744,16 +1960,17 @@ def bench_one(mt, addrs) -> dict:
     return {"times_us": times, "majflt": _bench_majflt() - f0}
 
 
-_BENCH_EVICT_FILES = tuple(
-    n for n in _DATA_FILES if n != "sbloom.bin")  # 布隆必驻,不逐(review-2289-r1 P1-1)
+def _bench_evict_files(family: str = "v4") -> tuple:
+    return tuple(n for n in _files_for(family)
+                 if n != "sbloom.bin")  # 布隆必驻,不逐(review-2289-r1 P1-1)
 
 
-def _bench_fadvise(d: Path) -> None:
+def _bench_fadvise(d: Path, family: str = "v4") -> None:
     """把六个数据文件的页从页缓存逐出(段号布隆不逐:重开表时 ``Bloom
     .from_bytes`` 的 bits 是 mmap 上的 memoryview,逐了它冷查批的每次
     ``in`` 判断都会缺布隆页)。调用方应先 close 掉映射:
     fadvise DONTNEED 只丢 page cache,不动已映射页(T11 读侧教训)。"""
-    for name in _BENCH_EVICT_FILES:
+    for name in _bench_evict_files(family):
         p = d / name
         if p.exists() and p.stat().st_size > 0:
             fd = os.open(p, os.O_RDONLY)
@@ -1767,26 +1984,43 @@ def cmd_bench(args) -> int:
     t0 = time.monotonic()
     d = Path(args.table)
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-    files_bytes = sum((d / n).stat().st_size for n in _DATA_FILES)
+    v6 = args.family == "v6"
+    files_bytes = sum((d / n).stat().st_size
+                      for n in _files_for("v6" if v6 else "v4"))
     print(f"proto-merged: bench table={d.name} files_bytes={files_bytes}"
           f" dense={meta.get('nb_dense', 0)} fallback={meta.get('fallback', 0)}"
           f" nseg={meta['nseg']} n_members={meta['n_members']}")
-    starts = np.fromfile(d / "starts.u32", dtype="<u4")
-    nseg = len(starts)
+    if v6:
+        shi = np.fromfile(d / "starts.hi.u64", dtype="<u8")
+        slo = np.fromfile(d / "starts.lo.u64", dtype="<u8")
+        starts = None
+        nseg = len(shi)
+
+        def seg_start(i: int) -> int:
+            return (int(shi[i]) << 64) | int(slo[i])
+    else:
+        starts = np.fromfile(d / "starts.u32", dtype="<u4")
+        shi = slo = None
+        nseg = len(starts)
+
+        def seg_start(i: int) -> int:
+            return int(starts[i])
     if nseg == 0:
         print("proto-merged: bench empty table (nseg=0)", file=sys.stderr)
         return 2
     rng = random.Random(args.seed)
     addrs: list[int] = []
     n_mid = args.n // 2
-    for _ in range(n_mid):  # 一半随机落在段内,末段到 2^32 − 2
+    for _ in range(n_mid):  # 一半随机落在段内,末段到全 1(地址域顶端)
         i = rng.randrange(nseg)
-        lo = int(starts[i])
-        hi = (int(starts[i + 1]) - 1 if i + 1 < nseg else 2**32 - 2)
+        lo = seg_start(i)
+        # v4 末段到 2^32 − 2(T12 口径不动);v6 到 2^128 − 1
+        hi = (seg_start(i + 1) - 1 if i + 1 < nseg
+              else ((1 << 128) - 1 if v6 else (1 << 32) - 2))
         addrs.append(rng.randint(lo, max(hi, lo)))
     for _ in range(args.n - n_mid):  # 一半是段起点
-        addrs.append(int(starts[rng.randrange(nseg)]))
-    mt = MergedTable(d)
+        addrs.append(seg_start(rng.randrange(nseg)))
+    mt = MergedTableV6(d) if v6 else MergedTable(d)
     try:
         dense_ids = set(mt._dense_ids)
         # 预热整批(页进缓存)顺带算每地址的非密集成员数(格标签;
@@ -1806,8 +2040,8 @@ def cmd_bench(args) -> int:
         hot_majflt = hot["majflt"] / len(addrs)
         # 首次触盘:close(退映射)→ fadvise 逐六个数据文件 → 重开(布隆常驻)
         mt.close()
-        _bench_fadvise(d)
-        mt = MergedTable(d)
+        _bench_fadvise(d, "v6" if v6 else "v4")
+        mt = MergedTableV6(d) if v6 else MergedTable(d)
         # 只暖布隆(已常驻)与一个地址的段轴页 / 位图行 / 成员行及其预读窗
         # (1/整批,可忽略),不计进冷查
         mt.members(addrs[0])
@@ -1940,8 +2174,9 @@ def main(argv=None) -> int:
 
     pq = sub.add_parser("query", help="读侧:打一个地址该问哪些源(段号 + 成员名单)")
     pq.add_argument("--table", required=True, help="build 的输出表目录(只读)")
+    pq.add_argument("--family", default="v4", choices=["v4", "v6"])
     pq.add_argument("--addr", action="append", required=True,
-                    help="点分 IPv4 地址,可重复")
+                    help="地址(v4 点分十进制 / v6 IPv6 字面量),可重复")
     pq.add_argument("--count-pages", action="store_true",
                     help="末行加 axis_pages_read(查段轴累计读的页数)")
     pq.set_defaults(fn=cmd_query)
@@ -1950,6 +2185,7 @@ def main(argv=None) -> int:
         "verify", help="读侧自证:摘要 + 结构计数 + 成员表对暴力算法逐段核对")
     pv.add_argument("--table", required=True, help="build 的输出表目录(只读)")
     pv.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
+    pv.add_argument("--family", default="v4", choices=["v4", "v6"])
     pv.add_argument("--sample", type=_bounded_int(1), default=200000,
                     help="抽样的段数;不足 nseg 就全取")
     pv.add_argument("--seed", type=_bounded_int(0), default=2221)
@@ -1959,7 +2195,9 @@ def main(argv=None) -> int:
         "equiv", help="读侧对拍:基源表与现有生产段表逐地址比成员源名集合")
     pe.add_argument("--table", required=True, help="基源表目录(build --n-sources 0 产物)")
     pe.add_argument("--buckets", required=True, help="对应的桶目录(只读)")
-    pe.add_argument("--data", required=True, help="数据目录(含 segtable.v4.ptr)")
+    pe.add_argument("--data", required=True,
+                    help="数据目录(含 segtable.<family>.ptr)")
+    pe.add_argument("--family", default="v4", choices=["v4", "v6"])
     pe.add_argument("--n-random", type=_bounded_int(1), default=1000,
                     help="随机地址数(再抽同数的桶记录命中地址)")
     pe.add_argument("--seed", type=_bounded_int(0), default=2221)
@@ -1969,6 +2207,7 @@ def main(argv=None) -> int:
         "bench", help="查询量法(设计稿 §10):热查 p50/p95、首次触盘、每查缺页、"
                       "段轴读页;三格按非密集成员数分")
     pn.add_argument("--table", required=True, help="build 的输出表目录(只读)")
+    pn.add_argument("--family", default="v4", choices=["v4", "v6"])
     pn.add_argument("--n", type=_bounded_int(1), default=20000,
                     help="样本地址数(一半段内随机、一半段起点)")
     pn.add_argument("--rounds", type=_bounded_int(1), default=3,
