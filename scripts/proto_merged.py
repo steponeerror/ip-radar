@@ -18,8 +18,8 @@ T12 的 copy1000-b 只传 ≤16 个后缀名即可);超过 ``--max-dense`` 位�
 本桶终点 + 1 的裁剪伪边界丢弃(与 T07 丢弃回绕边界同理);若确有记录结束
 在桶尾,下一桶读不到以该点开头的记录时补回这个轴点 + 一行全零 enrich
 (该段无成员),末桶的 2^32 照旧丢弃。桶位宽 ``--bucket-bits`` 须与
-``bucket --buckets`` 一致:桶文件号超出位宽退 2,位宽给大了(桶比声称的
-少)无法检测,靠调用方保证。
+``bucket --buckets`` 一致:桶文件号超出位宽退 2;位宽给大(桶比声称的
+少)由桶内记录归属校验拦下,按坏输入退 1。
 
 成员表三件(设计稿 §3.1 后四行):同循环里把非密集源的 (段号, 来源号) 对
 按 (段号, 来源号) 稳定排序(段号主序、来源号次序),来源号顺序追加写
@@ -389,7 +389,9 @@ def load_names(bucket_dir) -> list[dict]:
     """读桶目录的来源名单并核对必需键(缺键 = 坏输入,退 1)。"""
     names = json.loads((Path(bucket_dir) / "names.json").read_text(encoding="utf-8"))
     for i, n in enumerate(names):
-        for key in ("name", "base"):
+        # epoch_label 也在必需键里:meta.json 的 epochs 段逐源读它,缺键要在
+        # 这里走 ValueError(退 1)而不是后面 KeyError traceback
+        for key in ("name", "base", "epoch_label"):
             if key not in n:
                 raise ValueError(
                     f"proto-merged: names.json item {i} missing key {key!r}")
@@ -465,9 +467,11 @@ def write_seg_bloom(tseg_path, out_path, bits_per_key: float = 10.0,
                 cnt = min(step, n - off)
                 keys = np.frombuffer(mm, dtype="<u4", count=cnt, offset=off * 4)
                 _bloom_add_many(bloom, keys.astype(np.uint64))
-            del keys  # frombuffer 持有 mmap 导出指针,先解除再 close
         finally:
-            # 同 write_sparse_idx:先解除 frombuffer 的引用再 close
+            # frombuffer 持有 mmap 导出指针,先解除再 close;放 finally 是
+            # 为了异常路径也解除,否则 mm.close() 自己抛 BufferError 顶掉原
+            # 异常(同 write_sparse_idx 注释避开的坑)
+            keys = None
             mm.close()
     with open(out_path, "wb") as f:
         f.write(bloom.to_bytes())
@@ -490,6 +494,17 @@ def content_digest(dir_, filenames) -> str:
     return top.hexdigest()
 
 
+def _check_toff_u32(n_members: int) -> None:
+    """toff.u32 是 u32 前缀和:去重后的成员对总数超 2^32 − 1 时 astype 会
+    静默回卷、读侧 members[toff[i]:toff[i+1]] 切错段。抽成小函数是为了
+    能直接钉 2^32 这个值域——夹具造不出这么多成员对(与 u16 来源数硬界
+    同款,cmd_build 的 except (OSError, ValueError) 接住退 1)。"""
+    if n_members > 0xFFFFFFFF:
+        raise ValueError(
+            f"proto-merged: {n_members} member pairs exceed u32 toff offsets"
+            f" (4294967295)")
+
+
 def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
     """第 2 遍(设计稿 §5.1 + §3.1 后四行):逐桶排序、事件去重算段轴,
@@ -500,7 +515,8 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     写 tseg.u32,members 内偏移写 toff.u32(前缀和 + 哨兵,n_tseg + 1 项);
     循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写 meta.json(含
     content_digest)。来源号是 u16:来源数超过 65,536 抛 ValueError(退 1,
-    生产处置归 T18)。返回 (统计, 稀疏索引项数)。"""
+    生产处置归 T18);toff 是 u32:去重后的成员对总数超过 2^32 − 1 同样
+    抛 ValueError(原型硬界,位宽本身归 R10)。返回 (统计, 稀疏索引项数)。"""
     t0 = time.monotonic()
     names = load_names(bucket_dir)
     if len(names) > 65536:
@@ -543,6 +559,14 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                     raise ValueError(f"proto-merged: bucket file not a multiple of 12 bytes: {p}")
                 if flat.size:
                     rec = flat.reshape(-1, 3)
+                    # 桶内记录必须真的属于桶 b:位宽与 bucket --buckets 不一致
+                    # 时(桶比声称的少)静默写坏段轴,这里按坏输入拦下(int64
+                    # 里右移,shift=32(bits=0)时得 0 == b,不误报)
+                    if ((rec[:, 0].astype(np.int64) >> shift) != b).any() or \
+                            ((rec[:, 1].astype(np.int64) >> shift) != b).any():
+                        raise ValueError(
+                            f"proto-merged: {p.name} holds records outside bucket"
+                            f" {b}; --bucket-bits does not match bucket --buckets")
             # 桶尾真终点延续(P1-1,评审 review-2248-r1):en+1 == 桶终点 + 1
             # 一律当裁剪伪边界丢弃,但确有记录结束在桶尾时它是真轴点;本桶
             # 挂起 pending,下一桶没有记录以该点开头(或桶文件缺失)时补回
@@ -580,8 +604,6 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             bs.tofile(f_starts)
             nseg_before = nseg
             nseg += len(bs)
-            if not len(bs):
-                continue
             lo = np.searchsorted(bs, st, side="right") - 1
             hi = np.searchsorted(bs, en, side="right") - 1
             span = hi - lo + 1
@@ -688,11 +710,16 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 if members.size:
                     del row
                 del counts, members
+        _check_toff_u32(n_members)
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
             f.flush()
             os.fsync(f.fileno())
     n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
+    with open(out / "sparse.idx", "rb") as f_sparse:
+        # write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;docstring
+        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync)
+        os.fsync(f_sparse.fileno())
     if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
         raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")
     bloom = write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
@@ -752,8 +779,9 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     n_buckets = 1 << args.bucket_bits
-    overflow = [q.name for q in bsub.glob("b*.u32")
-                if int(q.stem[1:]) >= n_buckets]
+    overflow = sorted(
+        q.name for q in bsub.glob("b*.u32")
+        if q.stem[1:].isdigit() and int(q.stem[1:]) >= n_buckets)
     if overflow:
         print(f"proto-merged: bucket file(s) {','.join(overflow[:3])} … exceed"
               f" --bucket-bits {args.bucket_bits} ({n_buckets} buckets);"
@@ -764,9 +792,16 @@ def cmd_build(args) -> int:
         stats, _n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
                                       n_buckets_bits=args.bucket_bits)
     except (OSError, ValueError) as e:
-        # 缺键 / 桶文件长度不是 12 的倍数 / 来源数超 u16 硬界 = 坏输入退 1;
-        # 目录读不到走上面的 2
+        # 缺键 / 桶文件长度不是 12 的倍数 / 桶内记录越界 / 来源数超 u16 硬界
+        # = 坏输入退 1;目录读不到走上面的 2。中途失败清掉本次新建的输出件,
+        # 免得重跑撞「out dir not empty」(进 out 时已确保为空,删这几个名字安全)
         print(f"proto-merged: {e}", file=sys.stderr)
+        for name in ("starts.u32", "sparse.idx", "enrich.u8",
+                     "members.u16", "tseg.u32", "toff.u32", "sbloom.bin",
+                     "meta.json"):
+            q = out_dir / name
+            if q.exists():
+                q.unlink()
         return 1
     print(
         f"proto-merged: build v4 sources={stats.sources} nseg={stats.nseg}"
@@ -780,16 +815,17 @@ def cmd_build(args) -> int:
     digest = json.loads(
         (out_dir / "meta.json").read_text(encoding="utf-8"))["content_digest"]
     print(f"proto-merged: build out={out_dir.resolve()}"
-          f" content_digest={digest}")
+          f" content_digest={digest} sparse_items={_n_items}")
     return 0
 
 
-def _bounded_int(lo: int):
-    """argparse type:拒绝小于 lo 的整数(下界由调用点给)。"""
+def _bounded_int(lo: int, hi: int | None = None):
+    """argparse type:[lo, hi] 内的整数(上界可选,由调用点给)。"""
     def parse(v: str) -> int:
         n = int(v)
-        if n < lo:
-            raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        if n < lo or (hi is not None and n > hi):
+            raise argparse.ArgumentTypeError(
+                f"must be in [{lo}, {hi}]" if hi is not None else f"must be >= {lo}")
         return n
     return parse
 
@@ -831,19 +867,20 @@ def main(argv=None) -> int:
     pb.add_argument("--buckets", type=_power_of_two(1, 1024), default=256)
     pb.set_defaults(fn=cmd_bucket)
 
-
     pd = sub.add_parser(
         "build", help="第 2 遍:逐桶排序算段轴,写段轴 / 稀疏索引 / 富化位图 / "
                       "成员表 / 段号布隆 / meta 摘要")
     pd.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
     pd.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
     pd.add_argument("--dense-names", default=",".join(_DENSE_DEFAULT_NAMES),
-                    help="逗号分隔的密集源基名名单(缺省 = 设计稿 §3.1 的八个)")
+                    help="逗号分隔的密集源名单(匹配 names.json 的 base 或 name;"
+                         "缺省 = 设计稿 §3.1 的八个)")
     pd.add_argument("--max-dense", type=_bounded_int(1), default=16,
                     help="位宽上限;超过打 fallback=1 回退全稀疏")
-    pd.add_argument("--bucket-bits", type=_bounded_int(1), default=8,
-                    help="桶目录的桶位宽(须与 bucket --buckets 一致;桶文件号"
-                         "超出位宽退 2,位宽给大了无法检测)")
+    pd.add_argument("--bucket-bits", type=_bounded_int(0, 10), default=8,
+                    help="桶目录的桶位宽(0–10 对应 1–1024 个桶,须与 "
+                         "bucket --buckets 一致;桶文件号超出位宽退 2,位宽给大"
+                         "由桶内记录归属校验拦下退 1)")
     pd.set_defaults(fn=cmd_build)
 
     args = p.parse_args(argv)
