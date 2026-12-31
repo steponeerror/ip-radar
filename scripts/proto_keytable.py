@@ -343,8 +343,8 @@ def _bounded_int(lo: int):
 
 def _positive_float(v: str) -> float:
     f = float(v)
-    if f <= 0:
-        raise argparse.ArgumentTypeError("must be > 0")
+    if not (0 < f < float("inf")):
+        raise argparse.ArgumentTypeError("must be > 0 and finite")
     return f
 
 

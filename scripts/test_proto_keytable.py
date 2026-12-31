@@ -115,20 +115,22 @@ def test_build_table_meta_has_bloom_params_and_source_counts(
     建完复原不了)、逐源条数/例外数、sidecar_seconds 都得在
     (评审 #2249 r1 P1-1 / P2-4 / P2-3)。"""
     s1 = _write_sidecar(tmp_path / "s1.u64", [1, 2])
-    s2 = _write_sidecar(tmp_path / "s2.u64", [2, 3])
+    s2 = _write_sidecar(tmp_path / "s2.u64", [2, 3, 4])
     monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
         pk.KeySource(name="a", base=tmp_path / "a"),
         pk.KeySource(name="b", base=tmp_path / "b")])
     monkeypatch.setattr(pk, "ensure_sidecars",
                         lambda sources, d: ([s1, s2], [7, 8], 0.5))
-    pk.build_table(tmp_path / "data", tmp_path / "out")
+    from ipdb import _bloom
+    pk.build_table(tmp_path / "data", tmp_path / "out", bits_per_key=8.0)
     meta = json.loads((tmp_path / "out" / "meta.json").read_text())
     assert set(meta["bloom"]) == {"bits_per_key", "k", "nbits"}
-    assert meta["bloom"]["bits_per_key"] == 10.0 and meta["bloom"]["k"] == 5
-    assert meta["bloom"]["nbits"] > 0
+    assert meta["bloom"] == {"bits_per_key": 8.0, "k": 5,
+                             "nbits": _bloom.Bloom.sized(4, 8.0, 5).nbits}
     assert set(meta["ebloom"]) == {"bits_per_key", "k", "nbits"}
     assert meta["ebloom"]["bits_per_key"] == 10.0
-    assert meta["n_by_source"] == {"a": 2, "b": 2}
+    assert meta["ebloom"]["nbits"] == _bloom.Bloom.sized(1, 10.0, 5).nbits
+    assert meta["n_by_source"] == {"a": 2, "b": 3}
     assert meta["extra_by_source"] == {"a": 0, "b": 1}
     assert meta["sidecar_seconds"] == 0.5
     assert "build_seconds" in meta and "content_digest" in meta
@@ -169,3 +171,13 @@ def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
     paths, epochs, sidecar_secs = pk.ensure_sidecars([src], tmp_path / "neg")
     assert built["n"] == 1         # 恰好一次,不是「至少一次」(P2-5)
     assert epochs == [4] and paths == [side] and sidecar_secs >= 0
+
+
+def test_bits_per_key_rejects_non_positive_or_non_finite():
+    """OCR #2249 r2-2:nan / inf 原先漏到 Bloom.sized 才裸崩
+    (ValueError / OverflowError),argparse 必须先拒并退 2。"""
+    import pytest
+    for v in ("0", "-1", "nan", "inf"):
+        with pytest.raises(SystemExit):
+            pk.main(["build", "--data-dir", "x", "--out", "y",
+                     "--bits-per-key", v])
