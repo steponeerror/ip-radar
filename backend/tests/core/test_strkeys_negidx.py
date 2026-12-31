@@ -163,8 +163,10 @@ def test_lib_mtime_rewind_invalidates_sidecar(store, monkeypatch):
 
 
 def test_build_scan_failure_leaves_no_trusted_sidecar(store, monkeypatch):
-    """扫描中途抛异常 → 删半成品、不切换指针、原样抛出(#2213);
-    不落任何可信边车文件。"""
+    """扫描中途抛异常 → 删半成品、原样抛出(#2213);不落任何可信边车
+    文件;旧纪元边车不在回滚面里,md5 不变(review-2284-r1 P3-5:指针
+    断言删——build 从不写 .ptr,恒真断言不是证据)。"""
+    import hashlib
     real = _strkeys.iter_canonical_keys
 
     def flaky(base):
@@ -172,12 +174,34 @@ def test_build_scan_failure_leaves_no_trusted_sidecar(store, monkeypatch):
         yield next(it)
         raise RuntimeError("scan boom")
 
+    # 旧纪元边车先落盘,记录 md5
+    old = _strkeys_negidx.side_path(store, 0)
+    old.write_bytes(b"\x00" * 48)
+    old_md5 = hashlib.md5(old.read_bytes()).hexdigest()
     monkeypatch.setattr(_strkeys, "iter_canonical_keys", flaky)
     with pytest.raises(RuntimeError, match="scan boom"):
         _strkeys_negidx.build(store)
     assert not _strkeys_negidx.side_path(store, 1).exists()
     assert not list(store.parent.glob("*.new.*"))          # 无半成品
-    assert (store.parent / f"{store.name}.ptr").read_text().strip() == "1"
+    assert hashlib.md5(old.read_bytes()).hexdigest() == old_md5
+
+
+def test_build_write_failure_keeps_old_sidecar(store, monkeypatch):
+    """写盘中抛(review-2284-r1 读数待补项;seam 用 os.fsync,array
+    .tofile 不可 monkeypatch)→ 原样抛出、旧边车 md5 不变、无半成品。"""
+    import hashlib
+
+    def boom(fd):
+        raise OSError(28, "No space left on device")
+
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    good_md5 = hashlib.md5(p.read_bytes()).hexdigest()
+    monkeypatch.setattr(os, "fsync", boom)
+    with pytest.raises(OSError, match="No space left on device"):
+        _strkeys_negidx.build(store)
+    assert hashlib.md5(p.read_bytes()).hexdigest() == good_md5
+    assert not list(store.parent.glob("*.new.*"))
 
 
 def test_build_empty_scan_with_nonempty_store_raises(store, monkeypatch):
@@ -214,6 +238,73 @@ def test_load_rejects_empty_sidecar_when_store_nonempty(store,
         caplog.clear()
         assert _strkeys_negidx.load(store) is None
         assert not caplog.records                # 告警一次
+
+
+def test_load_rejects_legacy_header_with_digests(store, monkeypatch, caplog):
+    """OCR-2284-1(review-2284-r1 P2-1):旧 16 字节头 + ≥3 条摘要
+    (size ≥ 40)混过尺寸门,锚 16 字节相同,n_hdr 读到第一条摘要
+    前 8 字节 → n 与数组长度不符。此前静默回 None 不告警;修复后拒用
+    且告警恰一条("rebuild needed"),第二次不再重复。"""
+    import logging
+    import struct
+    from ipdb._sources import _lmdb
+
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
+    # 伪造成旧头格式:锚(16 字节,与库同)+ 原数组正文(3 条摘要),
+    # 总 40 字节,过尺寸门
+    body = p.read_bytes()[_strkeys_negidx._HEADER_LEN2:]
+    assert len(body) >= 24                 # ≥3 条摘要(≥3 键)
+    p.write_bytes(struct.pack(_strkeys_negidx._HEADER_FMT,
+                              st.st_mtime_ns, st.st_size) + body)
+    _strkeys_negidx._CACHE.clear()
+    _strkeys_negidx._WARNED.clear()
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._strkeys_negidx"):
+        assert _strkeys_negidx.load(store) is None
+        assert _strkeys_negidx.contains(store, "dup.example") is None
+        assert sum("rebuild needed" in r.message
+                   for r in caplog.records) == 1
+        caplog.clear()
+        assert _strkeys_negidx.load(store) is None
+        assert not caplog.records                # 告警一次
+
+
+def test_load_rejects_short_header_without_struct_error(store, monkeypatch,
+                                                       caplog):
+    """OCR-2284-2(review-2284-r1 P3-2):stat 报的 size ≥ 40(尺寸门
+    通过)而真读到的头不足 40 字节(stat 之后文件被换短)→ 不穿出
+    struct.error,按「头不对」拒用告警,照旧问 LMDB。16 字节旧头文件
+    + 谎报 st_size 的 stat 触发。"""
+    import logging
+    import struct
+    from pathlib import Path as _Path
+    from ipdb._sources import _lmdb
+
+    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
+    _strkeys_negidx.build(store)
+    p = _strkeys_negidx.side_path(store, 1)
+    st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
+    # 真文件 = 16 字节旧头(锚正确,与锚比对那关要过)
+    p.write_bytes(struct.pack(_strkeys_negidx._HEADER_FMT,
+                              st.st_mtime_ns, st.st_size))
+    real_stat = _Path.stat
+
+    def lying_stat(self, *a, **kw):
+        r = real_stat(self, *a, **kw)
+        if self.name.endswith(".u64"):
+            r = type("S", (), {"st_size": 48})()   # 只用到 st_size
+        return r
+
+    monkeypatch.setattr(_Path, "stat", lying_stat)
+    _strkeys_negidx._CACHE.clear()
+    _strkeys_negidx._WARNED.clear()
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._strkeys_negidx"):
+        assert _strkeys_negidx.load(store) is None
+        assert any("short header" in r.message for r in caplog.records)
 
 
 def test_load_rejects_old_header_sidecar_with_warning(store, monkeypatch,
@@ -256,9 +347,10 @@ def test_empty_store_allows_empty_sidecar(tmp_path, monkeypatch):
 
 def test_bad_sidecar_rejected_and_deleted_every_round(store, monkeypatch,
                                                       caplog):
-    """评审通报(#2213,同 review-2280-r2 P1-1):空边车探针不能只挂
-    现做分支——复用(落盘后)每轮 load 都重探、都拒用、都告警,并把
-    这份空边车删掉;连建三次每次都拒绝(fresh 状态)。"""
+    """同一份坏边车每轮 load 都拒、不是只在首轮(review-2284-r1 P3-4:
+    旧写法每轮重写文件 + 清缓存,退化为测试 3 跑三遍,无判别力)。
+    文件只在第一轮前写一次,三轮中间不清 _CACHE、不清 _WARNED:三轮都
+    回 None 且告警恰一条(第一轮拒用时当场删档,后两轮走文件缺路径)。"""
     import logging
     import struct as _struct
     from ipdb._sources import _lmdb
@@ -267,22 +359,15 @@ def test_bad_sidecar_rejected_and_deleted_every_round(store, monkeypatch,
     _strkeys_negidx.build(store)
     p = _strkeys_negidx.side_path(store, 1)
     st = (_lmdb.env_dir(store, 1) / "data.mdb").stat()
-    empty_hdr = _struct.pack(_strkeys_negidx._HEADER_FMT2,
-                             st.st_mtime_ns, st.st_size, 0, 0, 4)
-    # 建侧:静默空扫描连建三次,每次都拒建
-    monkeypatch.setattr(_strkeys, "iter_canonical_keys", lambda b: iter(()))
-    for i in range(3):
-        with pytest.raises(RuntimeError, match="got 0 keys"):
-            _strkeys_negidx.build(store)
-    monkeypatch.undo()
-    monkeypatch.setenv(_strkeys_negidx.ENV_VAR, "1")
-    # 读侧:同一份空边车连探三轮,每轮都拒用 + 告警 + 文件被删
-    for i in range(3):
-        p.write_bytes(empty_hdr)
-        _strkeys_negidx._CACHE.clear()
-        _strkeys_negidx._WARNED.clear()
-        with caplog.at_level(logging.WARNING,
-                             logger="ipdb._strkeys_negidx"):
+    p.write_bytes(_struct.pack(_strkeys_negidx._HEADER_FMT2,
+                               st.st_mtime_ns, st.st_size, 0, 0, 4))
+    _strkeys_negidx._CACHE.clear()
+    _strkeys_negidx._WARNED.clear()
+    with caplog.at_level(logging.WARNING,
+                         logger="ipdb._strkeys_negidx"):
+        for i in range(3):
             assert _strkeys_negidx.load(store) is None
-        assert any("empty sidecar" in r.message for r in caplog.records)
+            assert _strkeys_negidx.contains(store, "dup.example") is None
         assert not p.exists()                    # 拒用时当场删掉
+        assert sum("empty sidecar" in r.message
+                   for r in caplog.records) == 1

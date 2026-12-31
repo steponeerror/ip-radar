@@ -63,7 +63,8 @@ _CACHE: dict = {}
 
 logger = logging.getLogger(__name__)
 
-# 告警一次(#2213):按 (路径, 原因) 去重,长进程不刷屏。
+# 告警一次(#2213):按路径去重(OCR-2284 review-2284-r1 P3-3 同名订正),
+# 长进程不刷屏。
 _WARNED: set = set()
 
 
@@ -207,10 +208,26 @@ def load(base: Path) -> memoryview | None:
             mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
     except (OSError, ValueError):
         return None
+    if len(head) != _HEADER_LEN2:
+        # OCR-2284-2(review-2284-r1 P3-2):stat 之后文件被换短(滚动
+        # 升级期间旧版本进程重建),短读穿出 struct.error 会炸查询链;
+        # 按「头不对」拒用告警,照旧问 LMDB。
+        mm.close()
+        _warn_once(str(p), f"negidx {p}: short header ({len(head)} bytes)"
+                    " — rejected, rebuild needed")
+        return None
     n_hdr, entries = struct.unpack(_HEADER_FMT2, head)[3:]
     view = memoryview(mm)[_HEADER_LEN2:].cast("Q")   # 本机字节序(同 build)
     if n_hdr != len(view):
-        return None                       # 头 n 与数组长度不符:文件残缺
+        # OCR-2284-1(review-2284-r1 P2-1):锚 16 字节相同而 n 不符,只
+        # 可能是旧头 + ≥3 条摘要混过尺寸门或文件残缺——此前静默回 None,
+        # 真实尺寸的旧边车全部无声失效。拒用 + 告警一次,照旧问 LMDB。
+        # (mm 不显式 close:view 还握着导出缓冲,close 会 BufferError;
+        # 随引用计数回收,同 _CACHE 缺席条目的既有处理。)
+        _warn_once(str(p), f"negidx {p}: header n={n_hdr} vs array "
+                    f"len={len(view)} (pre-#2213 format or truncated) — "
+                    "rejected, rebuild needed")
+        return None
     if not view and entries > 0:
         # #2213:空边车要有出处——键库真有条目(entries > 0)而边车
         # 空 = 扫描失败的产物,拒用并告警一次;entries == 0(键库真空)
