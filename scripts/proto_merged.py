@@ -1019,6 +1019,8 @@ def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
 
 
 def cmd_verify(args) -> int:
+    """峰值随内核预读窗口(read_ahead_kb)变:换机器复测先看这个值,
+    300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。"""
     t0 = time.monotonic()
     d = Path(args.table)
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
