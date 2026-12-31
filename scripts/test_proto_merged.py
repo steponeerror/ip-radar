@@ -506,15 +506,16 @@ def test_dense_base_or_name_match_pins_suffix_name(tmp_path):
     bdir = _make_buckets(tmp_path, sources)
     _, _ = proto_merged.build_table(
         bdir, tmp_path / "o1", {"w__c01"})
-    p1 = json.loads((tmp_path / "o1" / "build.partial.json").read_text(
+    # T10 起过渡件改正式 meta.json;旧件的 "dense" 个数键改由 dense_names 推
+    p1 = json.loads((tmp_path / "o1" / "meta.json").read_text(
         encoding="utf-8"))
-    assert p1["dense"] == 1
+    assert len(p1["dense_names"]) == 1
     bm = np.fromfile(tmp_path / "o1" / "enrich.u8", dtype=np.uint8)
     assert bm.sum() == 1  # 只有 w__c01 的记录段有位(六段里仅一段)
     proto_merged.build_table(bdir, tmp_path / "o2", {"w"})
-    p2 = json.loads((tmp_path / "o2" / "build.partial.json").read_text(
+    p2 = json.loads((tmp_path / "o2" / "meta.json").read_text(
         encoding="utf-8"))
-    assert p2["dense"] == 2  # base 命中两份副本
+    assert len(p2["dense_names"]) == 2  # base 命中两份副本
 
 
 def test_dense_bitmap_bits_beyond_one_byte_are_per_bit_correct(tmp_path):

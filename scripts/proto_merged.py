@@ -69,6 +69,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import mmap
 import os
 import sys
 import time
@@ -576,6 +577,8 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                         [events, np.array([prepend], dtype=np.uint64)]))
                 bs = events.astype(np.uint32)  # 本桶的段起点,升序去重
             bs.tofile(f_starts)
+            nseg_before = nseg
+            nseg += len(bs)
             if not len(bs):
                 continue
             lo = np.searchsorted(bs, st, side="right") - 1
@@ -583,6 +586,9 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             span = hi - lo + 1
             total = int(span.sum())
             if not total:
+                # 空桶(只补轴点)也要写全零 enrich 行,行数与段数一致
+                if nb_dense:
+                    np.zeros((len(bs), nb_dense), dtype=np.uint8).tofile(f_enrich)
                 continue
             cum = np.concatenate(([0], np.cumsum(span[:-1])))
             segp = np.repeat(lo, span) + (
@@ -610,8 +616,6 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             # 排序后同段同源的重复对相邻,只保留首个(同一来源的重复记录同段
             # 只计一次)。段号用全局编号 = 本桶局部号 + 进桶前的段数
             # nseg_before(段不跨桶,整文件段号升序;桶边界不补齐)
-            nseg_before = nseg
-            nseg += len(bs)
             keep = (~np.isin(srcp, dense_ids) if len(dense_ids)
                     else np.ones(total, dtype=bool))
             msrc = srcp[keep]
