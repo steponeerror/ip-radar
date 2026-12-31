@@ -360,3 +360,285 @@ def test_cli_bucket_two_buckets_split_record_across_half_address_space(tmp_path,
     assert rc == 0
     assert os.path.exists(out / "buckets" / "b0000.u32")
     assert os.path.exists(out / "buckets" / "b0001.u32")
+# ── 7. build:段轴 / 稀疏索引 / 富化位图(T09 第 2 遍上半)──────────
+
+def _make_buckets(tmp_path, sources, bits=2):
+    d = tmp_path / "bk"
+    proto_merged.write_buckets(sources, d, n_buckets_bits=bits)
+    return d
+
+
+def test_build_axis_matches_brute_force_and_sparse_idx(tmp_path):
+    # 三个源各 1000 条 (i*7, i*7+3) 一类记录;部分源用终点 + 1 恰等于
+    # 下一条起点的记录,让事件重合被 unique 去重
+    sources = []
+    for si in range(3):
+        pairs = [(i * 7, i * 7 + 3) for i in range(1000)]
+        if si == 1:
+            pairs = [(i * 7, i * 7 + 6) for i in range(1000)]  # en+1 == 下一条 st
+        sources.append(_src(f"s{si}", pairs))
+    # 一条终点正好落在桶边界上的记录:en+1 == 桶终点 + 1 被当裁剪伪边界丢
+    # 弃,但桶 1 无文件、没有延续记录,这是真轴点(P1-1)→ 建表补回 2**31
+    sources[0] = _src("s0", list(zip(sources[0].st.tolist(),
+                                     sources[0].en.tolist()))
+                      + [(2**31 - 4, 2**31 - 1)])
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    stats, n_items = proto_merged.build_table(bdir, out, {"s0", "s1"},
+                                              n_buckets_bits=1)
+    brute = sorted(set().union(
+        *[set(s.st.tolist()) | {e + 1 for e in s.en.tolist()} for s in sources]))
+    brute = [v for v in brute if v != 2**32]  # 2^32 是回绕,不进轴;2**31 是真轴点
+    assert stats.nseg == len(brute)
+    got = np.fromfile(out / "starts.u32", dtype="<u4")
+    assert got.tolist() == brute
+    assert (out / "enrich.u8").stat().st_size == stats.nseg * stats.nb_dense
+    assert (out / "starts.u32").stat().st_size == stats.nseg * 4
+    # 补回的桶尾点 2**31 开的段没有成员:末段位图整行全零
+    if stats.nb_dense:
+        bm = np.fromfile(out / "enrich.u8", dtype=np.uint8)
+        assert not bm[(stats.nseg - 1) * stats.nb_dense:].any()
+    # 稀疏索引:项数与内容逐项对拍
+    items = np.fromfile(out / "sparse.idx", dtype="<u4").reshape(-1, 2)
+    assert n_items == (stats.nseg - 1) // 1024 + 1
+    assert len(items) == n_items
+    for j in range(n_items):
+        assert items[j].tolist() == [brute[1024 * j], 1024 * j]
+
+
+def test_enrich_bitmap_bits_match_brute_force(tmp_path):
+    import bisect
+
+    rng = np.random.default_rng(9)
+    sources = []
+    for name in ("a", "b", "c"):
+        st = rng.integers(0, 2**20 - 10, size=60).astype(np.uint32)
+        st.sort()
+        en = np.minimum(st + rng.integers(0, 500, size=60), 2**20 - 1)
+        sources.append(_src(name, list(zip(st.tolist(), en.tolist()))))
+    # 钉住「终点正好等于另一个源的段起点」:a 终点 1000 = b 起点 1000
+    sources[0] = _src("a", list(zip(sources[0].st[:-2].tolist(),
+                                    sources[0].en[:-2].tolist())) + [(500, 1000)])
+    sources[1] = _src("b", list(zip(sources[1].st[:-2].tolist(),
+                                    sources[1].en[:-2].tolist())) + [(1000, 1500)])
+    sources[2] = _src("c", list(zip(sources[2].st[:-2].tolist(),
+                                    sources[2].en[:-2].tolist())) + [(500, 1500)])
+    bdir = _make_buckets(tmp_path, sources)
+    out = tmp_path / "out"
+    stats, _ = proto_merged.build_table(bdir, out, {"a", "b"})
+    assert stats.dense == 2 and stats.nb_dense == 1
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    bitmap = np.fromfile(out / "enrich.u8", dtype=np.uint8).tolist()
+    # 暴力:每条记录用 bisect 在段轴上算覆盖的段号区间,逐段逐位对拍
+    covered = {name: set() for name in ("a", "b")}
+    for si, name in enumerate(("a", "b", "c")):
+        if name not in covered:
+            continue
+        s = sources[si]
+        for st, en in zip(s.st.tolist(), s.en.tolist()):
+            lo = bisect.bisect_right(starts, st) - 1
+            hi = bisect.bisect_right(starts, en) - 1
+            covered[name].update(range(lo, hi + 1))
+    nseg, nb = stats.nseg, stats.nb_dense
+    for seg in range(nseg):
+        for d, name in enumerate(("a", "b")):
+            bit = (bitmap[seg * nb + (d >> 3)] >> (d & 7)) & 1
+            assert bit == (1 if seg in covered[name] else 0)
+    # 非密集源 c 在位图里没有位:nb_dense 只有两个密集源
+
+
+def test_build_bucket_tail_cross_bucket_continuation_is_b_class(tmp_path):
+    # B 类(评审 P1-1):记录真的跨桶,下一桶的起点补上被丢的伪边界,不重复
+    # 补点也不产生多余轴点
+    sources = [_src("s0", [(2**31 - 4, 2**31)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    stats, _ = proto_merged.build_table(bdir, out, set(), n_buckets_bits=1)
+    got = np.fromfile(out / "starts.u32", dtype="<u4")
+    assert got.tolist() == [2**31 - 4, 2**31, 2**31 + 1]
+    assert stats.nseg == 3
+
+
+def test_cli_build_bucket_bits_wiring_pin(tmp_path, capsys):
+    # --bucket-bits 接线钉子(评审 P2-2):删掉 cmd_build 的
+    # n_buckets_bits=args.bucket_bits 实参后,缺省 8 会把 b0001 的桶终点读成
+    # 2**25、桶尾点不丢弃也不补,轴多出重复点(nseg=4 而不是 3)
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
+    tail = [l for l in capsys.readouterr().out.splitlines() if "nseg=" in l][-1]
+    nv = int(tail.split("nseg=")[1].split()[0])
+    assert nv == 3
+    got = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    # 轴上多出 2**30(B 类桶尾延续点)
+    assert got == [2**30 - 5, 2**30, 2**30 + 6]
+
+
+def test_cli_build_rejects_bucket_files_beyond_bits_and_missing_bdir(
+        tmp_path, capsys):
+    # 桶文件号超出 --bucket-bits 退 2(P2-1);buckets/ 目录缺失退 2(P3-3)
+    sources = [_src("s0", [(0, 2**25)])]  # 跨桶,写出 b0000 + b0001 + b0002
+    bdir = _make_buckets(tmp_path, sources, bits=8)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "o1"),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 2
+    assert "exceed" in capsys.readouterr().err
+    empty = tmp_path / "only-names"
+    empty.mkdir()
+    (empty / "names.json").write_text("[]", encoding="utf-8")
+    rc = proto_merged.main([
+        "build", "--buckets", str(empty), "--out", str(tmp_path / "o2"),
+        "--dense-names", ""])
+    assert rc == 2
+    assert "buckets/ missing" in capsys.readouterr().err
+
+
+def test_dense_base_or_name_match_pins_suffix_name(tmp_path):
+    # 密集源匹配 = base 或 name 二者命中其一(主会话裁,T12 copy1000-b 只传
+    # 后缀名);只匹配 base 时按 name 点名不生效
+    sources = [_src("w__c00", [(0, 9)]), _src("w__c01", [(100, 109)]),
+               _src("plain", [(200, 209)])]
+    bdir = _make_buckets(tmp_path, sources)
+    _, _ = proto_merged.build_table(
+        bdir, tmp_path / "o1", {"w__c01"})
+    p1 = json.loads((tmp_path / "o1" / "build.partial.json").read_text(
+        encoding="utf-8"))
+    assert p1["dense"] == 1
+    bm = np.fromfile(tmp_path / "o1" / "enrich.u8", dtype=np.uint8)
+    assert bm.sum() == 1  # 只有 w__c01 的记录段有位(六段里仅一段)
+    proto_merged.build_table(bdir, tmp_path / "o2", {"w"})
+    p2 = json.loads((tmp_path / "o2" / "build.partial.json").read_text(
+        encoding="utf-8"))
+    assert p2["dense"] == 2  # base 命中两份副本
+
+
+def test_dense_bitmap_bits_beyond_one_byte_are_per_bit_correct(tmp_path):
+    # 位号 ≥ 8(P2-3):逐位验证;每源一条 (i*10, i*10+5),源 i 只覆盖段号 2i;
+    # 逐位验 bitmap[2*i*3 + (i>>3)] 的第 (i&7) 位为 1,其余位全 0
+    sources = [_src(f"s{i}", [(i * 10, i * 10 + 5)]) for i in range(17)]
+    bdir = _make_buckets(tmp_path, sources)
+    out = tmp_path / "out"
+    stats, _ = proto_merged.build_table(
+        bdir, out, {f"s{i}" for i in range(17)}, max_dense=17)
+    assert stats.dense == 17 and stats.nb_dense == 3
+    bitmap = np.fromfile(out / "enrich.u8", dtype=np.uint8).tolist()
+    assert sum(bin(b).count("1") for b in bitmap) == 17
+    for i in range(17):
+        for byte in range(3):
+            idx = 2 * i * 3 + byte
+            val = (bitmap[idx] >> (i & 7)) & 1 if byte == i >> 3 else 0
+            assert val == (1 if byte == i >> 3 else 0), (i, byte)
+
+
+def test_dense_cap_falls_back_to_all_sparse(tmp_path, capsys):
+    sources = [_src(f"s{i}", [(i * 10, i * 10 + 5)]) for i in range(17)]
+    bdir = _make_buckets(tmp_path, sources)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--dense-names", ",".join(f"s{i}" for i in range(17)),
+        "--bucket-bits", "2"])
+    assert rc == 0
+    out_line = [l for l in capsys.readouterr().out.splitlines() if "nseg=" in l][-1]
+    assert "fallback=1" in out_line and "nb_dense=0" in out_line
+    assert (out / "enrich.u8").stat().st_size == 0
+    partial = json.loads((out / "build.partial.json").read_text(encoding="utf-8"))
+    assert partial["fallback"] == 1 and partial["dense"] == 0
+    assert partial["nb_dense"] == 0
+    # 同一输入放宽位宽上限 → 正常进位图,17 位要 3 字节
+    out2 = tmp_path / "out2"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out2),
+        "--dense-names", ",".join(f"s{i}" for i in range(17)),
+        "--max-dense", "17", "--bucket-bits", "2"])
+    assert rc == 0
+    partial2 = json.loads((out2 / "build.partial.json").read_text(encoding="utf-8"))
+    assert partial2["fallback"] == 0 and partial2["dense"] == 17
+    assert partial2["nb_dense"] == 3
+    assert (out2 / "enrich.u8").stat().st_size == partial2["nseg"] * 3
+
+
+def test_cli_build_on_small_fixture_writes_only_out_dir(tmp_path, capsys):
+    import os
+
+    sources = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
+    bdir = _make_buckets(tmp_path, sources)
+    out = tmp_path / "out"
+    out.mkdir()  # 预建空目录可跑(P2-4:mkdir 加 exist_ok=True)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--dense-names", "a", "--bucket-bits", "2"])
+    assert rc == 0
+    out_text = capsys.readouterr().out
+    partial = json.loads((out / "build.partial.json").read_text(encoding="utf-8"))
+    tail = [l for l in out_text.splitlines() if "nseg=" in l][-1]
+    nv = int(tail.split("nseg=")[1].split()[0])
+    assert partial["nseg"] == nv
+    assert sorted(os.listdir(tmp_path)) == sorted([bdir.name, out.name])
+    rc2 = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--dense-names", "a", "--bucket-bits", "2"])
+    assert rc2 == 2
+
+
+def test_build_last_bucket_wrap_still_dropped_and_bits_bounds(tmp_path, capsys):
+    # bits=1 的末桶(2^32 是桶终点 + 1)照旧丢回绕;--bucket-bits 上界 10(OCR-2248-1)
+    sources = [_src("s0", [(2**31, 2**32 - 1)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 0
+    got = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    assert got == [2**31]  # en+1 = 2^32 回绕,不进轴
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "build", "--buckets", str(bdir), "--out", str(tmp_path / "o2"),
+            "--bucket-bits", "11", "--dense-names", ""])
+    assert ei.value.code == 2
+
+
+def test_cli_build_ignores_non_bucket_files_in_buckets_dir(tmp_path, capsys):
+    # 杂散文件名(b backup.u32 之类)不是桶文件,跳过不炸(OCR r2 跟修)
+    sources = [_src("s0", [(0, 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    (bdir / "buckets" / "backup.u32").write_bytes(b"")
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
+
+
+def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
+    # 位宽与 bucket --buckets 不一致(桶比声称的少)时按坏输入退 1,
+    # 不再静默写坏 starts.u32(OCR r2 跟修三)
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]  # bits=2 下横跨桶 0/1
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
+        "--bucket-bits", "1", "--dense-names", ""])
+    assert rc == 1
+    assert "outside bucket" in capsys.readouterr().err
+
+
+def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
+    # 桶内记录越界退 1 时清掉半成品输出件,重跑不再撞「out dir not empty」
+    sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+    assert proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "1", "--dense-names", ""]) == 1
+    assert not any(out.iterdir())
+    # 清场后改对位宽即可重跑成功
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
