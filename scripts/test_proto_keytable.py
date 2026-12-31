@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import array
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -444,3 +445,99 @@ def test_bench_partitions_and_counts(tmp_path: Path):
     for f in fams:
         assert f["miss_majflt_per_query"] == 0
         assert f["hit_p95_us"] >= f["hit_p50_us"] > 0
+
+
+# ---- 留档边车 + 归并规则 + meta.retention(H1,#2261;先红后绿) ----
+
+def _make_retention_root(tmp_path: Path, hexes: list[str]) -> Path:
+    """合成留档库:hash-retention/index.lmdb.1/data.mdb(真 LMDB,stats 表
+    几条)+ index.lmdb.ptr = 1。键形照 `_layout.hash_key`:算法号 1 字节
+    (sha256 = 3)+ 摘要原始字节 + 源号 2 字节;值 = 17 字节统计行占位。"""
+    import hashlib
+    import lmdb
+    root = tmp_path / "hash-retention"
+    epoch_dir = root / "index.lmdb.1"
+    epoch_dir.mkdir(parents=True)
+    env = lmdb.open(str(epoch_dir), subdir=True, map_size=1 << 20, max_dbs=2)
+    sdb = env.open_db(b"stats")
+    with env.begin(write=True) as txn:
+        for i, algo in enumerate(hexes):
+            raw = bytes.fromhex(hashlib.sha256(algo.encode()).hexdigest())
+            key = bytes((3,)) + raw + (i % 3).to_bytes(2, "big")
+            txn.put(key, b"\x00" * 17, db=sdb)
+    env.close()
+    (root / "index.lmdb.ptr").write_text("1\n")
+    return root
+
+
+def test_retention_sidecar_anchor_and_invalidation(tmp_path: Path):
+    root = _make_retention_root(tmp_path, ["aa", "bb", "cc"])
+    neg = tmp_path / "neg"
+    path, epoch, secs = pk.ensure_retention_sidecar(root, neg)
+    assert epoch == 1 and secs >= 0
+    assert path is not None and path.name == "hash-retention.1.retidx.u64"
+    assert path == pk.load_retention_sidecar(root, neg)
+    digests = [int(x) for x in pk.load_sidecar(path)]
+    assert digests == sorted(set(digests))          # 升序去重
+    assert len(digests) == 3
+
+    # 头锚沿用 load() 的比对:碰 mtime → 当没有边车;重建后头锚更新
+    st = pk.load_retention_sidecar(root, neg)
+    assert st is not None
+    old_anchor = st.read_bytes()[:16]
+    os.utime(root / "index.lmdb.1" / "data.mdb", (0, 0))
+    assert pk.load_retention_sidecar(root, neg) is None
+    path2, epoch2, _ = pk.ensure_retention_sidecar(root, neg)
+    assert path2 == path and epoch2 == 1
+    assert path2.read_bytes()[: len(old_anchor)] != old_anchor     # 头锚更新(切片长随锚长,避免写死字面量)
+
+
+def test_merge_retention_orphans_in_bloom_overlap_skipped(tmp_path: Path):
+    from ipdb import _bloom
+    out = tmp_path / "t"
+    act = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", [1, 2])
+    ret = _write_sidecar(tmp_path / "hash-retention.1.retidx.u64", [2, 3, 4])
+    stats = pk.merge_sidecars([act, ret], ["a", "retention"], out)
+    keys = _read_records(out / "keys.bin")
+    assert keys == [(1, 0), (2, 0), (3, 1), (4, 1)]  # 孤儿源号 = retention 下标
+    assert _read_records(out / "extra.bin") == []     # 留档从不进例外表
+    assert stats["n_keys"] == 4 and stats["n_extra"] == 0
+    assert stats["n_by_source"] == [2, 3]             # retention 记去重全量
+    assert stats["extra_by_source"] == [0, 0]
+    assert stats["n_orphan"] == 2
+    kbloom = _bloom.Bloom.from_bytes((out / "kbloom.bin").read_bytes())
+    for d in (1, 2, 3, 4):                            # 重叠摘要 2 也进布隆
+        assert d in kbloom
+
+
+def test_build_table_covered_false_without_retention(tmp_path: Path,
+                                                     monkeypatch):
+    s1 = _write_sidecar(tmp_path / "s1.u64", [1, 2])
+    s2 = _write_sidecar(tmp_path / "s2.u64", [2, 3, 4])
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="a", base=tmp_path / "a"),
+        pk.KeySource(name="b", base=tmp_path / "b")])
+    monkeypatch.setattr(pk, "ensure_sidecars",
+                        lambda sources, d: ([s1, s2], [7, 8], 0.5))
+    data_dir = tmp_path / "data"          # 没有 hash-retention/ 子目录
+    stats = pk.build_table(data_dir, tmp_path / "out")
+    meta = json.loads((tmp_path / "out" / "meta.json").read_text())
+    assert meta["retention"]["covered"] is False
+    assert meta["retention"]["n_orphan"] == 0
+    assert "retention" not in meta["n_by_source"]     # 钉死一种:没有 retention
+    assert stats["retention"]["covered"] is False
+
+
+def test_build_table_retention_byte_identical_twice(tmp_path: Path,
+                                                    monkeypatch):
+    act = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", [5, 6, 7])
+    ret = _write_sidecar(tmp_path / "hash-retention.1.retidx.u64", [6])
+    outs = []
+    for tag in ("x", "y"):
+        out = tmp_path / tag
+        pk.merge_sidecars([act, ret], ["a", "retention"], out)
+        outs.append(out)
+    for name in ("keys.bin", "extra.bin", "sparse.idx", "eidx",
+                 "kbloom.bin", "ebloom.bin"):
+        assert (outs[0] / name).read_bytes() == (outs[1] / name).read_bytes(), \
+            name
