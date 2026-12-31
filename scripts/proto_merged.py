@@ -527,8 +527,9 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     n_buckets = 1 << args.bucket_bits
-    overflow = [q.name for q in bsub.glob("b*.u32")
-                if int(q.stem[1:]) >= n_buckets]
+    overflow = sorted(
+        q.name for q in bsub.glob("b*.u32")
+        if q.stem[1:].isdigit() and int(q.stem[1:]) >= n_buckets)
     if overflow:
         print(f"proto-merged: bucket file(s) {','.join(overflow[:3])} … exceed"
               f" --bucket-bits {args.bucket_bits} ({n_buckets} buckets);"

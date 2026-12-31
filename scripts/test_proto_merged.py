@@ -602,3 +602,15 @@ def test_build_last_bucket_wrap_still_dropped_and_bits_bounds(tmp_path, capsys):
             "build", "--buckets", str(bdir), "--out", str(tmp_path / "o2"),
             "--bucket-bits", "11", "--dense-names", ""])
     assert ei.value.code == 2
+
+
+def test_cli_build_ignores_non_bucket_files_in_buckets_dir(tmp_path, capsys):
+    # 杂散文件名(b backup.u32 之类)不是桶文件,跳过不炸(OCR r2 跟修)
+    sources = [_src("s0", [(0, 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    (bdir / "buckets" / "backup.u32").write_bytes(b"")
+    out = tmp_path / "out"
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", ""])
+    assert rc == 0
