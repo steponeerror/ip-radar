@@ -601,18 +601,30 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
         # ×每源跑一遍违背「数据目录零写入」契约,也白付目录扫描
         # (OCR-2240-r5-2);扁平槽照 load() 的口径重建(ptr 同纪元才有)
         for s in registry.enabled_sources():
-            if getattr(s, "_lmdb_base", None) is None:
-                continue
-            epoch = _l.read_ptr(s._lmdb_base)
-            if epoch is None:
-                s._set_reader4(None, False)
-                continue
-            disjoint = _l.read_disjoint_flag(s._lmdb_base, epoch)
-            env = _l.open_env_read(
-                s._lmdb_base.parent / f"{s._lmdb_base.name}.{epoch}")
-            s._set_reader4(env, disjoint)
-            s._flat4 = (_farr.open_reader(s._lmdb_base, source_name=s.name)
+            # ── v4 槽 ──
+            base4 = getattr(s, "_lmdb_base", None)
+            if base4 is not None:
+                epoch = _l.read_ptr(base4)
+                if epoch is None:
+                    s._set_reader4(None, False)
+                else:
+                    disjoint = _l.read_disjoint_flag(base4, epoch)
+                    env = _l.open_env_read(
+                        base4.parent / f"{base4.name}.{epoch}")
+                    s._set_reader4(env, disjoint)
+                    s._flat4 = (_farr.open_reader(
+                        base4, source_name=s.name)
                         if "v4" in getattr(s, "flat_array", ()) else None)
+            # ── v6 槽(OCR-2240-r6-1 / OCR-2245-r6-1;v6 判定独立于
+            # v4 分支,OCR-2240-r7-1:v4 ptr 缺失不 continue 跳过 v6——
+            # load() 的契约是「v4 缺 ≠ v6 缺」,v4 缺时仍走 _load_v6_side)。
+            # close_read_envs 把 load() 经 _load_v6_side 开的 v6 env 一并
+            # 关了,不刷的话 ipv6 冷档每样本首查都走 _query6 → lmdb.Error
+            # → _reopen_after_fault,重开开销落在计时窗内。不走
+            # load_v6_side_state:它开头的 cleanup_stale 是目录扫描 +
+            # rmtree,违背「数据目录零写入」契约(同上不走 load() 的
+            # 缘由)。open_env_read 在计时窗外的重开循环里调,meta 页
+            # 冷读不算进读数(OCR-2240-r2-1 同口径)。
             base6 = getattr(s, "_lmdb6_base", None)
             if base6 is not None:
                 e6 = _l.read_ptr(base6)
@@ -621,16 +633,8 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                 else:
                     s._set_reader6(
                         _l.open_env_read(
-                            Path(base6).parent / f"{Path(base6).name}.{e6}"),
+                            base6.parent / f"{base6.name}.{e6}"),
                         _l.read_disjoint_flag(base6, e6))
-            # v6 槽同刷(OCR-2240-r6-1 / OCR-2245-r6-1):close_read_envs
-            # 把 load() 经 _load_v6_side 开的 v6 env 一并关了,不刷的话
-            # ipv6 冷档每样本首查都走 _query6 → lmdb.Error →
-            # _reopen_after_fault,重开开销落在计时窗内。不走
-            # load_v6_side_state:它开头的 cleanup_stale 是目录扫描 +
-            # rmtree,违背「数据目录零写入」契约(同上不走 load() 的
-            # 缘由)。open_env_read 在计时窗外的重开循环里调,meta 页
-            # 冷读不算进读数(OCR-2240-r2-1 同口径)。
 
     def release_flat():
         # FlatReader 是 mmap ACCESS_READ,不解映射 DONTNEED 逐不掉扁平页
