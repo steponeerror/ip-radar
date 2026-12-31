@@ -446,10 +446,14 @@ def cleanup_stale(base: Path) -> None:
 
 
 def build_table(data_dir: Path, out_root: Path, *,
-                bits_per_key: float = 10.0) -> dict:
+                bits_per_key: float = 10.0,
+                _fsync=None) -> dict:
     """建一张键表并提交(仿源库两段提交:数据 fsync → meta → ptr 最后)。
     返回 meta dict(同时写进 ``meta.json``,多带 sources / build_seconds /
-    peak_rss_mb 运行读数)。"""
+    peak_rss_mb 运行读数)。
+
+    ``_fsync`` 只给测试用(#557 私名 patch 基线口径):换掉目录 fsync 实现
+    (缺省生产 ``_fsync_dir``),两段提交测试用它注入失败。"""
     if sys.byteorder != "little":
         # 边车是本机序 array('Q'),不做字节序转换(原型同款断言)
         raise RuntimeError("keytable: 只在小端机上跑")
@@ -521,7 +525,7 @@ def build_table(data_dir: Path, out_root: Path, *,
         _write_fsync(target / "meta.json",
                      (json.dumps(meta, ensure_ascii=False, indent=2)
                       + "\n").encode("utf-8"))
-        _fsync_dir(target)
+        (_fsync or _fsync_dir)(target)
         _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
         committed = True
         # 提交完成,裁掉旧纪元目录(仿 segtable.build_family 提交尾清理;

@@ -132,12 +132,12 @@ def test_build_table_commits_ptr_last(tmp_path, monkeypatch):
     old_epoch = _lmdb.read_ptr(base)
     assert old_epoch is not None
 
-    def boom(p):
+    # 参数缝(#557 私名 patch 基线口径):注入 fsync 失败,不打私名
+    def boom(_p):
         raise RuntimeError("injected fsync failure")
 
-    monkeypatch.setattr(kt, "_fsync_dir", boom)
     with pytest.raises(RuntimeError):
-        kt.build_table(data, root)
+        kt.build_table(data, root, _fsync=boom)
     assert _lmdb.read_ptr(base) == old_epoch
     assert _lmdb.env_dir(base, old_epoch).is_dir()
     assert not _lmdb.env_dir(base, old_epoch + 1).exists()
