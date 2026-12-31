@@ -148,10 +148,15 @@ def ensure_retention_sidecar(root: Path,
                     readonly=True, lock=False, readahead=False)
     try:
         with env.begin() as txn:
-            # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部开写事务,
-            # 只读环境直接 Permission denied;_hashretention._index 同口径)
-            sdb = env.open_db(b"stats", txn=txn)
             arr = array.array("Q")
+            try:
+                # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部开写事务,
+                # 只读环境直接 Permission denied);库里没有这个命名表时同样
+                # Permission denied——回落未命名主库(.eval-prod-data 12-28
+                # 快照的纪元数据就长在主库里,34 条断言,2027-01-01 实测)
+                sdb = env.open_db(b"stats", txn=txn)
+            except lmdb.Error:
+                sdb = None
             for key, _ in txn.cursor(db=sdb):
                 # 键尾 2 字节是源号,留档边车丢源号(D2,多源重复只留一条)
                 canonical = _keys.normalize_hash(
