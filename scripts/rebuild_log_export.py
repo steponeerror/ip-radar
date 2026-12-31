@@ -12,10 +12,20 @@
 - 其余 = elapsed_s − build_s − commit_s,各族相加,负数按 0 记并计数
   (近似排队 + 准备;download_s 不在 ndjson 里,gaps 如实报缺口)
 
-J8 的「Σ」读法(待裁点 R1,所有者点头前按此实现):一天里所有重建的
-墙钟秒数之和,每次重建的墙钟 = 各族 elapsed_s 的最大值(两族车道同时
-从建表起点起跑,取长者,不相加);j8_ok = peak_day_wall_s / lanes
-<= 43,200。
+J8 的「Σ」读法(所有者 2026-12-31 裁 Q4 点头;download 段缺口由 #2242 补):
+一天里所有重建的墙钟秒数之和,每次重建的墙钟 = 各族 elapsed_s 的最大值
+(两族车道同时从建表起点起跑,取长者,不相加);j8_ok = peak_day_wall_s /
+lanes <= 43,200。
+
+两个 ratio(不要混):JSON/MD 的 peak_day_ratio = peak_day_wall_s /
+43,200,不除 lanes(任务书 §4.2.5 口径);stdout 的
+peak_per_lane_ratio = peak_day_wall_s / lanes / 43,200,是同一峰值
+折算到每条车道的 J8 对照。无数据时 j8_ok = None(None ≠ 清白,
+AGENTS 原语 2)。
+
+已知偏差:按源表的「其余 Σ」在双族一遍路径会偏大——两行的 build_s
+量同一段交错窗口,按 §4.2.2 相加会把另一族在建库的那段墙钟再计一次
+(任务书口径问题,J8 用 wall_s 不受影响);待所有者裁是否改口径。
 
 确定性:同输入同参数输出逐字节相同;排序一律按键的字母序/日期序,
 不依赖 PYTHONHASHSEED。输出先写 .tmp 再 os.replace。
@@ -30,7 +40,7 @@ import json
 import os
 import sys
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 SCHEMA = "rebuild-log-export-v1"
 J8_LIMIT_S = 43200.0
@@ -89,6 +99,11 @@ def parse_log(path: str):
             try:
                 obj = json.loads(line)
             except ValueError:
+                bad_lines += 1
+                continue
+            # 合法 JSON 但非对象(null / 数字)、event 为 null:都是坏行,
+            # 不许在 obj.get / dict(sorted(events.items())) 上崩
+            if not isinstance(obj, dict) or not isinstance(obj.get("event", "committed"), str):
                 bad_lines += 1
                 continue
             event = obj.get("event", "committed")
@@ -215,7 +230,7 @@ def summarize(runs: list, tz, since: str, until: str, lanes: int):
         "peak_day_ratio": (peak_wall / J8_LIMIT_S) if peak_day else 0.0,
         "j8_limit_s": J8_LIMIT_S,
         "lanes": lanes,
-        "j8_ok": (peak_wall / lanes <= J8_LIMIT_S) if peak_day else True,
+        "j8_ok": (peak_wall / lanes <= J8_LIMIT_S) if peak_day else None,
         "gaps": list(GAPS),
     }
 
@@ -269,6 +284,16 @@ def main(argv=None) -> int:
     sp.add_argument("--md", default=None, help="输出 Markdown 路径(可选)")
     args = ap.parse_args(argv)
 
+    for flag in ("since", "until"):
+        v = getattr(args, flag)
+        if v is not None:
+            try:
+                date.fromisoformat(v)
+            except ValueError:
+                print(f"rebuild-log-export: --{flag} 要 YYYY-MM-DD,得到 {v!r}",
+                      file=sys.stderr)
+                raise SystemExit(2)
+
     tz = parse_tz(args.tz)
     events, rows, bad_lines = parse_log(args.log)
     runs, skipped_rows, negative_other = pair_runs(rows)
@@ -293,10 +318,11 @@ def main(argv=None) -> int:
           f"committed={committed} download_failed={events.get('download_failed', 0)} "
           f"rebuild_failed={events.get('rebuild_failed', 0)}")
     ratio = (summary["peak_day_wall_s"] / args.lanes / J8_LIMIT_S) if summary["peak_day"] else 0.0
+    j8_txt = summary["j8_ok"] if summary["j8_ok"] is not None else "None(无数据)"
     print(f"rebuild-log-export: runs={summary['runs']} sources={len(summary['sources'])} "
           f"peak_day={summary['peak_day']} wall_s={summary['peak_day_wall_s']:.1f} "
-          f"ratio={ratio:.3f} (墙钟 ÷ lanes {args.lanes} ÷ J8 线 {int(J8_LIMIT_S)} 秒) "
-          f"j8_ok={summary['j8_ok']}")
+          f"peak_per_lane_ratio={ratio:.3f} (墙钟 ÷ lanes {args.lanes} ÷ J8 线 {int(J8_LIMIT_S)} 秒) "
+          f"j8_ok={j8_txt}")
     print("rebuild-log-export: gaps " + ";".join(g.split("(")[0].strip() for g in GAPS))
     written = args.out + (" " + args.md if args.md else "")
     print(f"rebuild-log-export: written {written}")

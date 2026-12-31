@@ -8,8 +8,9 @@ import calendar
 import importlib.util
 import json
 import sys
-import time
 from pathlib import Path
+
+import pytest
 
 _SCRIPTS = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
@@ -107,9 +108,80 @@ def test_bad_lines_counted_and_ignored(tmp_path):
 
 
 def test_empty_log_reports_zero_and_j8_line(tmp_path):
+    # 无数据不许报清白(AGENTS 原语 2):j8_ok = None,不是 True
     log = _write_log(tmp_path, [])
     summary, md = _run_export(log, tmp_path)
     assert summary["runs"] == 0 and summary["sources"] == {}
     assert summary["peak_day_ratio"] == 0.0
-    assert summary["j8_ok"] is True
+    assert summary["j8_ok"] is None
     assert "43,200" in md
+
+
+def test_lanes_rejects_non_positive(tmp_path):
+    log = _write_log(tmp_path, [])
+    out = tmp_path / "o.json"
+    for v in ("0", "-1", "abc"):
+        with pytest.raises(SystemExit) as ei:
+            rle.main(["summary", "--log", log, "--tz", "UTC", "--lanes", v,
+                      "--out", str(out)])
+        assert ei.value.code == 2
+
+
+def test_bad_tz_exits_2_and_negative_offset_buckets(tmp_path):
+    # ts = 2026-12-09 03:00 UTC;UTC 分到 12-09,−05:00 分到 12-08(前一日 22:00)
+    line = json.dumps({"event": "committed", "source": "x", "store": "x.lmdb", "run": 1.0,
+                       "family": 4, "epoch": 1, "records": 1, "keys": 1,
+                       "ts": _ts_utc(2026, 12, 9, 3, 0, 0),
+                       "elapsed_s": 10.0, "build_s": 6.0, "commit_s": 2.0})
+    log = _write_log(tmp_path, [line])
+    out = tmp_path / "o.json"
+    for bad in ("+ab:00", "NoSuch/Zone_Xyz"):
+        with pytest.raises(SystemExit) as ei:
+            rle.main(["summary", "--log", log, "--tz", bad, "--out", str(out)])
+        assert ei.value.code == 2
+    utc, _ = _run_export(log, tmp_path, tz="UTC")
+    assert list(utc["daily"]) == ["2026-12-09"]
+    out2 = tmp_path / "o2.json"
+    rle.main(["summary", "--log", log, "--tz=-05:00", "--out", str(out2)])
+    fixed = json.loads(out2.read_text(encoding="utf-8"))
+    assert list(fixed["daily"]) == ["2026-12-08"]
+
+
+def test_bad_since_exits_2(tmp_path):
+    log = _write_log(tmp_path, [])
+    with pytest.raises(SystemExit) as ei:
+        rle.main(["summary", "--log", log, "--tz", "UTC",
+                  "--since", "2026/12/01", "--out", str(tmp_path / "o.json")])
+    assert ei.value.code == 2
+
+
+def test_stdout_ratio_is_per_lane_and_matches_json(tmp_path, capsys):
+    # peak_wall = 60,000,lanes=2:stdout 的每车道折算 = 60000/2/43200;JSON 的
+    # peak_day_ratio 不除 lanes(任务书 §4.2.5),两个量不同名不同值
+    big = json.dumps({"event": "committed", "source": "big", "store": "b.lmdb", "run": 1.0,
+                      "family": 4, "epoch": 1, "records": 1, "keys": 1,
+                      "ts": _ts_utc(2026, 12, 8, 12), "elapsed_s": 60000.0,
+                      "build_s": 1000.0, "commit_s": 500.0})
+    log = _write_log(tmp_path, [big])
+    summary, _md = _run_export_lanes(log, tmp_path, lanes="2")
+    text = capsys.readouterr().out
+    want = 60000.0 / 2 / 43200.0
+    assert f"peak_per_lane_ratio={want:.3f}" in text
+    assert "j8_ok=True" in text
+    assert summary["peak_day_ratio"] == 60000.0 / 43200.0
+
+
+def _run_export_lanes(log: str, tmp_path: Path, lanes: str):
+    out = tmp_path / "export.json"
+    md = tmp_path / "export.md"
+    rle.main(["summary", "--log", log, "--tz", "UTC", "--lanes", lanes,
+              "--out", str(out), "--md", str(md)])
+    return json.loads(out.read_text(encoding="utf-8")), md.read_text(encoding="utf-8")
+
+
+def test_non_object_and_null_event_lines_counted_bad(tmp_path):
+    # 合法 JSON 但非对象(null / 数字)、event 为 null:计 bad_lines,不许崩
+    log = _write_log(tmp_path, ["null", "42", '{"event": null}'])
+    summary, _md = _run_export(log, tmp_path)
+    assert summary["bad_lines"] == 3
+    assert summary["events"] == {}

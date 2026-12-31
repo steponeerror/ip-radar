@@ -39,7 +39,7 @@ MANIFEST = {
     "resolve_changelog_conflict.py": {"cat": "gate", "use": "合并时只解 CHANGELOG 冲突", "callers": ["hook:pre-commit/pre-push/post-merge(经 merge_pr.py 与钩子链)", "docs-agents"], "tests": ["test_resolve_changelog_conflict.py"]},
     "secret_scan.py": {"cat": "gate", "use": "密钥扫描门(dist_gates)", "callers": ["ci:dist_gates job", "docs-agents"], "tests": ["test_secret_scan.py"]},
     "sync_github_about.py": {"cat": "gate", "use": "合并后同步 GitHub About 档", "callers": ["scripts:merge_pr.py(subprocess 点名)", "hook", "docs-agents"], "tests": ["test_sync_github_about.py"]},
-    # ---- test:scripts/ 自己的测试(pytest 收 55 个 .py;dist_gates 的 node --test 收 5 个 .mjs) ----
+    # ---- test:scripts/ 自己的测试(pytest 收 56 个 .py;dist_gates 的 node --test 收 5 个 .mjs) ----
     "test_audit_sample_vs_ingest.py": {"cat": "test", "use": "audit_sample_vs_ingest 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_backup_rehearsal.py": {"cat": "test", "use": "backup_rehearsal 的测试", "callers": ["ci:repo_gates pytest ../scripts", "backend"], "tests": []},
     "test_bash_tool_reminder.mjs": {"cat": "test", "use": "bash 工具提醒文案测试(node --test 点名)", "callers": ["ci:dist_gates job"], "tests": []},
