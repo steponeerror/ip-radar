@@ -165,15 +165,26 @@ def test_key_types_from_registry(tmp_path, monkeypatch):
 
 def test_build_rejects_unreadable_key_store(tmp_path):
     """键库 data.mdb 损坏:iter_canonical_keys 静默 yield 空 → 现做的边
-    车 0 条;键库真身打不开 → RuntimeError,不落一张空表还 verify 绿。"""
+    车 0 条;键库真身打不开 → RuntimeError,不落一张空表还 verify 绿。
+    连建三次每轮都拒(#2280 评审 r2 P1-1:被拒那轮的空边车必须删掉,
+    否则下一轮 load() 复用分支绕过探针,BUILD OK n=0 且
+    needs_rebuild False);每轮清 _strkeys_negidx._CACHE(同独立子
+    进程的 fresh 口径)。"""
+    from ipdb import _strkeys_negidx
     data = tmp_path / "data"
     root = tmp_path / "root"
     (data / "alpha.strkeys.lmdb.ptr").write_text("1")
     lib = _lmdb.env_dir(data / "alpha.strkeys.lmdb", 1)
     lib.mkdir(parents=True)
     (lib / "data.mdb").write_bytes(b"not an lmdb at all..............")
-    with pytest.raises(RuntimeError, match="unreadable"):
-        kt.build_table(data, root)
+    side = root / "keytable-sidecars"
+    for i in range(3):
+        _strkeys_negidx._CACHE.clear()   # 同独立子进程的 fresh 口径
+        with pytest.raises(RuntimeError, match="unreadable"):
+            kt.build_table(data, root)
+        assert kt.needs_rebuild(root) is True
+        # 被拒轮的空边车已删(r2 P1-1),不留给下一轮复用
+        assert list(side.glob("alpha.strkeys.lmdb.negidx.*")) == []
 
 
 def test_build_allows_truly_empty_key_store(tmp_path):
@@ -275,6 +286,63 @@ def test_cleanup_stale_only_own_dirs(tmp_path):
     assert (tmp_path / "keytable.keys.2").exists()
     assert (tmp_path / "segtable.v4.1").exists()
     assert (tmp_path / "keytable.keys.x").exists()
+
+
+# ── 边车头字段读条数(#2213 一并改,#2284 40 字节头)──────────────
+
+def test_sidecar_n_reads_40byte_header(tmp_path):
+    """复用分支条数不硬编码 16:#2284 的 40 字节头(锚 + scanned, n,
+    entries)从头字段读 n;16 字节旧头退回按文件长算。旧写法
+    (st_size-16)//8 会把尾部三个头字段当 3 条摘要、得 8。"""
+    p = tmp_path / "s.u64"
+    p.write_bytes(struct.pack("<qqqqq", 1, 100, 7, 5, 9)
+                  + b"".join(struct.pack("<Q", d)
+                             for d in (0xA1, 0xA2, 0xA3, 0xA4, 0xA5)))
+    assert kt._sidecar_n(p, 40) == 5
+    old = tmp_path / "old.u64"          # 16 字节旧头 + 4 条摘要
+    old.write_bytes(struct.pack("<qq", 1, 100)
+                    + b"".join(struct.pack("<Q", d)
+                               for d in (1, 2, 3, 4)))
+    assert kt._sidecar_n(old, 16) == 4
+
+
+def test_reused_empty_sidecar_probed(tmp_path):
+    """复用分支的空边车也走同一个探针(#2280 评审 r2 P1-1):H1 时段
+    或上一轮被拒留下的空边车(头锚相符)不能被 load() 复用静默建成
+    缺源表;键库打不开 → RuntimeError。"""
+    data = tmp_path / "data"
+    root = tmp_path / "root"
+    (data / "alpha.strkeys.lmdb.ptr").write_text("1")
+    lib = _lmdb.env_dir(data / "alpha.strkeys.lmdb", 1)
+    lib.mkdir(parents=True)
+    (lib / "data.mdb").write_bytes(b"not an lmdb at all..............")
+    st = (lib / "data.mdb").stat()
+    _make_sidecar(root / "keytable-sidecars"
+                  / "alpha.strkeys.lmdb.negidx.1.u64", [],
+                  anchor=(st.st_mtime_ns, st.st_size))
+    with pytest.raises(RuntimeError, match="unreadable"):
+        kt.build_table(data, root)
+
+
+def test_cleanup_stale_unreadable_ptr_spares_epochs(tmp_path, caplog):
+    """ptr 文件在但读不出(写垃圾字节,read_ptr 吞成 None)→ 现役纪元
+    目录一支不删、只清暂存残留,WARNING 留证据(#2280 评审 r2 P2-1 /
+    OCR-2280-1);ptr 文件不存在才全删(旧口径,见
+    test_cleanup_stale_only_own_dirs)。"""
+    import logging
+    base = tmp_path / "keytable.keys"
+    (tmp_path / "keytable.keys.1").mkdir()
+    p = subprocess.Popen(["true"])
+    p.wait()
+    dead_dir = tmp_path / f"keytable.keys.6.new.{p.pid}"
+    dead_dir.mkdir()
+    _lmdb.ptr_path(base).write_bytes(b"not a number")
+    with caplog.at_level(logging.WARNING, logger="ipdb._keytable"):
+        kt.cleanup_stale(base)
+    assert (tmp_path / "keytable.keys.1").exists()   # 现役表不删
+    assert not dead_dir.exists()                     # 暂存残留照清
+    assert any("unreadable" in r.message for r in caplog.records)
+    assert _lmdb.read_ptr(base) is None
 
 
 def test_cleanup_stale_staging_probe(tmp_path):

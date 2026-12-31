@@ -119,6 +119,45 @@ def ensure_sidecars(sources: list[KeySource],
     return paths, epochs, total_seconds
 
 
+def _sidecar_n(p: Path, header_len: int) -> int:
+    """复用分支的条数从边车头/长度推,不硬编码 16(#2213 一并改):
+    #2284 把 _strkeys_negidx 边车头从 16 字节 ``<qq`` 扩到 40 字节
+    ``<qqqqq``(锚 + scanned, n, entries),旧 ``(st_size-16)//8`` 硬算
+    会把尾部三个头字段当 3 条摘要、n 读错(只影响日志与 ensure 分支)。
+    头长取 ``_strkeys_negidx._HEADER_LEN``(单源真:40 字节头读头里的
+    n 字段;16 字节旧头退回按文件长算,#2284 合入后旧头边车会被
+    load() 拒用重建,走不到复用分支)。"""
+    size = p.stat().st_size
+    if header_len >= 40:
+        with open(p, "rb") as f:
+            hdr = f.read(40)
+        return struct.unpack_from("<qqqqq", hdr)[3]     # n = 第 4 项
+    return (size - header_len) // 8
+
+
+def _probe_zero_sidecar(base: Path, epoch: int, side: Path) -> None:
+    """边车 0 条时核键库真身(#2280 评审 P1-2;现做与复用两支都走,
+    r2 P1-1):iter_canonical_keys 开库失败静默 yield 空,把「打不开」
+    当「0 条源」照建会得到一张空表还 verify 绿;键库真有条目或只读
+    打不开 → 删掉这份空边车并拒建(源真 0 条不算,entries 取主库
+    统计)。删边车是防下一轮:留着它,load() 复用分支会绕过本探针,
+    静默建出缺源表、needs_rebuild False。"""
+    from ipdb._sources import _lmdb
+    try:
+        env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
+        entries = env.stat()["entries"]
+    except Exception as exc:
+        side.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"{base.name}: sidecar is empty and key store unreadable "
+            f"({exc!r})") from exc
+    if entries > 0:
+        side.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"{base.name}: sidecar is empty but key store has "
+            f"{entries} entries")
+
+
 def _ensure_sidecars_locked(sources: list[KeySource],
                            sidecar_dir: Path) -> tuple[list[Path],
                                                        list[int], float]:
@@ -130,43 +169,34 @@ def _ensure_sidecars_locked(sources: list[KeySource],
     total_seconds = 0.0
     for src in sources:
         t0 = time.monotonic()
-        reused = _strkeys_negidx.load(src.base) is not None
-        if not reused:
+        view = _strkeys_negidx.load(src.base)
+        if view is None:
             info = _strkeys_negidx.build(src.base, sidecar_dir)
             if "skipped" in info:
                 raise RuntimeError(
                     f"{src.base.name}: sidecar skipped ({info['skipped']})")
             n = info["n"]
             if n == 0:
-                # 现做的边车 0 条先核键库真身(#2280 评审 P1-2):
-                # iter_canonical_keys 开库失败静默 yield 空,把「打不开」
-                # 当「0 条源」照建会得到一张空表还 verify 绿;键库真有
-                # 条目或只读打不开 → 拒建(源真 0 条不算,entries 取
-                # 主库统计)。
-                try:
-                    env = _lmdb.open_env_read(
-                        _lmdb.env_dir(src.base, info["epoch"]))
-                    entries = env.stat()["entries"]
-                except Exception as exc:
-                    raise RuntimeError(
-                        f"{src.base.name}: fresh sidecar is empty and key "
-                        f"store unreadable ({exc!r})") from exc
-                if entries > 0:
-                    raise RuntimeError(
-                        f"{src.base.name}: sidecar build got 0 keys but "
-                        f"key store has {entries} entries")
+                _probe_zero_sidecar(
+                    src.base, info["epoch"],
+                    _strkeys_negidx.side_path(src.base, info["epoch"]))
             epochs.append(info["epoch"])
             paths.append(_strkeys_negidx.side_path(src.base, info["epoch"]))
         else:
             epoch = _lmdb.read_ptr(src.base)
             p = _strkeys_negidx.side_path(src.base, epoch)
-            n = (p.stat().st_size - 16) // 8
+            n = _sidecar_n(p, _strkeys_negidx._HEADER_LEN)
+            if n == 0:
+                # 复用的边车 0 条走同一个探针(#2280 评审 r2 P1-1):
+                # 上一轮被拒的空边车若留在盘上(或 H1 时段留下的),
+                # load() 复用分支不经过现做分支的探针,静默建出缺源表。
+                _probe_zero_sidecar(src.base, epoch, p)
             epochs.append(epoch)
             paths.append(p)
         total_seconds += time.monotonic() - t0
         logger.info("keytable: sidecar %s n=%s seconds=%.1f reused=%d",
                     src.base.name, n, time.monotonic() - t0,
-                    1 if reused else 0)
+                    0 if view is None else 1)
     return paths, epochs, total_seconds
 
 
@@ -481,22 +511,33 @@ def _pid_dead(pid: int) -> bool:
 
 def cleanup_stale(base: Path) -> None:
     """只删本模块命名认得出的残留(逐个删;segtable.build_family 同口径):
-    ``keytable.keys.<数字>`` 纪元目录里不是 ptr 现役的删——ptr 读不出时
-    keep=None、全删(判据本就只是「不是现役」;在途 builder 的新纪元在
-    暂存名下,不在此列);``keytable.keys.<数字>.new.<pid>`` 暂存目录与
+    ``keytable.keys.<数字>`` 纪元目录里不是 ptr 现役的删——ptr 文件
+    **不存在**(从未建表 / 抹盘后首启)才当「无现役」全删;文件在但
+    瞬时读不出(_read_ptr_from_disk 把 EIO / EMFILE / 内容坏吞成 None,
+    OCR-2280-1 / #2280 评审 r2 P2-1)时现役表还在,一支不删、只清暂存
+    残留,WARNING 留证据(同 _lmdb.cleanup_stale「无 ptr 不动纪元
+    目录」先例的细分)。``keytable.keys.<数字>.new.<pid>`` 暂存目录与
     ``keytable.keys.ptr.new.<pid>`` 暂存文件先探活(_pid_dead),活 pid
     属在途 builder,不删。"""
     from ipdb._sources import _lmdb
     base = Path(base)
     cur = _lmdb.read_ptr(base)
-    keep = None if cur is None else f"{base.name}.{cur}"
+    if cur is not None:
+        keep = f"{base.name}.{cur}"
+    elif _lmdb.ptr_path(base).exists():
+        # ptr 文件在、读不出:现役纪元不明,宁少删(评审 r2 P2-1)
+        keep = "*"
+        logger.warning("cleanup_stale %s: ptr file present but unreadable; "
+                       "epoch dirs left untouched", base.name)
+    else:
+        keep = None
     if not base.parent.exists():
         return
     ptr_file_re = re.compile(re.escape(str(base.name) + ".ptr")
                              + r"\.new\.(\d+)")
     for child in base.parent.iterdir():
         if _EPOCH_DIR_RE.match(child.name) and child.is_dir():
-            if child.name == keep:
+            if child.name == keep or keep == "*":
                 continue
             shutil.rmtree(child, ignore_errors=True)
             continue
@@ -548,7 +589,9 @@ def build_table(data_dir: Path, out_root: Path, *,
     # 整个建表期用暂存名(P1-1,#2280 评审:正式名目录在 ptr 换指前会被
     # 对手进程的 cleanup_stale 当「非现役纪元」删掉,几分钟的建表期全暴
     # 露在这个窗口里;暂存名先例 _segtable/.cmp 探活同款)。next_epoch
-    # 会剥 .new.<pid> 尾,暂存目录不推高纪元号。
+    # 取名字首段数字、暂存目录也算进 max(#2280 评审 r2 P3-2 订正:实
+    # 跑留 2.new.<pid> 后建出纪元 3)——跳号无害,还保证
+    # mkdir(exist_ok=False) 不撞名。
     target = base.parent / f"{base.name}.{epoch}.new.{os.getpid()}"
     target.mkdir(parents=True, exist_ok=False)
     committed = False
