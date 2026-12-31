@@ -296,10 +296,9 @@ def _raw_lines(root: Path, source: str) -> list[str]:
     return lines
 
 
-def _archive_round(src, root: Path, monkeypatch, env_value: str | None):
+def _archive_round(src, root: Path, monkeypatch, env_value: str):
     # #2267:未设 = 缺省开,「关」的那轮必须显式 setenv("0")。
-    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED",
-                       "1" if env_value is None else env_value)
+    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", env_value)
     store = RetentionStore(root, compaction_min_bytes=1 << 40)
     rep = archive_source_keys(src, root=root, round_at=FIXED_NOW, store=store)
     assert rep is not None
@@ -322,7 +321,7 @@ def test_end_to_end_sorted_feed_matches_unsorted(tmp_path, monkeypatch):
     staged.commit()
 
     root_off = tmp_path / "off" / "hash-retention"
-    rep_off = _archive_round(src_off, root_off, monkeypatch, None)
+    rep_off = _archive_round(src_off, root_off, monkeypatch, "0")
 
     # 开的那轮:同一批键,另一个源的键库
     (tmp_path / "on").mkdir(parents=True)
