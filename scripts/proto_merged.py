@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """合并表原型(只量不改,#2221,父票 #2195「提速 100 倍」;设计稿 §5.1 / §8 / §11)。
 
-本文件是合并建表原型的第一个子命令入口;T08–T12(建表、分桶、读侧、bench)
-往同一个文件追加子命令,本票只做 ``synth``。
+本文件是合并建表原型的子命令入口;T09–T12(建表、读侧、bench)继续往
+同一个文件追加子命令。现有 ``synth``(T07)与 ``bucket``(T08 第 1 遍)。
+
+bucket:把记录流按地址前 n_buckets_bits 位(生产 8 位 = 256 个桶)切桶落盘,
+写 ``<out>/names.json`` 与 ``<out>/buckets/b0000.u32 …``。桶文件是裸定宽
+记录,每条 12 字节、三组小端 ``<u4``(起点、终点、来源号);跨桶的记录
+在每个桶里裁成桶内区间 ``[max(st, 桶起点), min(en, 桶终点)]``;来源号 =
+建表时的源顺序(在 ``sources`` 序列里的下标,从 0 起);桶号 =
+``st >> (32 − n_buckets_bits)``。字节序写死小端,T10 的 content_digest
+才与平台无关(设计稿 §5.1 第 1 遍口径)。
 
 synth:读本地现有 v4 源的区间记录,按合成口径(solution-brief「现有 97 源
 复制改名到 1,000 份」、design-scale-1000-task Q20「按现有源的占比和大小
@@ -23,6 +31,7 @@ _read_records() / _merge_v4_starts()(readonly + lock=False 打开),不重写;
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -136,6 +145,110 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
         [s.st for s in base], [s.en for s in base], np))
 
 
+@dataclass(frozen=True, slots=True)
+class BucketStats:
+    sources: int
+    records: int  # 切分前的区间条数
+    split_records: int  # 切分后写进桶里的三元组个数
+    nonempty: int  # 有文件的桶数
+    bytes_: int  # = split_records * 12
+
+
+def write_buckets(sources, out_dir, n_buckets_bits: int = 8, chunk: int = 1 << 21) -> BucketStats:
+    """逐源切桶追加写(names.json + buckets/b*.u32),返回统计。
+
+    跨桶记录在每个桶里裁成桶内区间后再写(设计稿 §5.1):每条记录按
+    ``st >> (32 − n_buckets_bits)`` 到 ``en >> …`` 展开成逐桶段,裁边后按
+    (桶号, 桶内起点) 排序追加。源内 st 升序 + 分片按 st 顺序处理,桶内
+    起点自然升序。句柄惰性打开、建表期间常开;写完 flush + fsync 文件
+    再 fsync 目录(设计稿 §5.3 落盘顺序)。同一种子同一输入写两次,桶
+    文件逐字节相同(T10 摘要可复现的前提)。names.json 最后写:sources
+    是生成器,名单要流完才有;最后写也是完成标记——names.json 在就代表
+    这轮切桶完整落盘(设计稿 §5.3 里 meta.json 的同款语义)。
+    """
+    out = Path(out_dir)
+    bucket_dir = out / "buckets"
+    bucket_dir.mkdir(parents=True, exist_ok=True)
+    shift = 32 - n_buckets_bits
+    n_buckets = 1 << n_buckets_bits
+    span = 1 << shift
+    # 分片缺省 2^21 条:每片临时数组约 10 × 8 字节 × chunk ≈ 170 MB,控制峰值 RSS
+    stats = {"records": 0, "split_records": 0, "nonempty": 0}
+    names: list[dict] = []
+    handles: dict[int, object] = {}
+
+    def emit(src_id: int, st: np.ndarray, en: np.ndarray) -> None:
+        # 桶号+桶内起点排序不是恒等置换:同一桶会收到后面源的更小起点
+        # (源内/分片内升序只是段内保证),所以必须显式排
+        # u32 值在 int64 里做桶号与裁边运算,避开 uint64/int64 混算落 float64
+        st = st.astype(np.int64)
+        en = en.astype(np.int64)
+        b0 = st >> shift
+        b1 = en >> shift
+        lengths = b1 - b0 + 1
+        rec = np.repeat(np.arange(len(st), dtype=np.int64), lengths)
+        cum = np.concatenate(([0], np.cumsum(lengths[:-1])))
+        pos = np.arange(len(rec), dtype=np.int64) - np.repeat(cum, lengths)
+        bk = b0[rec] + pos
+        bs = bk << shift
+        st2 = np.maximum(st[rec], bs)
+        en2 = np.minimum(en[rec], bs + span - 1)
+        order = np.lexsort((st2, bk))
+        bk_s = bk[order]
+        edges = np.searchsorted(bk_s, np.arange(n_buckets + 1))
+        st2s = st2[order]
+        en2s = en2[order]
+        for b in np.nonzero(np.diff(edges) > 0)[0]:
+            lo, hi = int(edges[b]), int(edges[b + 1])
+            tri = np.stack([
+                st2s[lo:hi], en2s[lo:hi],
+                np.full(hi - lo, src_id, dtype=np.uint32),
+            ], axis=1).astype("<u4")
+            f = handles.get(int(b))
+            if f is None:
+                f = open(bucket_dir / f"b{int(b):04d}.u32", "wb")
+                handles[int(b)] = f
+                stats["nonempty"] += 1
+            tri.tofile(f)
+            stats["split_records"] += hi - lo
+
+    try:
+        for src_id, s in enumerate(sources):
+            names.append({
+                "name": s.name, "category": s.category,
+                "is_threat": s.is_threat, "is_private": s.is_private,
+                "epoch_label": s.epoch_label,
+                "base": s.name.split("__")[0],
+            })
+            stats["records"] += len(s.st)
+            for i in range(0, len(s.st), chunk):
+                emit(src_id, s.st[i:i + chunk], s.en[i:i + chunk])
+    finally:
+        for f in handles.values():
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+        if handles:
+            dfd = os.open(bucket_dir, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+    with open(out / "names.json", "w", encoding="utf-8") as f:
+        json.dump(names, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    dfd = os.open(out, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return BucketStats(
+        sources=len(names), records=stats["records"],
+        split_records=stats["split_records"], nonempty=stats["nonempty"],
+        bytes_=stats["split_records"] * 12)
+
+
 def cmd_synth(args) -> int:
     t0 = time.monotonic()
     try:
@@ -179,12 +292,57 @@ def _peak_rss_mb() -> float:
     return _segtable.peak_rss_mb()
 
 
+def cmd_bucket(args) -> int:
+    t0 = time.monotonic()
+    out_dir = Path(args.out)
+    if out_dir.exists() and any(out_dir.iterdir()):
+        print(f"proto-merged: out dir not empty: {out_dir}", file=sys.stderr)
+        return 2
+    try:
+        base = load_base_sources(args.data, args.family)
+    except (OSError, ValueError, lmdb.Error) as e:
+        print(f"proto-merged: cannot read data dir {args.data}: {e}", file=sys.stderr)
+        return 2
+    if not base:
+        print("proto-merged: no enabled v4 source has records", file=sys.stderr)
+        return 2
+    if args.n_sources:
+        sources = replicate(
+            base, args.n_sources, args.mode, args.seed, args.jitter_hosts)
+        head = (f"proto-merged: bucket {args.family} mode={args.mode}"
+                + (f" jitter_hosts={args.jitter_hosts}" if args.mode == "jitter" else "")
+                + f" sources={args.n_sources}")
+    else:
+        sources = base
+        head = f"proto-merged: bucket {args.family} mode=copy base_sources={len(base)}"
+    stats = write_buckets(sources, out_dir, n_buckets_bits=args.buckets.bit_length() - 1)
+    print(head)
+    print(
+        f"proto-merged: bucket records={stats.records}"
+        f" split_records={stats.split_records} nonempty={stats.nonempty}"
+        f" bytes={stats.bytes_} peak_rss_mb={_peak_rss_mb():.0f}"
+        f" secs={time.monotonic() - t0:.1f}")
+    print(f"proto-merged: bucket out={out_dir.resolve()}")
+    return 0
+
+
 def _bounded_int(lo: int):
     """argparse type:拒绝小于 lo 的整数(下界由调用点给)。"""
     def parse(v: str) -> int:
         n = int(v)
         if n < lo:
             raise argparse.ArgumentTypeError(f"must be >= {lo}")
+        return n
+    return parse
+
+
+def _power_of_two(lo: int, hi: int):
+    """argparse type:[lo, hi] 内的 2 的幂;上限封住 np.arange(n_buckets+1) 的
+    临时数组申请(4294967296 档 = 34 GB),也把打开文件句柄数限制在软限内。"""
+    def parse(v: str) -> int:
+        n = int(v)
+        if n < lo or n > hi or n & (n - 1):
+            raise argparse.ArgumentTypeError(f"must be a power of two in [{lo}, {hi}]")
         return n
     return parse
 
@@ -202,6 +360,18 @@ def main(argv=None) -> int:
     ps.add_argument("--jitter-hosts", type=_bounded_int(0), default=256)
     ps.add_argument("--seed", type=_bounded_int(0), default=2221)  # 负数会在 default_rng 里 traceback
     ps.set_defaults(fn=cmd_synth)
+
+    pb = sub.add_parser("bucket", help="第 1 遍:逐源切桶落盘(u32 三元组 + 来源名单)")
+    pb.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
+    pb.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
+    pb.add_argument("--family", default="v4", choices=["v4"])
+    # 0 = 不复制,直接用基源原名
+    pb.add_argument("--n-sources", type=_bounded_int(0), default=1000)
+    pb.add_argument("--mode", default="copy", choices=["copy", "jitter"])
+    pb.add_argument("--jitter-hosts", type=_bounded_int(0), default=256)
+    pb.add_argument("--seed", type=_bounded_int(0), default=2221)
+    pb.add_argument("--buckets", type=_power_of_two(1, 1024), default=256)
+    pb.set_defaults(fn=cmd_bucket)
 
     args = p.parse_args(argv)
     return args.fn(args)
