@@ -158,10 +158,11 @@ def test_cli_synth_negative_seed_rejected_with_exit_2(tmp_path):
     assert ei.value.code == 2
 
 
-def test_load_base_sources_rejects_non_v4_with_value_error():
-    # family != "v4" 走 ValueError(cmd_synth 捕获后退 2),不再 raise SystemExit(退 1)
+def test_load_base_sources_rejects_unknown_family_with_value_error():
+    # family 不在 ("v4", "v6") 走 ValueError(cmd_synth 捕获后退 2),
+    # 不再 raise SystemExit(退 1);T13a 起 v6 是合法 family,换 v7 钉
     with pytest.raises(ValueError):
-        proto_merged.load_base_sources("/nonexistent", family="v6")
+        proto_merged.load_base_sources("/nonexistent", family="v7")
 
 
 def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsys):
@@ -1203,3 +1204,148 @@ def test_bench_reports_monotone_counts_and_all_cells(tmp_path, capsys):
            for ln in lines}
     for c, ln in row.items():
         assert f"n={res['cells'][c]['n']} " in ln
+
+
+# ── T13a:v6 写侧(synth 轴 / 切桶 / build) ─────────────────────
+
+def _src_v6(name, triples):
+    """triples: (st_hi, st_lo, en_hi, en_lo) 元组序列 → v6 SourceRecords。"""
+    st = np.array([t[0] for t in triples], dtype=np.uint64)
+    st_lo = np.array([t[1] for t in triples], dtype=np.uint64)
+    en = np.array([t[2] for t in triples], dtype=np.uint64)
+    en_lo = np.array([t[3] for t in triples], dtype=np.uint64)
+    return proto_merged.SourceRecords(
+        name=name, st=st, en=en, category=None,
+        is_threat=False, is_private=False, epoch_label="1",
+        st_lo=st_lo, en_lo=en_lo)
+
+
+def _v6_axis_bruteforce(sources):
+    """独立参照:轴点 = 全部起点 ∪(终点+1 不回绕者),Python 整数去重计数。"""
+    pts = set()
+    mask = (1 << 64) - 1
+    for s in sources:
+        for sh, sl, eh, el in zip(s.st.tolist(), s.st_lo.tolist(),
+                                  s.en.tolist(), s.en_lo.tolist()):
+            pts.add((sh << 64) | sl)
+            e1h, e1l = eh, el + 1
+            if e1l > mask:
+                e1h, e1l = eh + 1, 0
+            if e1h > mask:  # F1 回绕:轴尾闭区间,不造合成轴尾点
+                continue
+            pts.add((e1h << 64) | e1l)
+    return len(pts)
+
+
+def test_v6_count_axis_points_dedup_wrap_and_jitter_keeps_hi():
+    mask = (1 << 64) - 1
+    a = _src_v6("a", [
+        (0x20, 0, 0x20, 100),            # 与 b 首条同起点 → 去重
+        (0x20, 200, mask, mask),         # F1 回绕终点
+    ])
+    b = _src_v6("b", [
+        (0x20, 0, 0x21, 5),
+        (0x3f, mask - 10, mask, 9),      # 终点 +1 进位不回绕(hi+1)
+    ])
+    sources = [a, b]
+    assert proto_merged.count_axis_points(sources, 128) == \
+        _v6_axis_bruteforce(sources)
+    # jitter:hi 全保持,lo 只平移不进位,条数精确(replicate 按 n_sources 分
+    # 配副本:2 源 × 每源 2 份 = 4 条,name = <源>__c<份>)
+    rep = list(proto_merged.replicate(sources, 4, "jitter", 2221, 2))
+    assert len(rep) == 4
+    assert [r.name for r in rep] == ["a__c00", "a__c01", "b__c00", "b__c01"]
+    for base in sources:
+        for jit in (r for r in rep if r.name.startswith(base.name + "__")):
+            assert np.array_equal(jit.st, base.st)          # hi 不动
+            assert np.all(jit.st_lo <= base.st_lo)          # 只向左平移
+            assert np.all(jit.en_lo >= base.en_lo)          # 终点向右平移
+    axis = proto_merged.count_axis_points(rep, 128)
+    assert axis == _v6_axis_bruteforce(rep)
+    assert axis >= proto_merged.count_axis_points(sources, 128)
+
+
+def test_v6_buckets_roundtrip_and_34byte_records(tmp_path):
+    mask = (1 << 64) - 1
+    b = 1 << 56  # 桶基址:bucket = hi >> 56,hi = 桶号<<56 + 桶内偏移
+    sources = [
+        _src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7),   # 单桶
+                      (b * 0x2f + 0xffff0000, 0, b * 0x31 + 5, 0)]),  # 跨 3 桶
+        _src_v6("b", [(mask, mask, mask, mask),         # 末桶 + F1 回绕终点
+                      (b * 0x20, 0, b * 0x20 + 0xff, 0)]),
+    ]
+    stats = proto_merged.write_buckets(sources, tmp_path, family="v6")
+    assert stats.records == 4
+    assert stats.split_records == 1 + 3 + 1 + 1
+    assert stats.bytes_ == stats.split_records * 34
+    bdir = tmp_path / "buckets"
+    # 桶号 = hi >> 56,b 名十进制(与 v4 b%04d.u32 同格式):0x20=32、0x2f=47
+    files = sorted(p.name for p in bdir.glob("b*.v6"))
+    assert files == ["b0032.v6", "b0047.v6", "b0048.v6", "b0049.v6",
+                     "b0255.v6"]
+    # 逐桶回读:每条 34 B、桶号一致、起终裁边符合预期行集合
+    expect = {
+        32: {(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7, 0),
+             (b * 0x20, 0, b * 0x20 + 0xff, 0, 1)},
+        47: {(b * 0x2f + 0xffff0000, 0, b * 0x30 - 1, mask, 0)},  # 裁剪到桶尾
+        48: {(b * 0x30, 0, b * 0x31 - 1, mask, 0)},  # 裁剪到桶尾
+        49: {(b * 0x31, 0, b * 0x31 + 5, 0, 0)},
+        255: {(mask, mask, mask, mask, 1)},
+    }
+    for fn in files:
+        bk = int(fn[1:5])                     # 桶名十进制
+        rec = np.fromfile(bdir / fn, dtype=proto_merged._DT_REC_V6)
+        assert rec.itemsize == 34
+        assert ((rec["sh"] >> np.uint64(56)) == bk).all()
+        assert ((rec["eh"] >> np.uint64(56)) == bk).all()
+        got = set(map(tuple, rec.tolist()))
+        assert got == expect[bk]
+
+
+def test_v6_build_wrapped_tail_sparse_sentinel_and_nseg(tmp_path):
+    mask = (1 << 64) - 1
+    sources = [
+        _src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                      (0x2f, 0xffff0000, mask, mask)]),   # F1 回绕终点
+        _src_v6("b", [(0x20, 0, 0x21, 5)]),
+    ]
+    bstat = proto_merged.write_buckets(sources, tmp_path, family="v6")
+    bstat2, n_items = proto_merged.build_table_v6(
+        tmp_path, tmp_path / "tbl", [], n_buckets_bits=8)
+    out = tmp_path / "tbl"
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["family"] == "v6"
+    assert meta["axis_format"] == "hi-lo-u64"
+    assert meta["sparse_entry_bytes"] == 24
+    assert meta["bucket_record"] == "<QQQQH"
+    # nseg = 段轴点数(独立参照同口径):真实轴点之外,跨桶记录被桶裁剪出的
+    # 尾桶/中间桶伪起点(桶基址)也算轴点——与 v4 build_table 同语义
+    # (实测:v4 一条跨 33 桶记录产出 34 个轴点,T12 v4 equiv 与生产 diff=0)
+    mask = (1 << 64) - 1
+    pts = set()
+    for s in sources:
+        for sh, sl, eh, el in zip(s.st.tolist(), s.st_lo.tolist(),
+                                  s.en.tolist(), s.en_lo.tolist()):
+            pts.add((sh, sl))
+            if (eh, el) != (mask, mask):            # en+1 非 F1 回绕者进轴
+                lo1 = el + 1
+                pts.add((eh + (lo1 > mask), lo1 & mask))
+            if not (sh == mask and sl == mask):     # 后续桶的裁剪伪起点
+                for bb in range((sh >> 56) + 1, (eh >> 56) + 1):
+                    pts.add((bb << 56, 0))
+    nseg = len(pts)
+    assert bstat2.nseg == nseg
+    hi = np.fromfile(out / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(out / "starts.lo.u64", dtype="<u8")
+    assert len(hi) == len(lo) == nseg
+    assert list(zip(hi.tolist(), lo.tolist())) == \
+        sorted(zip(hi.tolist(), lo.tolist()))            # 段轴升序
+    # F1:轴上没有 2^128−1 的合成轴尾点
+    assert not ((hi == mask) & (lo == mask)).any()
+    # sparse.idx:24 B 一项,末项哨兵 (0, 0, nseg, 0)
+    sparse = np.fromfile(out / "sparse.idx", dtype=proto_merged._DT_SPARSE_V6)
+    pages = (nseg - 1) // 1024 + 1
+    assert n_items == pages + 1
+    assert (out / "sparse.idx").stat().st_size == 24 * (pages + 1)
+    assert tuple(sparse[-1].tolist()) == (0, 0, nseg, 0)
+    assert (out / "starts.u32").exists() is False        # v6 不写 v4 文件名

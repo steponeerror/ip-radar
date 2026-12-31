@@ -206,10 +206,13 @@ def replicate(
                         is_private=s.is_private, epoch_label=s.epoch_label,
                     )
                 else:  # v6:只平移 lo(u64 里做,clamp 到 [0, 2^64−1]),hi 不动
-                    lo = s.st_lo.astype(np.int64)
-                    st_lo2 = np.maximum(lo - u, 0).astype(np.uint64)
-                    en_lo2 = np.minimum(s.en_lo.astype(np.int64) + v,
-                                        2**64 - 1).astype(np.uint64)
+                    # 2^64−1 塞不进 int64,平移与 clamp 都在 u64 域用 where 判,
+                    # 不走 astype(np.int64)(高位 lo 会变负数再静默写坏)
+                    v_u = v.astype(np.uint64)
+                    st_lo2 = np.where(s.st_lo >= v_u, s.st_lo - v_u,
+                                      np.uint64(0))
+                    en_lo2 = np.where(_MASK64 - s.en_lo < v_u,
+                                      np.uint64(_MASK64), s.en_lo + v_u)
                     order = np.lexsort((st_lo2, s.st))
                     yield SourceRecords(
                         name=name, st=s.st[order], en=s.en[order],
@@ -327,6 +330,9 @@ class BucketStats:
 _DT_REC_V6 = np.dtype([("sh", "<u8"), ("sl", "<u8"), ("eh", "<u8"),
                        ("el", "<u8"), ("src", "<u2")])
 _REC_BYTES = {"v4": 12, "v6": _DT_REC_V6.itemsize}
+# v6 稀疏索引项 24 字节小端 <QQII(起点 hi、起点 lo、段号、保留 0;task-T13 §2)
+_DT_SPARSE_V6 = np.dtype([("hi", "<u8"), ("lo", "<u8"), ("seg", "<u4"),
+                          ("rsv", "<u4")])
 
 
 def _files_for(family: str) -> tuple:
@@ -413,7 +419,7 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8,
         # 时 (0+1)<<64 回绕到 0、减 1 = mask64,恰好是唯一桶的桶尾,对)
         b0 = sh >> np.uint64(shift_hi)
         b1 = eh >> np.uint64(shift_hi)
-        lengths = b1 - b0 + 1
+        lengths = (b1 - b0 + 1).astype(np.int64)  # np.repeat 要 int repeats
         rec = np.repeat(np.arange(len(sh), dtype=np.int64), lengths)
         cum = np.concatenate(([0], np.cumsum(lengths[:-1])))
         pos = np.arange(len(rec), dtype=np.int64) - np.repeat(cum, lengths)
@@ -499,7 +505,8 @@ def cmd_synth(args) -> int:
         print(f"proto-merged: cannot read data dir {args.data}: {e}", file=sys.stderr)
         return 2
     if not base:
-        print("proto-merged: no enabled v4 source has records", file=sys.stderr)
+        print(f"proto-merged: no enabled {args.family} source has records",
+              file=sys.stderr)
         return 2
     base_records = sum(len(s.st) for s in base)
     k, extra = divmod(args.n_sources, len(base))
@@ -544,7 +551,8 @@ def cmd_bucket(args) -> int:
         print(f"proto-merged: cannot read data dir {args.data}: {e}", file=sys.stderr)
         return 2
     if not base:
-        print("proto-merged: no enabled v4 source has records", file=sys.stderr)
+        print(f"proto-merged: no enabled {args.family} source has records",
+              file=sys.stderr)
         return 2
     if args.n_sources:
         sources = replicate(
@@ -555,7 +563,9 @@ def cmd_bucket(args) -> int:
     else:
         sources = base
         head = f"proto-merged: bucket {args.family} mode=copy base_sources={len(base)}"
-    stats = write_buckets(sources, out_dir, n_buckets_bits=args.buckets.bit_length() - 1)
+    stats = write_buckets(sources, out_dir,
+                          n_buckets_bits=args.buckets.bit_length() - 1,
+                          family=args.family)
     print(head)
     print(
         f"proto-merged: bucket records={stats.records}"
@@ -623,6 +633,29 @@ def write_sparse_idx(starts_path, sparse_path, every: int) -> int:
     else:
         Path(sparse_path).write_bytes(b"")
     return n_items
+
+
+
+def write_sparse_idx_v6(starts_hi_path, starts_lo_path, sparse_path, every: int) -> int:
+    """v6 稀疏索引:每 every 段一项 24 B _DT_SPARSE_V6(起点 hi、起点 lo、
+    段号、保留 0),末尾补哨兵 (0, 0, nseg, 0) 保证读侧二分永远命中一项;
+    返回项数含哨兵(= 页数 + 1,测试钉字节数 == 24×(页数+1))。1024 段 ×
+    24 B = 24 KiB,一项对齐 starts.hi/lo.u64 的第 j 页,段不跨桶,无需过渡页
+    (设计稿 §5.1)。空文件(0 段)只写哨兵。"""
+    hi = np.fromfile(starts_hi_path, dtype="<u8")
+    lo = np.fromfile(starts_lo_path, dtype="<u8")
+    if len(hi) != len(lo):
+        raise ValueError("proto-merged: starts.hi.u64 / starts.lo.u64 length mismatch")
+    nseg = len(hi)
+    n_pages = (nseg - 1) // every + 1
+    seg = np.arange(n_pages, dtype=np.int64) * every
+    out = np.zeros(n_pages + 1, dtype=_DT_SPARSE_V6)
+    out["hi"][:n_pages] = hi[seg]
+    out["lo"][:n_pages] = lo[seg]
+    out["seg"][:n_pages] = seg
+    out["seg"][n_pages] = nseg  # 哨兵:起点 (0, 0) 恒 ≤ 任何地址,二分必中
+    out.tofile(sparse_path)
+    return n_pages + 1
 
 
 _DATA_FILES = ("starts.u32", "sparse.idx", "enrich.u8", "members.u16",
@@ -967,6 +1000,252 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
         max_bucket_records=max_bucket_records), n_items
 
 
+
+def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
+                   n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
+    """第 2 遍 v6(格式 2;task-T13 §2):与 build_table 同一套事件归并(T19
+    扫段式),差异全在 128 位——桶文件 b%04d.v6 每条 34 B _DT_REC_V6、段轴拆
+    starts.hi.u64 + starts.lo.u64 两文件、段定位走 _v6_segidx(128 位
+    side='right')、终点 + 1 带进位(_v6_en1);回绕到 (0, 0) 的 en1(终点 =
+    2^128−1,F1 轴尾闭区间不造合成轴尾点)与桶尾伪边界 ((b+1)<<shift_hi, 0)
+    同 v4 口径丢弃 / 挂起补回;sparse.idx 每项 24 B 带哨兵。单独成函数不与
+    v4 共循环:事件归并热循环里插 family 分支会把已验证的 v4 路径搅进回归
+    面,两份各自钉测试。meta 比 v4 多 axis_format / sparse_entry_bytes /
+    bucket_record 三键。返回 (统计, sparse 项数含哨兵)。"""
+    t0 = time.monotonic()
+    names = load_names(bucket_dir)
+    if len(names) > 65536:
+        raise ValueError(
+            f"proto-merged: {len(names)} sources exceed u16 source ids (65536)")
+    dense_want = set(dense_base_names)
+    # base 或 name 二者匹配其一(与 v4 同口径:副本按 name 点名,基源按 base)
+    dense_idx = sorted(
+        i for i, n in enumerate(names)
+        if n["base"] in dense_want or n["name"] in dense_want)
+    fallback = 0
+    if len(dense_idx) > max_dense:
+        # 原型不报错退出,拿全稀疏的读数;生产口径(报错 / 阈值)归 T18
+        fallback, dense_idx = 1, []
+    dense = len(dense_idx)
+    nb_dense = (dense + 7) // 8
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    nseg = 0
+    n_tseg = 0
+    n_members = 0
+    dense_ids = np.array(dense_idx, dtype=np.int64)
+    max_bucket_records = 0
+    bdir = Path(bucket_dir) / "buckets"
+    shift_hi = 64 - n_buckets_bits
+    n_buckets = 1 << n_buckets_bits
+    pending = None  # 上一桶挂起的桶尾真终点 (hi, lo);末桶不会挂起
+    with open(out / "starts.hi.u64", "wb") as f_hi, \
+            open(out / "starts.lo.u64", "wb") as f_lo, \
+            open(out / "enrich.u8", "wb") as f_enrich, \
+            open(out / "members.u16", "wb") as f_members, \
+            open(out / "tseg.u32", "wb") as f_tseg, \
+            open(out / "toff.u32", "wb") as f_toff:
+        for b in range(n_buckets):
+            p = bdir / f"b{b:04d}.v6"
+            rec = None
+            if p.exists():
+                sz = p.stat().st_size
+                if sz % _REC_BYTES["v6"]:
+                    raise ValueError(
+                        f"proto-merged: bucket file not a multiple of"
+                        f" {_REC_BYTES['v6']} bytes: {p}")
+                if sz:
+                    rec = np.fromfile(p, dtype=_DT_REC_V6)
+                    # 桶内记录必须真的属于桶 b(v4 同款防呆:bits 与 bucket
+                    # --buckets 不一致时静默写坏段轴)
+                    if ((rec["sh"] >> np.uint64(shift_hi)) != b).any() or \
+                            ((rec["eh"] >> np.uint64(shift_hi)) != b).any():
+                        raise ValueError(
+                            f"proto-merged: {p.name} holds records outside bucket"
+                            f" {b}; --bucket-bits does not match bucket --buckets")
+            prepend = None
+            if pending is not None:
+                if rec is None or (int(rec["sh"].min()),
+                                   int(rec["sl"].min())) != pending:
+                    prepend = pending
+                pending = None
+            if rec is None:
+                if prepend is None:
+                    continue
+                # 空桶只补一个轴点 + 全零 enrich 行(该段无任何成员)
+                bs = np.empty(1, dtype=_V6_DT)
+                bs["hi"][0], bs["lo"][0] = prepend
+                st_h = st_l = en_h = en_l = src = np.empty(0, dtype=np.uint64)
+                en1h = en1l = np.empty(0, dtype=np.uint64)
+            else:
+                max_bucket_records = max(max_bucket_records, len(rec))
+                order = np.lexsort((rec["src"], rec["el"], rec["eh"],
+                                    rec["sl"], rec["sh"]))
+                st_h, st_l = rec["sh"][order], rec["sl"][order]
+                en_h, en_l = rec["eh"][order], rec["el"][order]
+                src = rec["src"][order]
+                # u64 终点 + 1 带进位;en1 回绕到 (0, 0)(终点 = 2^128−1)与
+                # 桶尾伪边界 ((b+1)<<shift_hi, 0) 都不进事件(F1 轴尾闭区间;
+                # T08 裁剪出的桶尾伪边界由挂起 / 补回机制管,同 v4)
+                en1h, en1l = _v6_en1(en_h, en_l)
+                b_end1 = np.uint64(((b + 1) << shift_hi) & _MASK64)
+                drop = (en1h == b_end1) & (en1l == 0)
+                if b + 1 < n_buckets and drop.any():
+                    pending = (int(b_end1), 0)
+                ev_h = np.concatenate([st_h, en1h[~drop]])
+                ev_l = np.concatenate([st_l, en1l[~drop]])
+                if prepend is not None:
+                    ev_h = np.concatenate([ev_h, [prepend[0]]])
+                    ev_l = np.concatenate([ev_l, [prepend[1]]])
+                # 128 位 unique:structured 排序按字段序 (hi, lo) 比较,等价
+                # 对 (hi, lo) 的字典序去重
+                ev = np.empty(len(ev_h), dtype=_V6_DT)
+                ev["hi"], ev["lo"] = ev_h, ev_l
+                bs = np.unique(ev)
+            bs["hi"].tofile(f_hi)
+            bs["lo"].tofile(f_lo)
+            nseg_before = nseg
+            nseg += len(bs)
+            bs_hi, bs_lo = bs["hi"], bs["lo"]
+            lo = _v6_segidx(bs_hi, bs_lo, st_h, st_l) - 1
+            hi = _v6_segidx(bs_hi, bs_lo, en_h, en_l) - 1
+            span = hi - lo + 1
+            total = int(span.sum())
+            if not total:
+                # 空桶(只补轴点)也要写全零 enrich 行,行数与段数一致
+                if nb_dense:
+                    np.zeros((len(bs), nb_dense), dtype=np.uint8).tofile(f_enrich)
+                continue
+            # 密集源位图(T19 扫段式,与 v4 同一套算法,只换 128 位的段定位)
+            if nb_dense:
+                buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
+                flatbuf = buf.ravel()
+                for d_pos, si in enumerate(dense_idx):
+                    m = src == si
+                    if not m.any():
+                        continue
+                    lo_d = lo[m]
+                    hi_d = hi[m]
+                    span_d = hi_d - lo_d + 1
+                    tot_d = int(span_d.sum())
+                    cum_d = np.concatenate(([0], np.cumsum(span_d[:-1])))
+                    segd = np.repeat(lo_d, span_d) + (
+                        np.arange(tot_d, dtype=np.int64) - np.repeat(cum_d, span_d))
+                    np.bitwise_or.at(
+                        flatbuf, segd * nb_dense + (d_pos >> 3),
+                        np.uint8(1 << (d_pos & 7)))
+                buf.tofile(f_enrich)
+            # 成员表(扫段式,T19 #2259):事件归并,与 v4 逐行同款;段号是
+            # 一维 int,128 位只影响上面 lo/hi 怎么算出来
+            if len(dense_idx):
+                m = ~np.isin(src, dense_ids)
+                ev_src = src[m]
+                ev_add = lo[m].astype(np.int32)
+                ev_del = (hi[m] + 1).astype(np.int32)
+            else:
+                ev_src = src
+                ev_add = lo.astype(np.int32)
+                ev_del = (hi + 1).astype(np.int32)
+            # 删事件流不单调(hi+1 只在同 st 内有序),显式稳定排序
+            local_n = len(bs)
+            dsel = np.flatnonzero(ev_del < local_n)
+            dord = np.argsort(ev_del[dsel], kind="stable")
+            ev_del = ev_del[dsel][dord]
+            ev_src_del = ev_src[dsel][dord]
+            change = np.unique(np.concatenate([ev_add, ev_del]))
+            if len(change):
+                counts = np.zeros(len(names), dtype=np.int32)
+                n_src = len(names)
+                ai = 0  # 加事件游标
+                di = 0  # 删事件游标
+                for ci in range(len(change)):
+                    p = int(change[ci])
+                    p_next = int(change[ci + 1]) if ci + 1 < len(change) else local_n
+                    a1 = int(np.searchsorted(ev_add, p, side="right"))
+                    if a1 > ai:
+                        counts += np.bincount(ev_src[ai:a1], minlength=n_src)
+                        ai = a1
+                    d1 = int(np.searchsorted(ev_del, p, side="right"))
+                    if d1 > di:
+                        counts -= np.bincount(ev_src_del[di:d1], minlength=n_src)
+                        di = d1
+                    members = np.flatnonzero(counts)
+                    if not members.size:
+                        continue
+                    row = members.astype("<u2")
+                    run = p_next - p
+                    w = 0
+                    while w < run:
+                        c = min(run - w, max(1, (1 << 22) // row.size))
+                        np.tile(row, c).tofile(f_members)
+                        w += c
+                    np.arange(nseg_before + p, nseg_before + p_next,
+                              dtype="<u4").tofile(f_tseg)
+                    (np.arange(run, dtype=np.int64) * row.size
+                     + n_members).astype("<u4").tofile(f_toff)
+                    n_tseg += run
+                    n_members += run * row.size
+                # 本桶记录侧临时全放开(同 v4:峰值常驻只留事件数组与 change)
+                del rec, order, st_h, st_l, en_h, en_l, src, en1h, en1l
+                del lo, hi, span, total
+                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+                if members.size:
+                    del row
+                del counts, members
+        _check_toff_u32(n_members)
+        np.array([n_members], dtype="<u4").tofile(f_toff)
+        for f in (f_hi, f_lo, f_enrich, f_members, f_tseg, f_toff):
+            f.flush()
+            os.fsync(f.fileno())
+    n_items = write_sparse_idx_v6(
+        out / "starts.hi.u64", out / "starts.lo.u64", out / "sparse.idx",
+        _SPARSE_EVERY)
+    with open(out / "sparse.idx", "rb") as f_sparse:
+        os.fsync(f_sparse.fileno())
+    if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
+        raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")
+    bloom = write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
+    files_bytes = sum((out / n).stat().st_size for n in _files_for("v6"))
+    dense_set = set(dense_idx)
+    meta = {
+        "format": 2,
+        "family": "v6",
+        "axis_format": "hi-lo-u64",
+        "sparse_entry_bytes": _DT_SPARSE_V6.itemsize,
+        "bucket_record": "<QQQQH",
+        "names": [n["name"] for n in names],
+        "epochs": [n["epoch_label"] for n in names],
+        "dense_names": [names[i]["name"] for i in dense_idx],
+        "sparse_names": [n["name"] for i, n in enumerate(names)
+                         if i not in dense_set],
+        "nseg": nseg,
+        "nb_dense": nb_dense,
+        "n_tseg": n_tseg,
+        "n_members": n_members,
+        "bloom": bloom,
+        "max_dense": max_dense,
+        "fallback": fallback,
+        "sparse_every": _SPARSE_EVERY,
+        "build_seconds": round(time.monotonic() - t0, 2),
+        "content_digest": content_digest(out, _files_for("v6")),
+    }
+    with open(out / "meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    dfd = os.open(out, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return BuildStats(
+        sources=len(names), nseg=nseg, dense=dense, nb_dense=nb_dense,
+        fallback=fallback, files_bytes=files_bytes, n_tseg=n_tseg,
+        n_members=n_members,
+        bloom_bytes=(out / "sbloom.bin").stat().st_size,
+        max_bucket_records=max_bucket_records), n_items
+
+
 def cmd_build(args) -> int:
     t0 = time.monotonic()
     out_dir = Path(args.out)
@@ -979,6 +1258,8 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     dense_names = [s for s in args.dense_names.split(",") if s]
+    family = args.family
+    ext = "u32" if family == "v4" else "v6"
     bsub = bdir / "buckets"
     if not bsub.is_dir():
         print(f"proto-merged: cannot read bucket dir {bdir}: buckets/ missing",
@@ -986,7 +1267,7 @@ def cmd_build(args) -> int:
         return 2
     n_buckets = 1 << args.bucket_bits
     overflow = sorted(
-        q.name for q in bsub.glob("b*.u32")
+        q.name for q in bsub.glob(f"b*.{ext}")
         if q.stem[1:].isdigit() and int(q.stem[1:]) >= n_buckets)
     if overflow:
         print(f"proto-merged: bucket file(s) {','.join(overflow[:3])} … exceed"
@@ -995,22 +1276,21 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     try:
-        stats, _n_items = build_table(bdir, out_dir, dense_names, args.max_dense,
-                                      n_buckets_bits=args.bucket_bits)
+        build = build_table if family == "v4" else build_table_v6
+        stats, _n_items = build(bdir, out_dir, dense_names, args.max_dense,
+                                n_buckets_bits=args.bucket_bits)
     except (OSError, ValueError) as e:
-        # 缺键 / 桶文件长度不是 12 的倍数 / 桶内记录越界 / 来源数超 u16 硬界
+        # 缺键 / 桶文件长度不是记录宽的倍数 / 桶内记录越界 / 来源数超 u16 硬界
         # = 坏输入退 1;目录读不到走上面的 2。中途失败清掉本次新建的输出件,
         # 免得重跑撞「out dir not empty」(进 out 时已确保为空,删这几个名字安全)
         print(f"proto-merged: {e}", file=sys.stderr)
-        for name in ("starts.u32", "sparse.idx", "enrich.u8",
-                     "members.u16", "tseg.u32", "toff.u32", "sbloom.bin",
-                     "meta.json"):
+        for name in (*_files_for(family), "meta.json"):
             q = out_dir / name
             if q.exists():
                 q.unlink()
         return 1
     print(
-        f"proto-merged: build v4 sources={stats.sources} nseg={stats.nseg}"
+        f"proto-merged: build {family} sources={stats.sources} nseg={stats.nseg}"
         f" nb_dense={stats.nb_dense} dense={stats.dense}"
         f" fallback={stats.fallback} sparse={stats.sources - stats.dense}"
         f" n_tseg={stats.n_tseg} n_members={stats.n_members}"
@@ -1572,7 +1852,7 @@ def main(argv=None) -> int:
 
     ps = sub.add_parser("synth", help="合成 N 源记录流并数合并后段轴点数(只打统计)")
     ps.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
-    ps.add_argument("--family", default="v4", choices=["v4"])
+    ps.add_argument("--family", default="v4", choices=["v4", "v6"])
     ps.add_argument("--n-sources", type=_bounded_int(1), default=1000)
     ps.add_argument("--mode", default="copy", choices=["copy", "jitter"])
     # jitter-hosts 允许 0(等价 copy),只禁负数
@@ -1583,7 +1863,7 @@ def main(argv=None) -> int:
     pb = sub.add_parser("bucket", help="第 1 遍:逐源切桶落盘(u32 三元组 + 来源名单)")
     pb.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
     pb.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
-    pb.add_argument("--family", default="v4", choices=["v4"])
+    pb.add_argument("--family", default="v4", choices=["v4", "v6"])
     # 0 = 不复制,直接用基源原名
     pb.add_argument("--n-sources", type=_bounded_int(0), default=1000)
     pb.add_argument("--mode", default="copy", choices=["copy", "jitter"])
@@ -1597,6 +1877,8 @@ def main(argv=None) -> int:
                       "成员表 / 段号布隆 / meta 摘要")
     pd.add_argument("--buckets", required=True, help="bucket 子命令的输出目录(只读)")
     pd.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
+    pd.add_argument("--family", default="v4", choices=["v4", "v6"],
+                    help="地址族(决定桶文件后缀与段轴文件名)")
     pd.add_argument("--dense-names", default=",".join(_DENSE_DEFAULT_NAMES),
                     help="逗号分隔的密集源名单(匹配 names.json 的 base 或 name;"
                          "缺省 = 设计稿 §3.1 的八个)")
