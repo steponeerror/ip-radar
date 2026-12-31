@@ -12,6 +12,8 @@ import struct
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import proto_keytable as pk
@@ -449,17 +451,18 @@ def test_bench_partitions_and_counts(tmp_path: Path):
 
 # ---- 留档边车 + 归并规则 + meta.retention(H1,#2261;先红后绿) ----
 
-def _make_retention_root(tmp_path: Path, hexes: list[str]) -> Path:
+def _make_retention_root(tmp_path: Path, hexes: list[str], *, named=True) -> Path:
     """合成留档库:hash-retention/index.lmdb.1/data.mdb(真 LMDB,stats 表
     几条)+ index.lmdb.ptr = 1。键形照 `_layout.hash_key`:算法号 1 字节
-    (sha256 = 3)+ 摘要原始字节 + 源号 2 字节;值 = 17 字节统计行占位。"""
+    (sha256 = 3)+ 摘要原始字节 + 源号 2 字节;值 = 17 字节统计行占位。
+    named=False 时不开命名 stats 表,行写进未命名主库(回落分支)。"""
     import hashlib
     import lmdb
     root = tmp_path / "hash-retention"
     epoch_dir = root / "index.lmdb.1"
     epoch_dir.mkdir(parents=True)
     env = lmdb.open(str(epoch_dir), subdir=True, map_size=1 << 20, max_dbs=2)
-    sdb = env.open_db(b"stats")
+    sdb = env.open_db(b"stats") if named else None
     with env.begin(write=True) as txn:
         for i, algo in enumerate(hexes):
             raw = bytes.fromhex(hashlib.sha256(algo.encode()).hexdigest())
@@ -491,6 +494,88 @@ def test_retention_sidecar_anchor_and_invalidation(tmp_path: Path):
     assert path2 == path and epoch2 == 1
     assert path2.read_bytes()[: len(old_anchor)] != old_anchor     # 头锚更新(切片长随锚长,避免写死字面量)
 
+
+def test_retention_sidecar_fallback_reads_unnamed_main_db(tmp_path: Path):
+    """命名 stats 表不存在(open_db(b"stats", create=False) 报
+    lmdb.NotFoundError,2027-01-01 实测)时回落未命名主库,行照扫。"""
+    root = _make_retention_root(tmp_path, ["dd", "ee", "ff"], named=False)
+    path, epoch, secs = pk.ensure_retention_sidecar(root, tmp_path / "neg")
+    assert epoch == 1 and path is not None and secs >= 0
+    digests = [int(x) for x in pk.load_sidecar(path)]
+    assert len(digests) == 3 and digests == sorted(set(digests))
+
+
+def test_retention_sidecar_fallback_empty_returns_none(tmp_path: Path):
+    """回落扫到空(未命名主库无行)= 不知道有没有留档:回 (None, None, …)
+    走 covered=false,不许落一个只有头锚的空边车(评审 #2272 r1 P1)。"""
+    import lmdb
+    root = tmp_path / "hash-retention"
+    epoch_dir = root / "index.lmdb.1"
+    epoch_dir.mkdir(parents=True)
+    env = lmdb.open(str(epoch_dir), subdir=True, map_size=1 << 20, max_dbs=2)
+    with env.begin(write=True) as txn:   # 写了再删,只为让 data.mdb 存在
+        txn.put(b"seed", b"x")
+        txn.delete(b"seed")
+    env.close()
+    (root / "index.lmdb.ptr").write_text("1\n")
+    path, epoch, secs = pk.ensure_retention_sidecar(root, tmp_path / "neg")
+    assert path is None and epoch is None and secs >= 0
+    assert not (tmp_path / "neg" / "hash-retention.1.retidx.u64").exists()
+
+
+def test_retention_sidecar_named_db_non_notfound_error_propagates(
+        tmp_path: Path, monkeypatch):
+    """命名表打不开但不是 NotFoundError(坏库 / 撕页):向上抛,不许静默
+    回落未命名主库(评审 #2272 r1 P1:except lmdb.Error 太宽)。"""
+    import lmdb
+    root = _make_retention_root(tmp_path, ["aa", "bb"])
+    real_open = lmdb.open
+
+    class _BadEnv:
+        def __init__(self, env):
+            self._env = env
+
+        def begin(self):
+            return self._env.begin()
+
+        def open_db(self, *a, **k):
+            raise lmdb.CorruptedError("boom")
+
+        def close(self):
+            self._env.close()
+
+    monkeypatch.setattr(lmdb, "open",
+                        lambda *a, **k: _BadEnv(real_open(*a, **k)))
+    with pytest.raises(lmdb.CorruptedError):
+        pk.ensure_retention_sidecar(root, tmp_path / "neg")
+
+
+def test_retention_sidecar_rechecks_anchor_after_scan(tmp_path: Path,
+                                                     monkeypatch):
+    """lock=False 扫描期间 data.mdb 被改写(mtime 变了):扫后复核抛
+    RuntimeError,不落「新鲜」边车(评审 #2272 r1 P2 [OCR-2272-3])。"""
+    root = _make_retention_root(tmp_path, ["aa"])
+    import lmdb
+    real_open = lmdb.open
+
+    class _TouchOnClose:
+        """close() 时改写 data.mdb 的 mtime(模拟扫描期间原地提交)。"""
+
+        def __init__(self, env):
+            self._env = env
+
+        def __getattr__(self, name):
+            return getattr(self._env, name)
+
+        def close(self):
+            os.utime(root / "index.lmdb.1" / "data.mdb", (0, 0))
+            return self._env.close()
+
+    monkeypatch.setattr(lmdb, "open",
+                        lambda *a, **k: _TouchOnClose(real_open(*a, **k)))
+    with pytest.raises(RuntimeError, match="扫描期间被改写"):
+        pk.ensure_retention_sidecar(root, tmp_path / "neg")
+    assert not (tmp_path / "neg" / "hash-retention.1.retidx.u64").exists()
 
 def test_merge_retention_orphans_in_bloom_overlap_skipped(tmp_path: Path):
     from ipdb import _bloom
@@ -530,14 +615,46 @@ def test_build_table_covered_false_without_retention(tmp_path: Path,
 
 def test_build_table_retention_byte_identical_twice(tmp_path: Path,
                                                     monkeypatch):
+    """走真 build_table 两次:六个数据文件 + meta.json(去三个计时字段)
+    字节级一致;covered 接线(names / epochs / extra_by_source)有钉子
+    (评审 #2272 r1 P2)。"""
     act = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", [5, 6, 7])
-    ret = _write_sidecar(tmp_path / "hash-retention.1.retidx.u64", [6])
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="a", base=tmp_path / "a")])
+    monkeypatch.setattr(pk, "ensure_sidecars",
+                        lambda sources, d: ([act], [7], 0.5))
+    _make_retention_root(tmp_path, ["aa", "bb", "cc"])   # 真留档库
     outs = []
     for tag in ("x", "y"):
         out = tmp_path / tag
-        pk.merge_sidecars([act, ret], ["a", "retention"], out)
+        pk.build_table(tmp_path, out)
         outs.append(out)
-    for name in ("keys.bin", "extra.bin", "sparse.idx", "eidx",
-                 "kbloom.bin", "ebloom.bin"):
+    for name in pk._DATA_FILES:
         assert (outs[0] / name).read_bytes() == (outs[1] / name).read_bytes(), \
             name
+    metas = [json.loads((o / "meta.json").read_text()) for o in outs]
+
+    def _strip(m: dict) -> dict:      # 计时字段天然不同,摘掉再比
+        m = json.loads(json.dumps(m))
+        m.pop("build_seconds")
+        m.pop("sidecar_seconds")
+        m["retention"].pop("sidecar_seconds")
+        return m
+
+    assert _strip(metas[0]) == _strip(metas[1])
+    m = metas[0]
+    assert m["retention"]["covered"] is True
+    assert m["names"][-1] == "retention"
+    assert m["epochs"][-1] == 1
+    assert m["extra_by_source"]["retention"] == 0
+    assert m["n_by_source"]["retention"] == 3
+
+
+def test_build_table_rejects_source_named_retention(tmp_path: Path,
+                                                    monkeypatch):
+    """真键库叫 retention 时与留档虚拟源撞车:build_table 直接拒绝
+    (评审 #2272 r1 P3,names.index 会指错)。"""
+    monkeypatch.setattr(pk, "collect_key_sources", lambda d: [
+        pk.KeySource(name="retention", base=tmp_path / "r")])
+    with pytest.raises(RuntimeError, match="撞车"):
+        pk.build_table(tmp_path, tmp_path / "out")

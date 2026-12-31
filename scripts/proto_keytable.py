@@ -103,8 +103,11 @@ def load_retention_sidecar(root: Path, sidecar_dir: Path) -> Path | None:
         return None
     anchor = struct.pack(_RETENTION_ANCHOR_FMT, st.st_mtime_ns, st.st_size)
     try:
-        if p.stat().st_size < 16 or p.read_bytes()[:16] != anchor:
+        if p.stat().st_size < 16:
             return None
+        with open(p, "rb") as f:
+            if f.read(16) != anchor:   # 只读头 16 字节,别整文件进内存
+                return None
     except OSError:
         return None
     return p
@@ -119,8 +122,10 @@ def ensure_retention_sidecar(root: Path,
     整数排,所以要先攒后排)。文件与现役边车同摘要空间:16 字节头
     ``<qq`` = 留档 data.mdb 的 (st_mtime_ns, st_size),其后升序去重裸字节;
     旧纪元只删严格同名。留档根目录或 .ptr 缺 → (None, None, 0.0),表照建。
-    只读打开用 lock=False(扫描不走读者登记,统计表只读不写;open_env_read
-    的带锁口径是给 H3 长期读者用的,这里一次全扫立即关)。"""
+    只读打开用 lock=False(扫描不走读者登记,统计表只读不写)。撕页与读
+    多久无关:lock=False 下写者原地提交可能复用读者还在读的页,所以扫完
+    关环境后复核 data.mdb 的头锚,锚变了就抛错让 build 重跑(见
+    _hashretention._index.open_env_read docstring 的撕页警告)。"""
     import lmdb
     from ipdb import _keys, _strkeys
     from ipdb._sources import _lmdb
@@ -140,10 +145,15 @@ def ensure_retention_sidecar(root: Path,
     p = _retention_side_path(sidecar_dir, epoch)
     # 复用:头锚相等即当新鲜(load_retention_sidecar 同口径)
     try:
-        if p.stat().st_size >= 16 and p.read_bytes()[:16] == anchor:
-            return p, epoch, time.monotonic() - t0
+        if p.stat().st_size >= 16:
+            with open(p, "rb") as f:
+                fresh = f.read(16) == anchor   # 只读头 16 字节
+        else:
+            fresh = False
     except OSError:
-        pass
+        fresh = False
+    if fresh:
+        return p, epoch, time.monotonic() - t0
     env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
                     readonly=True, lock=False, readahead=False)
     try:
@@ -151,11 +161,14 @@ def ensure_retention_sidecar(root: Path,
             arr = array.array("Q")
             try:
                 # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部开写事务,
-                # 只读环境直接 Permission denied);库里没有这个命名表时同样
-                # Permission denied——回落未命名主库(.eval-prod-data 12-28
-                # 快照的纪元数据就长在主库里,34 条断言,2027-01-01 实测)
-                sdb = env.open_db(b"stats", txn=txn)
-            except lmdb.Error:
+                # 只读环境直接 Permission denied);create=False 且库里没有这个
+                # 命名表时是 lmdb.NotFoundError(2027-01-01 实测;镜像上那次
+                # ReadonlyError 是缺省 create=True 在只读环境的表现)——只认
+                # NotFoundError 才回落未命名主库(.eval-prod-data 12-28 快照的
+                # 纪元数据就长在主库里,34 条断言,2027-01-01 实测);别的
+                # lmdb.Error(坏库 / 撕页)向上抛,不许静默回落
+                sdb = env.open_db(b"stats", txn=txn, create=False)
+            except lmdb.NotFoundError:
                 sdb = None
             for key, _ in txn.cursor(db=sdb):
                 # 键尾 2 字节是源号,留档边车丢源号(D2,多源重复只留一条)
@@ -167,8 +180,22 @@ def ensure_retention_sidecar(root: Path,
                         f"{key!r}")
                 arr.append(int.from_bytes(_strkeys._digest(canonical)[:8],
                                           "big"))
+        # 回落扫到空 = 不知道有没有留档,不当「已覆盖 0 条」:走今天的
+        # 无留档路径(covered=false),别落一个只有头锚的空边车
+        if sdb is None and not len(arr):
+            return None, None, time.monotonic() - t0
     finally:
         env.close()
+    # 扫后复核头锚:lock=False 下写者可能在扫描期间原地提交(撕页,
+    # 与读多久无关),锚变了这份快照不可信
+    try:
+        st2 = (epoch_dir / "data.mdb").stat()
+    except OSError:
+        st2 = None
+    if st2 is None or (st2.st_mtime_ns, st2.st_size) != (st.st_mtime_ns,
+                                                         st.st_size):
+        raise RuntimeError("hash-retention: data.mdb 在扫描期间被改写,"
+                           "请重跑 build")
     uniq = np.unique(np.frombuffer(arr, dtype=np.uint64))
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.parent / f"{p.name}.new.{os.getpid()}"
@@ -455,6 +482,9 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
     if not sources:
         raise RuntimeError(f"{data_dir}: 没有键库(*.strkeys.lmdb)")
     names = [s.name for s in sources]
+    if RETENTION_SOURCE in names:
+        raise RuntimeError(f"proto-keytable: 键库源名 {RETENTION_SOURCE!r} "
+                           "与留档虚拟源撞车,请重命名该键库")
     sidecars, epochs, sidecar_seconds = ensure_sidecars(
         sources, out_dir / "negidx")
     # 留档边车一路(H1,#2261,设计稿 D1/D2):root 缺 / .ptr 缺 /
