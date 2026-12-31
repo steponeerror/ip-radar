@@ -196,8 +196,9 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
     per_type["ipv6_random"] = len(v6)
     records += [{"type": "ipv6_random", "key": ip} for ip in v6]
 
-    hit_ips, _sources, _fallback = bqs.sample_hit_ips(registry, rng,
-                                                      total=n_hit)
+    hit_ips, _sources, _fallback = (
+        bqs.sample_hit_ips(registry, rng, total=n_hit) if n_hit
+        else ([], [], False))  # OCR-2239-1:total=0 仍会全库游标白扫
     per_type["ip_hit"] = len(hit_ips)
     records += [{"type": "ip_hit", "key": ip} for ip in hit_ips]
 
@@ -226,7 +227,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
             print("equiv: --only keys 但三型键样本都是 0,退 2")
             return 2
 
-    if miss_keys > 0:
+    if miss_keys > 0 and only != "ip":  # OCR-2239-2:only ip 不掺键
         for t in ("domain", "url", "hash"):
             mk = gen_miss_keys(rng, miss_keys // 3, t)
             per_type[t] = per_type.get(t, 0) + len(mk)
