@@ -60,10 +60,14 @@ class KeySource:
 
 
 def collect_key_sources(data_dir: Path) -> list[KeySource]:
-    """扫 ``*.strkeys.lmdb``,按文件名字母序;源号 = 下标,不剔任何源。"""
-    bases = sorted(data_dir.glob("*.strkeys.lmdb"), key=lambda p: p.name)
-    return [KeySource(name=b.name.removesuffix(".strkeys.lmdb"), base=b)
-            for b in bases]
+    """按现役指针 `*.strkeys.lmdb.ptr` 发现键库(键库 base 本体不是落盘
+    路径,纪元目录 `<base>.<epoch>` 与 `.ptr` 才是;同 `_strkeys_negidx`
+    CLI 以 `read_ptr` 现役指针为准的口径),按文件名字母序;源号 = 下标,
+    不剔任何源。"""
+    ptrs = sorted(data_dir.glob("*.strkeys.lmdb.ptr"), key=lambda p: p.name)
+    return [KeySource(name=p.name.removesuffix(".strkeys.lmdb.ptr"),
+                      base=p.with_name(p.name[:-4]))
+            for p in ptrs]
 
 
 def ensure_sidecars(sources: list[KeySource],
