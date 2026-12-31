@@ -159,3 +159,28 @@ def test_load_base_sources_rejects_non_v4_with_value_error():
     # family != "v4" 走 ValueError(cmd_synth 捕获后退 2),不再 raise SystemExit(退 1)
     with pytest.raises(ValueError):
         proto_merged.load_base_sources("/nonexistent", family="v6")
+
+
+def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsys):
+    # 漏传 args.jitter_hosts 时 replicate 的缺省 256 顶上,首行照打 jitter_hosts=3、
+    # 不等式照成立——只钉输出钉不住参数接线,读数会被打错标签(#2241 二轮评审 P2-2)
+    small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    seen = {}
+    real = proto_merged.replicate
+
+    def record(base, n_sources, mode, seed, jitter_hosts=None):
+        seen.update(n_sources=n_sources, mode=mode, seed=seed,
+                    jitter_hosts=jitter_hosts)
+        return real(base, n_sources, mode, seed, jitter_hosts)
+
+    monkeypatch.setattr(proto_merged, "replicate", record)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v4",
+        "--n-sources", "7", "--mode", "jitter", "--jitter-hosts", "3",
+        "--seed", "2221"])
+    assert rc == 0
+    assert seen == {"n_sources": 7, "mode": "jitter", "seed": 2221,
+                    "jitter_hosts": 3}
