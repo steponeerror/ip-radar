@@ -19,6 +19,7 @@
   结构保证,触发方只投请求、不等结果。
 """
 
+import json
 import logging
 import mmap
 import os
@@ -178,18 +179,28 @@ def segtable_files() -> list:
         # 每 2 小时保温轮仍整读数百 MB(IP_RADAR_DISK_CACHE_TIER=1 时)。
         return []
     out: list = []
-    # 文件名按族:v4 只有 starts.u32,v6 只有 hi/lo 拆分(缺省不 stat
-    # 不存在的文件——那会让保温轮每次白打 warning;SegTable 各自的加载
-    # 面见 _segtable.SegTable)。
-    _FILE_NAMES = {"v4": ("starts.u32", "bitmap.u8"),
-                   "v6": ("starts.hi.u64", "starts.lo.u64", "bitmap.u8")}
+    # 文件名按族 × 格式(#2221):格式号读 ptr 指到纪元的 meta(缺键 /
+    # 读不出按格式 1)。格式 2 目录里没有 bitmap.u8;保温清单只列热路径
+    # 四件(段轴页 + 稀疏索引 + 富化位图 + 段号布隆),成员面三件由 T22
+    # 的读盘 fadvise 口径接。v6 的格式 2 目录 T17 才会有,先不给清单
+    # (现有「stat 不到就跳过并 warning」分支接住格式 1 目录缺文件)。
+    _FILE_NAMES_FMT1 = {"v4": ("starts.u32", "bitmap.u8"),
+                        "v6": ("starts.hi.u64", "starts.lo.u64", "bitmap.u8")}
+    _FILE_NAMES_FMT2 = {"v4": ("starts.u32", "sparse.idx", "enrich.u8",
+                               "sbloom.bin"),
+                        "v6": ()}
     for fam in _segtable._FAMILIES:
         base = _segtable.table_base(fam, root)
         epoch = _lmdb.read_ptr(base)
         if epoch is None:
             continue
         d = _lmdb.env_dir(base, epoch)
-        for n in _FILE_NAMES.get(fam, ()):
+        try:
+            fmt = int(json.loads(
+                (d / "meta.json").read_text(encoding="utf-8")).get("format", 1))
+        except (OSError, ValueError):
+            fmt = 1
+        for n in (_FILE_NAMES_FMT2 if fmt >= 2 else _FILE_NAMES_FMT1).get(fam, ()):
             p = d / n
             try:
                 p.stat()

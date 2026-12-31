@@ -19,8 +19,12 @@
 ``None``,开关关的执行路径与接线前逐字相同;开关开时的查询接线见
 ``query_skip_names``(a2 / 工单 #2188)。
 
-建表路径用 numpy(``backend/requirements.txt`` 钉版);加载路径 stdlib-only
-(mmap + bisect + memoryview cast),查询热路径不引入 numpy。
+建表路径用 numpy(``backend/requirements.txt`` 钉版);格式 1 加载路径 stdlib-only
+(mmap + bisect + memoryview cast);格式 2 读侧(#2221,父票 #2195 scale-1000,
+原型 scripts/proto_merged.py 的 MergedTable 移植)段轴页与稀索引用 ndarray
+切片视图不用 memoryview 切片:CPython 3.12 的 memoryview 切片会长期持有
+buffer export(mmap.close 抛 BufferError,RSS 计入整文件页,原型实测 3.3 GB),
+ndarray 切片只引页本身,配 drop_pages 的 madvise 才能把 RSS 还给 OS。
 """
 
 from __future__ import annotations
@@ -44,6 +48,13 @@ from pathlib import Path
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
 _FAMILIES = ("v4", "v6")
+
+FORMAT = 2
+
+# 格式 2 段轴页宽的兑底值:正常路径读 meta["sparse_every"],只在 meta
+# 缺键时用(与写侧 T08 的 _SPARSE_EVERY 同值;OCR-2277-1:读侧不写死
+# 页宽,缺键兑底只为旧 meta 不炸)。
+_SPARSE_EVERY_DEFAULT = 1024
 
 
 def segtable_enabled() -> bool:
@@ -447,10 +458,19 @@ class SegTable:
         self.family = family
         self.names: list[str] = meta["names"]
         self.nseg: int = meta["nseg"]
-        self.nb: int = meta["nb"]
         self.meta = meta
         self._mmaps: list[mmap.mmap] = []
         self._close_needed = True
+        # 格式号:缺键 = 1(全源位图);格式 2 读面见 _init_format2。
+        self.format: int = int(meta.get("format", 1))
+        # 页计数自检(格式 2;格式 1 恒 0):定位每进一页段轴 +1,
+        # 每次真读成员表(tseg / toff / members)+1。
+        self._axis_pages = 0
+        self._member_pages = 0
+        if self.format >= 2:
+            self._init_format2(family, dir_)
+            return
+        self.nb: int = meta["nb"]
         if family == "v4":
             f = open(dir_ / "starts.u32", "rb")
             self._mmaps.append(f_holder := mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ))
@@ -483,10 +503,113 @@ class SegTable:
         if len(self._bm) != self.nseg * self.nb:
             raise ValueError(f"bitmap size mismatch: {len(self._bm)} != {self.nseg}*{self.nb}")
 
+    def _init_format2(self, family: str, dir_: Path) -> None:
+        """格式 2 读面(#2221 设计稿 §4.1;原型 MergedTable.__init__ 移植)。
+
+        v6 的格式 2 归 T17,这里先拒;数据面用 ndarray 视图不用 memoryview
+        切片的理由见模块 docstring(3.12 buffer export 泄漏)。
+        """
+        if family != "v4":
+            raise ValueError(f"segtable format 2 not supported for {family} (v6 is T17)")
+        import numpy as np
+        from ipdb import _bloom
+
+        self.nb_dense: int = int(self.meta["nb_dense"])
+        self.dense_names: list[str] = list(self.meta.get("dense_names", []))
+        self.sparse_names: list[str] = list(self.meta.get("sparse_names", []))
+        # 密集源的来源号 = 名字在 names 里的位置;__init__ 预算,查询不查
+        self._dense_ids = [self.names.index(n) for n in self.dense_names]
+        # 页宽与写侧 _SPARSE_EVERY 同源:meta 落盘 sparse_every,读侧读它,
+        # 不写死(OCR-2277-1:改写侧常量时读侧静默定位到错页)
+        self._every = int(self.meta.get("sparse_every", _SPARSE_EVERY_DEFAULT))
+
+        def _mm(name: str) -> mmap.mmap:
+            f = open(dir_ / name, "rb")
+            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+            f.close()
+            self._mmaps.append(m)
+            return m
+
+        self._starts = np.frombuffer(_mm("starts.u32"), dtype="<u4")
+        # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
+        self._enrich = _mm("enrich.u8") if self.nb_dense else None
+        self._members = np.frombuffer(_mm("members.u16"), dtype="<u2")
+        self._tseg = np.frombuffer(_mm("tseg.u32"), dtype="<u4")
+        self._toff = np.frombuffer(_mm("toff.u32"), dtype="<u4")
+        self._bloom = _bloom.Bloom.from_bytes(_mm("sbloom.bin"))
+        # sparse.idx 每项 8 字节(起点 u32 + 段号 u32);拆成两个 Python 列表
+        # 预算好,查询只做 bisect
+        sparse = np.frombuffer(_mm("sparse.idx"), dtype="<u4")
+        self._sparse_starts = sparse[0::2].tolist()
+        self._sparse_segnos = sparse[1::2].tolist()
+
+    def axis_pages_read(self) -> int:
+        """本进程 _locate 累计读的段轴页数(每次进页 +1,自检用)。"""
+        return self._axis_pages
+
+    def member_pages_read(self) -> int:
+        """本进程累计真读成员表(tseg / toff / members)的次数(自检用)。"""
+        return self._member_pages
+
+    def drop_pages(self) -> None:
+        """把映射文件的驻留页还给 OS(madvise MADV_DONTNEED;文件只读、
+        页干净,再访问自动从 page cache 重缺页,数据不丢)。
+
+        批量随机访问会连带预读把成员表映射顶进 RSS(原型 copy1000 实测:
+        20 万次 members RSS 线性涨到 3.3 GB,RSS 计入映射文件页),批量
+        消费方(对拍 / verify)每若干段调一次归还,峰值不随表线性长;
+        ACCESS_READ 打开只清本进程页表项,不伤其他读方(#2277 评审核过)。
+        """
+        for m in self._mmaps:
+            try:
+                m.madvise(mmap.MADV_DONTNEED)
+            except (OSError, ValueError):
+                pass
+
+    def _locate(self, ip_int: int) -> int | None:
+        """格式 2 段轴定位(#2221 设计稿 §4.1;原型 MergedTable.locate 移植):
+        稀疏索引找最后一个起点 ≤ 地址的项,它的段号所在页就是答案页——
+        稀疏项起点 ≤ 地址,页内二分必中;恒读一页段轴(axis_pages_read
+        每次 +1);地址在首段之前只看稀疏索引第 0 项,不碰段轴。"""
+        if ip_int > 0xFFFFFFFF:
+            raise ValueError("v4 table queried with >32-bit address")
+        if not self._sparse_starts or ip_int < self._sparse_starts[0]:
+            return None
+        j = bisect.bisect_right(self._sparse_starts, ip_int) - 1
+        page = self._sparse_segnos[j] // self._every
+        base = page * self._every
+        page_mv = self._starts[base:base + self._every]  # 末页不完整,切片照常
+        idx = bisect.bisect_right(page_mv, ip_int) - 1
+        self._axis_pages += 1
+        return base + idx
+
+    def _member_ids_at(self, idx: int) -> list[int]:
+        """已知段号的成员来源号升序去重(原型 _members_at 移植):富化位图
+        行 ∪ 成员表;布隆说有才走成员表,且 tseg 二分必须真命中——布隆
+        假阳性只多一次二分,不多回成员。"""
+        out: set[int] = set()
+        if self.nb_dense:
+            row = self._enrich[idx * self.nb_dense:(idx + 1) * self.nb_dense]
+            for pos, did in enumerate(self._dense_ids):
+                if row[pos >> 3] >> (pos & 7) & 1:
+                    out.add(did)
+        if idx in self._bloom:
+            self._member_pages += 1
+            i = bisect.bisect_left(self._tseg, idx)
+            if i < len(self._tseg) and self._tseg[i] == idx:
+                # 元素转 int,不把 np.uint16 漏给调用方(1 << np.uint16 会截断)
+                out.update(map(int, self._members[self._toff[i]:self._toff[i + 1]]))
+        return sorted(out)
+
     def members(self, ip_int: int) -> list[str]:
         """返回对该地址有区间的源名(按建表时的字母序);负数地址抛 ValueError。"""
         if ip_int < 0:
             raise ValueError(f"negative address: {ip_int}")
+        if self.format >= 2:
+            idx = self._locate(ip_int)
+            if idx is None:
+                return []
+            return [self.names[i] for i in self._member_ids_at(idx)]
         idx = self._find(ip_int)
         if idx is None:
             return []
@@ -522,16 +645,26 @@ class SegTable:
 
     def close(self) -> None:
         if self._close_needed:
-            # 先放掉 memoryview 导出,否则 mmap.close() 抛 BufferError
-            for attr in ("_starts", "_hi", "_lo"):
+            # 先放掉导出引用,否则 mmap.close() 抛 BufferError;格式 2 的
+            # ndarray 视图只需解引用(delattr),格式 1 的 memoryview 要 release
+            for attr in ("_starts", "_hi", "_lo", "_members", "_tseg", "_toff"):
                 v = getattr(self, attr, None)
                 if v is not None:
-                    v.release()
+                    if isinstance(v, memoryview):
+                        v.release()
                     delattr(self, attr)
+            self._bloom = None   # Bloom 持有 mmap 的 memoryview,先放
+            self._enrich = None
+            still: list[mmap.mmap] = []
             for m in self._mmaps:
-                m.close()
-            self._mmaps = []
-            self._close_needed = False
+                try:
+                    m.close()
+                except BufferError:
+                    # 调用方(如 pytest 的异常 traceback 帧)还攒着某个
+                    # 切片视图:不炸 close,留着重试,对象析构时再收
+                    still.append(m)
+            self._mmaps = still
+            self._close_needed = bool(still)
 
 
 def load(family: str, root: Path | None = None) -> SegTable | None:
@@ -553,6 +686,24 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
     d = _lmdb.env_dir(base, epoch)
     meta = json.loads((d / "meta.json").read_text())
     return SegTable(family, meta, d)
+
+
+def needs_rebuild(family: str, root: Path | None = None) -> bool:
+    """该族是否需要(重)建:ptr 没指到表,或指到的 meta 不是格式 2。
+
+    升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
+    照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
+    """
+    from ipdb import _paths
+    from ipdb._sources import _lmdb
+
+    root = Path(root) if root else _paths.data_dir()
+    base = table_base(family, root)
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return True
+    meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+    return int(meta.get("format", 1)) != FORMAT
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,336 @@
+"""段表格式 2 读侧(#2221,父票 #2195 scale-1000):手造小样目录按
+任务书 §4.1 的七文件格式直写(不碰建表写侧与 ``backend/data``),钉
+「稀疏索引 → 一页段轴 → 富化位图行 ∪ 成员表」的读面契约;格式 1 读侧
+与 ``needs_rebuild`` 升级钩子、``_warm`` 保温清单、``query_skip_names``
+接线语义各一条。表用真源类 + rebuild_lmdb 的小库手造(做法与
+test_segtable_lookup.seg_env 同款)。
+"""
+
+from __future__ import annotations
+
+import bisect
+import ipaddress
+import json
+import random
+import struct
+from pathlib import Path
+
+import lmdb
+import pytest
+
+from ipdb import _registry
+from ipdb import _segtable as st
+from ipdb._bloom import Bloom
+from ipdb._sources import _lmdb
+
+# 与 test_segtable_lookup.py 同三源:两个威胁类 + 一个资产类
+SOURCES = ("abuseipdb", "blocklist_de", "danmeuk_tor")
+
+V4_RECORDS = {
+    "abuseipdb": [
+        ("9.9.9.9", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.9,
+                      "first_seen": "2026-03-01", "last_seen": "2026-03-02"}]),
+        ("5.6.7.8", [{"classification_type": "abuse-reports",
+                      "verdict": "malicious", "reliability": 0.9,
+                      "first_seen": "2026-04-01"}]),
+    ],
+    "blocklist_de": [
+        ("9.9.9.9", [{"classification_type": "blacklist",
+                      "verdict": "malicious", "reliability": 0.8,
+                      "first_seen": "2026-01-01", "last_seen": "2026-05-06"}]),
+    ],
+    "danmeuk_tor": [
+        ("9.9.9.9", [{"classification_type": "tor",
+                      "verdict": "suspicious", "reliability": 0.7,
+                      "first_seen": "2025-01-01"}]),
+    ],
+}
+
+
+def _write_format2_dir(d: Path, names, dense_names, intervals, every=1024) -> dict:
+    """手造格式 2 目录(任务书 T16 §4.1 的七文件;小样不走建表写侧)。
+
+    ``intervals`` = [(源名, start, end), …](闭区间,u32,终点 < 2^32−1);
+    字节序与位序照 master 上原型 scripts/proto_merged.py 落盘的事实:
+    enrich.u8 字节内低位在前(1 << (pos & 7)),sparse.idx 每项两个
+    小端 u32(起点, 段号),toff.u32 是 n_tseg + 1 项前缀和。
+    """
+    d.mkdir(parents=True)
+    axis = sorted({s for _, s, _ in intervals} | {e + 1 for _, _, e in intervals})
+    nseg = len(axis)
+
+    def segno(a: int) -> int:
+        return bisect.bisect_right(axis, a) - 1
+
+    dense_ids = [names.index(n) for n in dense_names]
+    nb_dense = (len(dense_names) + 7) // 8
+    enrich = bytearray(nseg * nb_dense)
+    sparse_members: dict[int, set[int]] = {}
+    for name, s, e in intervals:
+        si = names.index(name)  # 成员 id = 来源号(names 下标),同格式 1 位号
+        for seg in range(segno(s), segno(e) + 1):
+            if name in dense_names:
+                pos = dense_names.index(name)
+                enrich[seg * nb_dense + (pos >> 3)] |= 1 << (pos & 7)
+            else:
+                sparse_members.setdefault(seg, set()).add(si)
+    tseg = sorted(sparse_members)
+    members: list[int] = []
+    toff = [0]
+    for seg in tseg:
+        members.extend(sorted(sparse_members[seg]))
+        toff.append(len(members))
+    bloom = Bloom.sized(len(tseg))
+    for seg in tseg:
+        bloom.add(seg)
+    (d / "starts.u32").write_bytes(
+        b"".join(struct.pack("<I", a) for a in axis))
+    (d / "enrich.u8").write_bytes(bytes(enrich))
+    (d / "members.u16").write_bytes(
+        b"".join(struct.pack("<H", m) for m in members))
+    (d / "tseg.u32").write_bytes(
+        b"".join(struct.pack("<I", t) for t in tseg))
+    (d / "toff.u32").write_bytes(
+        b"".join(struct.pack("<I", t) for t in toff))
+    (d / "sbloom.bin").write_bytes(bloom.to_bytes())
+    items = [(axis[i * every], i * every) for i in range((nseg - 1) // every + 1)]
+    (d / "sparse.idx").write_bytes(
+        b"".join(struct.pack("<II", s, g) for s, g in items))
+    meta = {
+        "family": "v4", "format": st.FORMAT,
+        "names": list(names), "epochs": ["1"] * len(names),
+        "nseg": nseg, "nb_dense": nb_dense,
+        "dense_names": list(dense_names),
+        "sparse_names": [n for n in names if n not in dense_names],
+        "n_tseg": len(tseg), "n_members": len(members),
+        "sparse_every": every,
+        "bloom": {"bits_per_key": 10.0, "k": 5, "nbits": bloom.nbits},
+    }
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False) + "\n")
+    return meta
+
+
+def _brute_members(names, intervals, a: int) -> list[str]:
+    """暴力真值:任一区间含 a 的源,按 names 顺序。"""
+    return [n for si, n in enumerate(names)
+            if any(nm == n and s <= a <= e for nm, s, e in intervals)]
+
+
+def _big_intervals():
+    """跨多页段轴的区间集:一个稀疏源铺 ~2400 个段(3 页),密集源
+    ``dbip_city`` 大段盖住前半(含只有密集源的段),稀疏源 ``firehol``
+    盖住一小段(含密集 + 稀疏同段的段),尾部留无成员的段。"""
+    ivs = []
+    base = 1_000_000
+    for i in range(1200):  # 稀疏轴铺点:1200 个互不相邻的小区间
+        s = base + i * 1000
+        ivs.append(("thespeedx", s, s + 400))
+    ivs.append(("dbip_city", base - 500_000, base + 600_000))  # 只密集盖前半
+    ivs.append(("firehol", base + 400_000, base + 401_000))    # 密集 + 稀疏同段
+    return ivs
+
+
+NAMES = ("dbip_city", "firehol", "thespeedx", "unused_src")
+DENSE = ("dbip_city",)
+
+
+@pytest.fixture
+def big_table(tmp_path) -> tuple[st.SegTable, list]:
+    meta = _write_format2_dir(tmp_path / "segtable.v4.1", NAMES, DENSE,
+                              _big_intervals())
+    t = st.SegTable("v4", meta, tmp_path / "segtable.v4.1")
+    yield t, _big_intervals()
+    t.close()
+
+
+def test_locate_reads_exactly_one_axis_page(big_table):
+    """每个探针地址的段号 == 暴力算法(最后一个起点 ≤ 地址);每调一次
+    ``_locate`` 恰进一页段轴;首段之前回 None 且不碰段轴。"""
+    t, ivs = big_table
+    starts = sorted({s for _, s, _ in ivs} | {e + 1 for _, _, e in ivs})
+    assert t.nseg > 2 * 1024  # 夹具自证:确实跨多页
+    assert t.axis_pages_read() == 0
+    before = t.axis_pages_read()
+    assert t._locate(starts[0] - 1) is None
+    assert t.axis_pages_read() == before  # 首段之前不读页
+    for s in starts[::7]:  # 抽样:起点 / 起点−1 / 段中点
+        for a in (s, s - 1, s + 400):
+            brute = bisect.bisect_right(starts, a) - 1
+            got = t._locate(a)
+            want = None if brute < 0 else brute  # 首段之前 → None
+            assert got == want, f"addr {a}: locate {got} != brute {brute}"
+            if got is not None:  # 首段之前只看稀疏索引,不碰段轴
+                assert t.axis_pages_read() - before == 1
+                before = t.axis_pages_read()
+
+
+def test_members_equals_brute_force(big_table):
+    """全部段起终点的 ±1 与 10,000 个随机地址:members == 暴力真值;
+    覆盖四种情形各至少一针(只密集 / 只稀疏 / 两者 / 都不)。"""
+    t, ivs = big_table
+    starts = sorted({s for _, s, _ in ivs} | {e + 1 for _, _, e in ivs})
+    probes = {a for s in starts for a in (s - 1, s, s + 1)}
+    rng = random.Random(2216)
+    probes.update(rng.randrange(0, 1 << 32) for _ in range(10_000))
+    seen = {"dense_only": 0, "sparse_only": 0, "both": 0, "none": 0}
+    for a in probes:
+        want = _brute_members(NAMES, ivs, a)
+        got = t.members(a)
+        assert got == want, f"addr {a}: {got} != {want}"
+        dense_hit = any(nm == "dbip_city" and s <= a <= e for nm, s, e in ivs)
+        sparse_hit = any(nm in ("firehol", "thespeedx") and s <= a <= e
+                         for nm, s, e in ivs)
+        key = ("both" if dense_hit and sparse_hit else
+               "dense_only" if dense_hit else
+               "sparse_only" if sparse_hit else "none")
+        seen[key] += 1
+    for k, n in seen.items():
+        assert n > 0, f"coverage case {k!r} never exercised"
+
+
+def test_bloom_negative_skips_member_table(big_table):
+    """无稀疏成员的段:members 回密集行、member_pages_read 不变;有稀疏
+    成员的段:member_pages_read 增加(布隆说有才走成员表)。"""
+    t, ivs = big_table
+    base = 1_000_000
+    dense_only = base - 400_000          # 只被 dbip_city 盖,无稀疏成员
+    sparse_addr = base + 2               # thespeedx 第一段,有稀疏成员
+    assert t.members(dense_only) == ["dbip_city"]
+    n0 = t.member_pages_read()
+    t.members(dense_only + 100)          # 同一片只有密集的段
+    assert t.member_pages_read() == n0
+    assert "thespeedx" in t.members(sparse_addr)
+    assert t.member_pages_read() > n0
+
+
+def test_format1_table_still_loads(tmp_path):
+    """没有 format 键的目录 = 格式 1:读侧照常(位图行解成员);
+    needs_rebuild:格式 1 → True,格式 2 → False,无 ptr → True。"""
+    from ipdb import _warm
+
+    d = tmp_path / "f1"
+    d.mkdir()
+    axis = [100, 200, 300]
+    names = ["a", "b"]
+    meta = {"family": "v4", "names": names, "epochs": ["1", "1"],
+            "nseg": 3, "nb": 1}
+    (d / "starts.u32").write_bytes(b"".join(struct.pack("<I", a) for a in axis))
+    # 段 0:a+b;段 1:只 b;段 2:无
+    (d / "bitmap.u8").write_bytes(bytes([0b11, 0b10, 0b00]))
+    t = st.SegTable("v4", meta, d)
+    try:
+        assert t.format == 1
+        assert t.members(150) == ["a", "b"]
+        assert t.members(250) == ["b"]
+        assert t.members(50) == []
+        assert t.members(999) == []
+    finally:
+        t.close()
+
+    root1 = tmp_path / "root1"
+    root1.mkdir()
+    base1 = st.table_base("v4", root1)
+    _lmdb._write_staged(_lmdb.ptr_path(base1), "1")
+    (root1 / "segtable.v4.1").mkdir(parents=True)
+    (root1 / "segtable.v4.1" / "meta.json").write_text(json.dumps(meta))
+    assert st.needs_rebuild("v4", root1) is True
+
+    root2 = tmp_path / "root2"
+    root2.mkdir()
+    meta2 = _write_format2_dir(root2 / "segtable.v4.1", names, (), [])
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", root2)), "1")
+    assert st.needs_rebuild("v4", root2) is False
+    assert meta2["format"] == 2
+
+    assert st.needs_rebuild("v4", tmp_path / "root-empty") is True
+    assert _warm.segtable_files.__doc__  # 保温清单另有专测,这里只防误删
+
+
+def test_warm_lists_format2_files(monkeypatch, tmp_path):
+    """保温清单跟格式走:格式 2 目录列 sparse.idx / sbloom.bin /
+    enrich.u8,不含 bitmap.u8;格式 1 目录只列 starts.u32 / bitmap.u8。"""
+    from ipdb import _paths, _warm
+
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
+
+    _write_format2_dir(tmp_path / "segtable.v4.1", NAMES, DENSE, [])
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
+    files = sorted(p.name for p in _warm.segtable_files())
+    assert files == ["enrich.u8", "sbloom.bin", "sparse.idx", "starts.u32"]
+
+    # 换成格式 1 目录(重新指 ptr)
+    d1 = tmp_path / "segtable.v4.2"
+    d1.mkdir()
+    (d1 / "starts.u32").write_bytes(b"\0\0\0\0")
+    (d1 / "bitmap.u8").write_bytes(b"\x01")
+    (d1 / "meta.json").write_text(json.dumps(
+        {"family": "v4", "names": ["a"], "epochs": ["1"], "nseg": 1, "nb": 1}))
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "2")
+    files = sorted(p.name for p in _warm.segtable_files())
+    assert files == ["bitmap.u8", "starts.u32"]
+
+
+def test_query_skip_names_unchanged_semantics(monkeypatch, tmp_path):
+    """格式 2 表接上 query_skip_names:「表收录 − 成员 − 过期源」照旧;
+    不在表里的源永不进跳过集。"""
+    from ipdb import _paths
+
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    proto = {}
+    for s in _registry.sources():
+        proto.setdefault(s.name, type(s))
+    insts = [proto[name](tmp_path) for name in SOURCES]
+    by_name = dict(zip(SOURCES, insts))
+    envs = []
+    try:
+        for name in SOURCES:
+            _lmdb.rebuild_lmdb(V4_RECORDS[name], by_name[name]._lmdb_base,
+                               lambda e, d: envs.append(e))
+        for e in envs:
+            e.close()  # py-lmdb 同进程同路径禁双开
+        for s in insts:
+            s.load()
+        _registry.install_sources(insts)
+        st._views.clear()
+        specs = {sp.name: sp for sp in st.collect_sources("v4")}
+        assert set(specs) == set(SOURCES)  # 夹具自证:三源都进表
+        intervals = []
+        for name in SOURCES:
+            for ip, _ in V4_RECORDS[name]:
+                a = int(ipaddress.ip_address(ip))
+                intervals.append((name, a, a))  # /32 记录:闭区间单点
+        d = tmp_path / "segtable.v4.1"
+        meta = _write_format2_dir(
+            d, list(specs), ("abuseipdb",), intervals)
+        meta["epochs"] = [sp.epoch_label for sp in specs.values()]
+        (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False) + "\n")
+        _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
+        view = st.get_view("v4")
+        assert view is not None and view.format == 2
+        addr = ipaddress.ip_address("5.6.7.8")  # 只有 abuseipdb 是成员
+        skip = st.query_skip_names(addr)
+        assert skip == frozenset({"blocklist_de", "danmeuk_tor"})
+        st.mark_source_stale("blocklist_de")
+        skip = st.query_skip_names(addr)
+        assert "blocklist_de" not in skip
+        assert "danmeuk_tor" in skip
+        # 全成员地址:无可跳
+        assert st.query_skip_names(
+            ipaddress.ip_address("9.9.9.9")) == frozenset()
+        assert all(n in meta["names"] for n in skip)
+    finally:
+        st._timer_stop.set()
+        st._timer_wake.set()
+        th = st._timer_thread
+        if th is not None:
+            th.join(timeout=10)
+        st._timer_stop.clear()
+        st._timer_wake.clear()
+        st._views.clear()
+        with st._stale_lock:
+            st._stale.clear()
+        st._degraded.clear()
+        st._degrade_counts.clear()
