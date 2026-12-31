@@ -254,7 +254,8 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
                "git_head": _git_head(), "asof": asof,
                "epochs": epochs, "epochs_md5": epochs_md5,
                "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
-               "keys_n": keys_n, "miss_keys": 3 * (miss_keys // 3),
+               "keys_n": keys_n if only != "ip" else 0,
+               "miss_keys": 3 * (miss_keys // 3) if only != "ip" else 0,
                "only": only}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
     print(f"equiv dump: {len(records)} 样本 → {out}")
