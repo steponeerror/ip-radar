@@ -186,9 +186,18 @@ def main(argv=None) -> int:
     ps = sub.add_parser("synth", help="合成 N 源记录流并数合并后段轴点数(只打统计)")
     ps.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
     ps.add_argument("--family", default="v4", choices=["v4"])
-    ps.add_argument("--n-sources", type=int, default=1000)
+    def _bounded_int(lo: int):
+        def parse(v: str) -> int:
+            n = int(v)
+            if n < lo:
+                raise argparse.ArgumentTypeError(f"must be >= {lo}")
+            return n
+        return parse
+
+    ps.add_argument("--n-sources", type=_bounded_int(1), default=1000)
     ps.add_argument("--mode", default="copy", choices=["copy", "jitter"])
-    ps.add_argument("--jitter-hosts", type=int, default=256)
+    # jitter-hosts 允许 0(等价 copy),只禁负数
+    ps.add_argument("--jitter-hosts", type=_bounded_int(0), default=256)
     ps.add_argument("--seed", type=int, default=2221)
     ps.set_defaults(fn=cmd_synth)
 
