@@ -186,6 +186,25 @@ def test_bits_per_key_rejects_non_positive_or_non_finite():
                      "--bits-per-key", v])
 
 
+def test_bench_n_rounds_and_miss_ratio_reject_out_of_domain(capsys):
+    """#2269:bench 的 --n / --rounds 合法域为正整数,非正要被 argparse 拒掉退 2,
+    不 traceback;--miss-ratio 合法域已由 _ratio_float 钉住,一并复钉。
+    合法值经 argparse 照旧放行(用替身 fn 只取解析结果,不真跑 bench)。"""
+    import pytest
+    from unittest.mock import patch
+    for flag, bad in (("--n", "0"), ("--n", "-5"), ("--rounds", "0"),
+                      ("--rounds", "-1"), ("--miss-ratio", "1.5")):
+        with pytest.raises(SystemExit) as ei:
+            pk.main(["bench", "--table", "x", flag, bad])
+        assert ei.value.code == 2, f"{flag} {bad} 应由 argparse 拒掉退 2"
+        assert flag in capsys.readouterr().err, f"{flag} {bad} 报错应点名 {flag}"
+    with patch.object(pk, "cmd_bench", return_value=0) as fake:
+        pk.main(["bench", "--table", "x", "--n", "100",
+                 "--rounds", "1", "--miss-ratio", "0.5"])
+    args = fake.call_args[0][0]
+    assert (args.n, args.rounds, args.miss_ratio) == (100, 1, 0.5)
+
+
 def test_miss_ratio_rejects_out_of_open_unit_interval(capsys):
     """review-2256-r2 P3 结转:--miss-ratio 是比例,合法域 (0, 1) 开
     区间;0 / 1 / >1 都要被 argparse 拒掉退 2,不 traceback。
