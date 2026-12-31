@@ -13,6 +13,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 _SCRIPTS = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
     "bench_family_baseline", _SCRIPTS / "bench_family_baseline.py")
@@ -373,13 +375,16 @@ def test_run_today_arm_forces_segtable_off(tmp_path, monkeypatch):
 def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     reg, _ = _mk_run_reg()
     samples = _samples_doc(reg)
-    drops = []
+    events = []
     monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
     monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
     monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
                         lambda registry: ["/fake/a.mdb", "/fake/b.mdb"])
+    from ipdb._sources import _lmdb as _lmdb_mod
+    monkeypatch.setattr(_lmdb_mod, "close_read_envs",
+                        lambda: events.append("close") or 0)
     monkeypatch.setattr(fb.bqs, "_drop_page_cache",
-                        lambda paths: drops.append(list(paths)) or 2)
+                        lambda paths: events.append("drop") or 2)
     monkeypatch.setattr(fb.bqs, "_resident_stats",
                         lambda paths: {"resident_ratio": 0.1})
     io_counter = _Tick()
@@ -395,15 +400,39 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     assert rc == 0, out_s
     doc = json.loads(out.read_text())
     fam = doc["results"]["ipv4"]
-    # 每个样本查之前清一次:miss 5 + few 1 + many 1 = 7
+    # 每个样本查之前清一次:miss 5 + few 1 + many 1 = 7;且每次 drop 前先
+    # 解 env 映射(OCR-2240-1,否则 DONTNEED 逐不掉已映射热页)
+    drops = [i for i, e in enumerate(events) if e == "drop"]
     assert len(drops) == 7
-    assert all(p == ["/fake/a.mdb", "/fake/b.mdb"] for p in drops)
+    assert all(events[i - 1] == "close" for i in drops)
+    assert all(e in ("close", "drop") for e in events)
     ft_miss = fam["miss"]["first-touch"]
     assert ft_miss["majflt_mean"] == 2.0
     assert ft_miss["valid_ratio"] == 1.0
 
 
 # ── 9. 样本保鲜:纪元对不上退 2;带 --allow-epoch-drift 照跑 ──────
+
+def test_run_rejects_wrong_schema_and_unknown_family(tmp_path, monkeypatch):
+    """OCR-2240-2 / OCR-2240-3:--samples 指到 run 自己的 result JSON
+    (schema 不同但 epochs_md5 同名)和 --families 拼错族名,都不许静默
+    过去——前者裸 KeyError、后者落盘空 results 退 0。"""
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths", lambda registry: [])
+    samples["schema"] = fb.RUN_SCHEMA
+    with pytest.raises(SystemExit) as ei:
+        _run_cmd(tmp_path, monkeypatch, reg, samples,
+                 tiers="hot", out_name="badschema.json")
+    assert "schema" in str(ei.value)
+    samples["schema"] = fb.SCHEMA
+    with pytest.raises(SystemExit) as ei:
+        _run_cmd(tmp_path, monkeypatch, reg, samples,
+                 tiers="hot", extra=("--families", "ip4"),
+                 out_name="badfam.json")
+    assert "unknown family" in str(ei.value)
 
 def test_stale_samples_are_refused(tmp_path, monkeypatch):
     reg, _ = _mk_run_reg()

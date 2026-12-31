@@ -315,17 +315,27 @@ def _cold_tier(registry, keys: list[str], paths, *,
     保温再清,warm_first=True)。每个样本查之前 _drop_page_cache;
     每 25 个样本抽 1 个在清完之后量一次常驻比例(≤0.5 才算有效,
     口径照 bench_query_speed._cold_round_checks);前后各取一次
-    _io_snapshot,差值 = 这一查的主缺页和读字节。"""
+    _io_snapshot,差值 = 这一查的主缺页和读字节。
+
+    每次清页缓存前先 close_read_envs(OCR-2240-1,同
+    bench_query_speed._run_cold_round 的冷态口径):load_db 挂着的只读
+    LMDB env 一直 mmap 着,不先解映射 fadvise DONTNEED 逐不掉热页,
+    first-touch 会量成「热页零缺页」;关掉后下一次 lookup 走重开,开销
+    在 t0 之前。"""
+    from ipdb._sources import _lmdb as _l
     if warm_first:
         from ipdb import _warm
+        _l.close_read_envs()
         bqs._drop_page_cache(paths)
         _warm.warm_files(paths)
+        _l.close_read_envs()
         bqs._drop_page_cache(paths)
     wall: list[int] = []
     majflts: list[int] = []
     read_kib: list[float] = []
     ratios: list[float] = []
     for i, key in enumerate(keys):
+        _l.close_read_envs()
         bqs._drop_page_cache(paths)
         if i % 25 == 0:
             rs = bqs._resident_stats(paths)
@@ -373,6 +383,11 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
         registry = reg
 
     doc_in = json.loads(samples_path.read_text())
+    # OCR-2240-2:run 自己的 result JSON(bench-family-baseline-v1)也带
+    # epochs_md5,不校验 schema 指错文件会在 families 处炸裸 KeyError。
+    if doc_in.get("schema") != SCHEMA:
+        raise SystemExit(f"样本文件 schema={doc_in.get('schema')!r} 不是 "
+                         f"{SCHEMA!r},先用 sample 子命令重抽")
     epochs, epochs_md5 = be._epochs_fingerprint(registry)
     epoch_drift = doc_in.get("epochs_md5") != epochs_md5
     if epoch_drift and not allow_epoch_drift:
@@ -383,6 +398,13 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
     fam_all = doc_in["families"]
     if isinstance(families, str):
         families = [f.strip() for f in families.split(",") if f.strip()]
+    # OCR-2240-3:--families 只是过滤,拼错族名会被静默丢掉并落盘空
+    # results 退 0;跟 cmd_sample 同款直接报错。
+    if families:
+        unknown_f = [f for f in families if f not in fam_all]
+        if unknown_f:
+            raise SystemExit(f"unknown family {unknown_f} "
+                             f"(样本文件里有: {sorted(fam_all)})")
     fam_list = sorted(fam_all) if not families else \
         [f for f in sorted(fam_all) if f in families]
 
