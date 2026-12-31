@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import sys
 from pathlib import Path
 
@@ -28,8 +29,10 @@ class _Src:
         self.name = name
         self._hits = frozenset(hits)
         self._fail = frozenset(fail)
+        self.query_calls = 0
 
     def query(self, ip):
+        self.query_calls += 1
         if ip in self._fail:
             raise RuntimeError("boom")
         return [{"s": 1}] if ip in self._hits else None
@@ -515,3 +518,154 @@ def test_stale_samples_are_refused(tmp_path, monkeypatch):
                           out_name="stale2.json")
     assert rc == 0
     assert json.loads(out.read_text())["epoch_drift"] is True
+
+
+# ── 10. 键三族:未命中键规范且确定 ────────────────────────────────
+
+def test_gen_miss_keys_canonical_and_deterministic():
+    from ipdb import _keys
+    for kt, n in (("domain", 20), ("url", 20), ("hash", 20)):
+        r1 = fb.gen_miss_keys(random.Random(7), n, kt)
+        r2 = fb.gen_miss_keys(random.Random(7), n, kt)
+        assert r1 == r2  # 同种子逐键相同
+        for k in r1:
+            rec = _keys.recognize(k)
+            assert rec is not None and rec.value == k  # 规范写法
+            if kt == "domain":
+                assert k.endswith(".invalid")
+            elif kt == "url":
+                assert k.startswith("http://") and k.endswith(".html")
+            else:
+                assert k.startswith("sha256:") and len(k) == len("sha256:") + 64
+
+
+# ── 11. 键三族分类:只数带键源,不带键的源根本不被调 ─────────────
+
+def test_classify_key_counts_has_keys_sources_only():
+    class _KSrc:
+        def __init__(self, name, hits=()):
+            self.name = name
+            self.has_keys = True
+            self._hits = frozenset(hits)
+            self.calls = 0
+
+        def query_key(self, key):
+            self.calls += 1
+            return [{"x": 1}] if key in self._hits else []
+
+    a = _KSrc("ka", hits=["k1", "k2", "k3"])
+    b = _KSrc("kb", hits=["k1"])
+    c = _KSrc("kc")
+    plain = _Src("plain", hits=["k1"])   # has_keys 缺省 False
+    reg = _Reg([c, a, b, plain])
+    r1 = fb.classify_key(reg, "k1")
+    assert r1["n_all"] == 2 and r1["n_sparse"] == 2 and r1["n_dense"] == 0
+    assert r1["key"] == "k1"
+    r2 = fb.classify_key(reg, "k2")
+    assert r2["n_all"] == 1
+    r3 = fb.classify_key(reg, "k3")
+    assert r3["n_all"] == 1
+    r4 = fb.classify_key(reg, "kx")
+    assert r4["n_all"] == 0
+    assert a.calls == 4 and b.calls == 4 and c.calls == 4
+    assert plain.query_calls == 0  # 不带键的源不被调
+
+
+# ── 12. 缓存层档:清 → 保温 → 清,每样本只查一次 ─────────────────
+
+def test_cache_tier_warms_then_drops_and_queries_once(tmp_path, monkeypatch):
+    import ipdb._warm as warmmod
+    reg, _ = _mk_run_reg()
+    samples = _samples_doc(reg)
+    monkeypatch.setattr(fb, "_perf_ns", lambda: 0)
+    monkeypatch.setattr(fb, "_cpu_ns", lambda: 0)
+    monkeypatch.setattr(fb.bqs, "_active_data_mdb_paths",
+                        lambda registry: ["/fake/a.mdb"])
+    events = []
+    monkeypatch.setattr(fb.bqs, "_drop_page_cache",
+                        lambda paths: events.append(("drop", list(paths))))
+    monkeypatch.setattr(warmmod, "warm_files",
+                        lambda paths: events.append(("warm", list(paths))))
+    monkeypatch.setattr(fb.bqs, "_resident_stats",
+                        lambda paths: {"resident_ratio": 0.1})
+    monkeypatch.setattr(fb.bqs, "_io_snapshot",
+                        lambda: {"majflt": 0, "minflt": 0, "rchar": None,
+                                 "read_bytes": None})
+    lookups = []
+    orig_lookup = reg.lookup
+    monkeypatch.setattr(reg, "lookup", lambda k: lookups.append(k)
+                        or orig_lookup(k))
+    rc, out_s, out = _run_cmd(tmp_path, monkeypatch, reg, samples,
+                              tiers="cache", out_name="cache.json")
+    assert rc == 0, out_s
+    doc = json.loads(out.read_text())
+    # 保温三步(清 → 预读 → 清)在每个格开头各跑一次:3 格 = 3 组
+    assert [e[0] for e in events[:3]] == ["drop", "warm", "drop"]
+    warm_starts = [i for i, e in enumerate(events)
+                   if e[0] == "warm"]
+    assert warm_starts == [1, 9, 13]  # miss 5 + few 1 → 后两组起点
+    assert all(events[i - 1][0] == "drop" and events[i + 1][0] == "drop"
+               for i in warm_starts)  # 每组保温都是清 → 预读 → 清
+    # 之后每样本一次清 + 一次查:miss 5 + few 1 + many 1 = 7
+    assert len(events) == 3 * 3 + 7
+    assert len(lookups) == 7
+    assert doc["results"]["ipv4"]["miss"]["cache"]["n"] == 5
+
+
+# ── 13. report:行数、拆两份、分母两位小数、ipv6 无基线 ───────────
+
+def _tier_stats():
+    return {"n": 2, "p50_ms": 0.5, "p90_ms": 0.9, "p99_ms": 1.0,
+            "max_ms": 1.0, "mean_ms": 0.6, "cpu_p50_ms": 0.4}
+
+
+def _result_doc(fams, tiers=None):
+    tiers = list(tiers or fb.TIER_ORDER)
+    return {"schema": fb.RUN_SCHEMA, "results": {
+        fam: {cell: {tier: dict(_tier_stats()) for tier in tiers}
+              for cell in fb.CELL_ORDER} for fam in fams}}
+
+
+def test_report_rows_denominators_and_split_files(tmp_path):
+    a = tmp_path / "a.json"
+    # ipv6 只跑了 hot:cache / first-touch 两档照列,值写 —
+    a.write_text(json.dumps(_result_doc(["ipv4", "ipv6"], tiers=["hot"])))
+    b = tmp_path / "b.json"
+    b.write_text(json.dumps(_result_doc(["domain", "url", "hash"])))
+    md = tmp_path / "r.md"
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = fb.cmd_report([str(a), str(b)], md=str(md))
+    assert rc == 0
+    assert "report rows=45 md=" in buf.getvalue()  # 5 族 × 3 格 × 3 档
+    text = md.read_text()
+    rows = [l for l in text.splitlines()
+            if l.startswith("| ") and "---" not in l
+            and not l.startswith("| 族 |")]
+    assert len(rows) == 45
+    # 没跑的档也列,值写 —
+    assert any("| ipv6 | miss | first-touch | — | — | — | — |" in r
+               for r in rows)
+    # 分母:ipv4 = 248 → 2.48 / 8.27(手算);hash 257 带「暂定」
+    assert any("| ipv4 |" in r and "| 248|2.48|8.27 |" in r for r in rows)
+    assert any("| hash |" in r and "257(暂定)" in r for r in rows)
+    assert any("| ipv6 |" in r and "无基线" in r for r in rows)
+    # 拆两份、同族后覆盖先:再来一份新的 ipv4(p50=9.5),行数不变且用新值
+    c = tmp_path / "c.json"
+    doc_c = _result_doc(["ipv4"])
+    for cell in fb.CELL_ORDER:
+        for tier in fb.TIER_ORDER:
+            doc_c["results"]["ipv4"][cell][tier]["p50_ms"] = 9.5
+    c.write_text(json.dumps(doc_c))
+    md2 = tmp_path / "r2.md"
+    buf2 = io.StringIO()
+    with contextlib.redirect_stdout(buf2):
+        rc = fb.cmd_report([str(a), str(b), str(c)], md=str(md2))
+    assert rc == 0
+    assert "report rows=45" in buf2.getvalue()
+    assert "note ipv4" in buf2.getvalue()  # 同族后覆盖先的 note 行
+    text2 = md2.read_text()
+    assert any("| ipv4 |" in r and "| 9.50 |" in r for r in
+               text2.splitlines())
+    assert not any("| ipv4 |" in r and "| 0.50 |" in r for r in
+                   text2.splitlines())
