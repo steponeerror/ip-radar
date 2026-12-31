@@ -1,4 +1,5 @@
-"""UpdateManager 关停面:cancel_all / wait_idle / 自登记(卡 4 U3,#2055)。
+"""UpdateManager 关停面:cancel_all / wait_idle / 自登记(卡 4 U3,#2055);
+#2287 起登记的停止/等待动作 = _shutdown/_join(确定性收尾,worker 真退出)。
 
 只走公有入口(cancel / snapshot / wait_snapshot / wait_for_state /
 register_terminal_hook)与 ipdb._background 的公有名单;不 patch 私有名字、
@@ -121,3 +122,34 @@ def test_terminal_hook_exception_does_not_stop_cancel_all():
     assert states[ta.id] == "cancelled"
     assert states[tb.id] == "cancelled"
     assert states[tc.id] == "cancelled"
+
+
+def test_shutdown_joins_idle_workers_and_no_respawn():
+    """#2287:登记路径收尾(先停调度源 → 置停止事件 → join)后,worker
+    全部退出;关停后再入队,任务留在队列且没有任何线程被重新拉起
+    (worker 只在 __init__ 起,仓内唯一创建点)。"""
+    srcs = [GateSource("a"), GateSource("b")]
+    mgr, _ = _make_manager(srcs)
+    ta = mgr.enqueue_one("a")
+    assert mgr.wait_for_state(ta.id, ("downloading",), timeout=5) == "downloading"
+    assert _background.stop_all_and_wait(10) == []
+    assert all(not t.is_alive() for t in mgr._workers)
+    tb = mgr.enqueue_one("b")
+    assert all(not t.is_alive() for t in mgr._workers)
+    assert _states(mgr)[tb.id] == "queued"
+
+
+def test_deaf_source_join_times_out_then_exits_after_release():
+    """#2287:真停不下(不听取消的源)仍按登记处契约在收尾预算内回
+    unfinished(「后台线程没在 10 秒内停下」照红,不放宽);放行后再次
+    收尾即全退——停止动作幂等(_stop_event 已置),等待动作可重入。"""
+    src = GateSource("a", listen_cancel=False)
+    mgr, _ = _make_manager([src], concurrency=1)
+    ta = mgr.enqueue_one("a")
+    assert mgr.wait_for_state(ta.id, ("downloading",), timeout=5) == "downloading"
+    unfinished = _background.stop_all_and_wait(0.5)
+    assert unfinished and all(n.startswith("update-manager")
+                              for n in unfinished), unfinished
+    src.release.set()
+    assert _background.stop_all_and_wait(5) == []
+    assert all(not t.is_alive() for t in mgr._workers)

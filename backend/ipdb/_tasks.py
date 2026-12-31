@@ -508,17 +508,27 @@ class UpdateManager:
         # 不唤醒:前者各自在锁段外通知,后者由紧随的 _settle 尾部通知)。
         self._lifecycle_cv = threading.Condition()
 
-        for _ in range(concurrency):
-            threading.Thread(target=self._worker, daemon=True).start()
+        # worker 只在本 __init__ 起(仓内唯一创建点,无任何重新拉起路径):
+        # 留住线程对象,#2287 关停时可确定性 join 到「全部退出」。
+        self._workers = [threading.Thread(target=self._worker, daemon=True)
+                         for _ in range(concurrency)]
+        # #2287:置位 = 关停信号。只在登记的停止动作里置一次,调度面
+        # (pause/resume/_go)永不碰它,不存在「等待中被重新拉起」。
+        self._stop_event = threading.Event()
+        for t in self._workers:
+            t.start()
         # 卡 4 / ADR 0032:自登记进后台登记处(worker 起之后)。名字带序号
         # (unique_name):测试里自建的 manager 很多,同名会互相顶掉。
-        # 不注销自己——worker 永远活着(没有退出路径);测试侧由 conftest
-        # 收尾夹具注销本测新增的名字。合入前关停路径不取消本 manager 手上
-        # 的活,worker 在写盘途中被硬杀;现在由 lifespan 经登记处在关停时
-        # 调 cancel_all / wait_idle(对比与细节见 cancel_all docstring;登记处
-        # 对它「等」的是任务闲下来,不是线程退出——所有者 2026-12-26 Q16)。
+        # 不注销自己——worker 线程对象留着,#2287 关停时可确定性 join。
+        # 登记的停止动作 = _shutdown(先 cancel_all 停调度源,再置 _stop_event
+        # 让 worker 退出);等待动作 = _join(等线程真退出)。旧口径「登记处
+        # 等的是任务闲下来,不是线程退出」(所有者 2026-12-26 Q16)被本票
+        # 取代:CI 2 核高载下 wait_idle 返回后线程仍未停,conftest 10 秒
+        # 判定红(#2287)。合入前关停路径不取消本 manager 手上的活,worker
+        # 在写盘途中被硬杀;现在由 lifespan 经登记处在关停时走
+        # _shutdown → _join(先后顺序见 _background.stop_all_and_wait)。
         _background.register(_background.unique_name("update-manager"),
-                             self.cancel_all, self.wait_idle)
+                             self._shutdown, self._join)
 
     # --- public ---
     def enqueue_one(self, name: str) -> Task:
@@ -691,12 +701,13 @@ class UpdateManager:
 
         合入前关停路径不取消本 manager 手上的活,worker 线程在进程退出时
         被硬杀,可能还在写原始文件、rebuild-log.ndjson 和 LMDB;现在由
-        lifespan 经登记处在关停时调本方法与 wait_idle(__init__ 登记处
-        注释指向这里)。排队中的会被出队并写成 cancelled;在飞的只拿取消信号,状态由
+        lifespan 经登记处在关停时调本方法(作 _shutdown 的调度源半边,
+        __init__ 登记处注释指向这里)。排队中的会被出队并写成 cancelled;在飞的只拿取消信号,状态由
         _run_task 收口时写。每条各自 try/except 记日志,一条的钩子抛异常
         不挡后面的。回「调过且没抛异常」的条数。不开新锁、不碰 _queue_cv、
-        不碰 _dispatched、不碰 worker(worker 没有退出路径,所有者
-        2026-12-26 Q16:登记处对它等的是任务闲下来,见 wait_idle)。
+        不碰 _dispatched、不碰 worker(worker 的退出与 join 走
+        _stop_event/_join,#2287;Q16 的 wait_idle 口径被 #2287 取代,
+        本方法现在是登记停止动作 _shutdown 的调度源半边)。
         """
         ids = [t["id"] for t in self.snapshot()["tasks"]
                if t["state"] in TASK_STATES_IN_FLIGHT]
@@ -730,6 +741,35 @@ class UpdateManager:
                 return True
             if remaining <= 0:
                 return False
+
+    def _shutdown(self) -> None:
+        """登记的停止动作(#2287):确定性收尾的前半段。
+
+        顺序 = 先停调度源(cancel_all,在飞任务拿取消信号、排队中出队),
+        再置 _stop_event 让全部 worker 从 _queue_cv 等待里退出。幂等:重复
+        调用安全(cancel_all 对已终态任务不再有 ID,_stop_event.set 幂等)。
+        本方法不 join——join 是登记的等待动作 _join,登记处先全量 stop 再
+        逐个 wait,两段之间没有别的停止源插进来。
+        """
+        self.cancel_all()
+        self._stop_event.set()
+        with self._queue_cv:
+            self._queue_cv.notify_all()
+
+    def _join(self, timeout: float) -> bool:
+        """登记的等待动作(#2287):等全部 worker 线程退出。
+
+        与 Q16 旧口径(wait_idle 等任务闲下来)不同:这里等线程对象真
+        消失,conftest 的「10 秒内停下」判定拿到的就是线程事实。超时未
+        全退按登记处契约回 False(真停不下仍然要红,不放宽);逐线程
+        均分预算用 _background.join_thread。worker 源于 __init__ 的
+        self._workers,无重新拉起路径,join 完成即不再有线程。
+        """
+        deadline = time.monotonic() + timeout
+        for t in self._workers:
+            if not _background.join_thread(t, max(0.0, deadline - time.monotonic())):
+                return False
+        return True
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -1155,12 +1195,17 @@ class UpdateManager:
         return statistics.median(costs)
 
     def _worker(self):
-        while True:
+        # #2287:循环顶看 _stop_event;等待谓词里置位即返回。无 _stop_event
+        # 时与旧 while True 行为一致——_stop_event 只在登记的停止动作
+        # (_shutdown)里置,调度面(pause/resume/_go)永不碰它。
+        while not self._stop_event.is_set():
             with self._queue_cv:
                 # ops 轮在飞 = 全局停摆(P2 裁①闸二:轮次与源更新串行);车道
                 # 释放(finish_ops_round)的 notify_all 在此唤醒。
                 while (not self._go.is_set()) or (not self._queue) \
                         or (self._ops_active is not None):
+                    if self._stop_event.is_set():
+                        return
                     self._queue_cv.wait()
                 # Scan the queue for ADMISSIBLE tasks instead of only peeking
                 # queue[0]. A throttled (valve-blocked) task at the head must
