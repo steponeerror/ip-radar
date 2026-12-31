@@ -117,7 +117,7 @@ MANIFEST = {
     "bench_lmdb.py": {"cat": "tool", "use": "LMDB 基准", "callers": ["scripts"], "tests": ["test_bench_lmdb_gate.py"]},
     "bench_lookup_gate.py": {"cat": "tool", "use": "查询基准门", "callers": ["scripts"], "tests": "无归属测试:由 bench 家族与月度评估链使用兜底"},
     "bench_query_speed.py": {"cat": "tool", "use": "查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)", "callers": ["scripts", "doc"], "tests": ["test_bench_query_speed.py", "test_bench_query_speed_ext.py"]},
-    "bench_equiv.py": {"cat": "tool", "use": "固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键)", "callers": ["scripts"], "tests": ["test_bench_equiv.py"]},
+    "bench_equiv.py": {"cat": "tool", "use": "固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键;#2278 起哈希三层两臂比对 hashret-samples/hashret-equiv/hashret-mutate/hashret-desource)", "callers": ["scripts"], "tests": ["test_bench_equiv.py"]},
     "bench_family_baseline.py": {"cat": "tool", "use": "五族基线量具(#2220,只量不改;sample 三格样本 / run 三档计时 / report 对照验收线)", "callers": ["scripts", "doc"], "tests": ["test_bench_family_baseline.py"]},
     "bench_flat_reader.py": {"cat": "tool", "use": "扁平读三模式测速(#2195 N2 服务器段;lmdb / flat-cold / flat-resident)", "callers": ["零活引用"], "tests": "无归属测试:主会话放行后服务器段手动跑,无仓内调用方"},
     "bench_resulttable_sort.mts": {"cat": "tool", "use": "ResultTable 排序基准(vitest)", "callers": ["frontend", "scripts"], "tests": "无归属测试:基准脚本,前端测试面引用"},
