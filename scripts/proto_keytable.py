@@ -421,7 +421,7 @@ class KeyTable:
         return self._pages
 
     def _locate(self, idx_d: np.ndarray, name: str, idx_r: np.ndarray,
-                n: int, digest: int) -> int | None:
+                digest: int) -> int | None:
         """定位游程起始页:先取「最后一个摘要 <= digest」的索引项
         (side="right" - 1);若该页首摘要 == digest,游程可能从前一页
         中段开始(索引项记的是页首记录摘要),回探上一页末条记录,
@@ -459,8 +459,7 @@ class KeyTable:
     def sources(self, digest: int) -> tuple[int, ...]:
         if digest not in self.kbloom:
             return ()
-        j = self._locate(self._sparse_d, "keys.bin", self._sparse_r,
-                         self.n_keys, digest)
+        j = self._locate(self._sparse_d, "keys.bin", self._sparse_r, digest)
         first: int | None = None
         while j is not None and j < len(self._sparse_d):
             _, arr = self._read_page("keys.bin", self._sparse_r,
@@ -479,8 +478,7 @@ class KeyTable:
             return ()
         out = [first]
         if self.n_extra and digest in self.ebloom:
-            je = self._locate(self._eidx_d, "extra.bin", self._eidx_r,
-                              self.n_extra, digest)
+            je = self._locate(self._eidx_d, "extra.bin", self._eidx_r, digest)
             while je is not None and je < len(self._eidx_d):
                 start_e, arr_e = self._read_page("extra.bin", self._eidx_r,
                                                  self.n_extra, je)
