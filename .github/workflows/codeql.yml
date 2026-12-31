@@ -1,0 +1,53 @@
+# CodeQL 静态扫描(工单 #2263;背景 Strix CI 专题裁决 2026-12-31 Q8)。
+# 不持任何门(所有者 2026-12-31 裁决 Q8;结果只进 Code scanning):
+# analyze 步 continue-on-error,本工作流不进分支保护必需检查,红绿不挡合并。
+# 为什么单独一张工作流:不占 ci.yml 的 backend job 35 分钟帽(票 #2232),
+# 与每周依赖体检(audit.yml)同一纪律——「报告并开票,不挡合并」。
+# 触发:每周一 04:10 UTC 定期 + 手动 + 改到被扫代码的 PR(python / javascript-typescript;
+# frontend 与 ops 实际以 .ts 为主,故用 javascript-typescript 而非纯 javascript)。
+# Python 是解释型,init 后无需 autobuild 编译步,直接 analyze。
+name: CodeQL (weekly, non-gating)
+
+on:
+  schedule:
+    - cron: "10 4 * * 1" # 每周一 04:10 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "backend/**/*.py"
+      - "frontend/**"
+      - "ops/**"
+      - ".github/workflows/codeql.yml"
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: codeql
+  cancel-in-progress: false
+
+jobs:
+  codeql:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25 # 扫描通常十几分钟;默认 6 小时的挂死太贵
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ["python", "javascript-typescript"]
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # 只读扫描,检出不需要留令牌,零成本关掉(同 audit.yml 的做法)
+          persist-credentials: false
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+
+      - uses: github/codeql-action/analyze@v3
+        continue-on-error: true # 不持门:扫描失败或告警都不挡合并(裁决 2026-12-31 Q8)
+        with:
+          category: "/language:${{ matrix.language }}"
