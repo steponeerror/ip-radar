@@ -331,10 +331,11 @@ def _records(path):
 
 def test_dump_keys_only_has_no_ip_rows_and_follows_keys_n(monkeypatch,
                                                           tmp_path):
-    rc, out, text, _cap = _run_dump(
+    rc, out, text, cap = _run_dump(
         monkeypatch, tmp_path, only="keys", keys_n=300,
         key_result=_key_result(100))
     assert rc == 0
+    assert cap["per_type"] == 100  # keys_n // 3,不是 n × 10% 的旧口径
     recs = _records(out)
     types = {r["type"] for r in recs}
     assert types == {"domain", "url", "hash"}
