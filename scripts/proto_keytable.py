@@ -38,6 +38,7 @@ eidx → extra.bin 取其余来源号;``verify`` / ``bench`` 子命令做四项
 from __future__ import annotations
 
 import argparse
+import array
 import hashlib
 import json
 import mmap
@@ -73,14 +74,153 @@ _IDX_DTYPE = np.dtype([("d", ">u8"), ("r", ">u4")])
 # 新键库上线时在此补一行,事实包里列「源名 → 族」让所有者能核。
 _FAMILY_BY_SOURCE = {
     "netapi_domains.jsonl": "域名",
+    "retention": "哈希",
 }
+
+# 留档虚拟源名(设计稿 D2,#2261):留档摘要合成一路源参与归并,不按源切——
+# 读侧只要「留档里有没有」,具体哪些源由 _hashretention.lookup_all 给全。
+RETENTION_SOURCE = "retention"
+_RETENTION_ANCHOR_FMT = "<qq"   # 头锚同 _strkeys_negidx._HEADER_FMT:(mtime_ns, size)
+
+
+def _retention_side_path(sidecar_dir: Path, epoch: int) -> Path:
+    return sidecar_dir / f"hash-retention.{epoch}.retidx.u64"
+
+
+def load_retention_sidecar(root: Path, sidecar_dir: Path) -> Path | None:
+    """现役纪元的留档边车路径;头锚比对沿用 _strkeys_negidx.load 的口径
+    (设计稿 D2):不等 → None,当没有边车。"""
+    from ipdb._sources import _lmdb
+    root = Path(root)
+    base = root / "index.lmdb"
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None
+    p = _retention_side_path(Path(sidecar_dir), epoch)
+    try:
+        st = (_lmdb.env_dir(base, epoch) / "data.mdb").stat()
+    except OSError:
+        return None
+    anchor = struct.pack(_RETENTION_ANCHOR_FMT, st.st_mtime_ns, st.st_size)
+    try:
+        if p.stat().st_size < 16:
+            return None
+        with open(p, "rb") as f:
+            if f.read(16) != anchor:   # 只读头 16 字节,别整文件进内存
+                return None
+    except OSError:
+        return None
+    return p
+
+
+def ensure_retention_sidecar(root: Path,
+                             sidecar_dir: Path) -> tuple[Path | None,
+                                                          int | None, float]:
+    """留档摘要边车(H1,#2261,设计稿 D1/D2):只读扫留档统计表,把每个
+    (算法号, 摘要字节) 还原成规范写法后走 ``_strkeys._digest`` 前 8 字节,
+    攒进 array('Q') 再 np.unique(统计表按 (算法号, 摘要字节) 排、不按摘要
+    整数排,所以要先攒后排)。文件与现役边车同摘要空间:16 字节头
+    ``<qq`` = 留档 data.mdb 的 (st_mtime_ns, st_size),其后升序去重裸字节;
+    旧纪元只删严格同名。留档根目录或 .ptr 缺 → (None, None, 0.0),表照建。
+    只读打开用 lock=False(扫描不走读者登记,统计表只读不写)。撕页与读
+    多久无关:lock=False 下写者原地提交可能复用读者还在读的页,所以扫完
+    关环境后复核 data.mdb 的头锚,锚变了就抛错让 build 重跑(见
+    _hashretention._index.open_env_read docstring 的撕页警告)。"""
+    import lmdb
+    from ipdb import _keys, _strkeys
+    from ipdb._sources import _lmdb
+    from ipdb._hashretention import _layout as _ret_layout
+    t0 = time.monotonic()
+    root = Path(root)
+    base = root / "index.lmdb"
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None, None, 0.0
+    epoch_dir = _lmdb.env_dir(base, epoch)
+    try:
+        st = (epoch_dir / "data.mdb").stat()
+    except OSError:
+        return None, None, 0.0
+    anchor = struct.pack(_RETENTION_ANCHOR_FMT, st.st_mtime_ns, st.st_size)
+    p = _retention_side_path(sidecar_dir, epoch)
+    # 复用:头锚相等即当新鲜(load_retention_sidecar 同口径)
+    try:
+        if p.stat().st_size >= 16:
+            with open(p, "rb") as f:
+                fresh = f.read(16) == anchor   # 只读头 16 字节
+        else:
+            fresh = False
+    except OSError:
+        fresh = False
+    if fresh:
+        return p, epoch, time.monotonic() - t0
+    env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
+                    readonly=True, lock=False, readahead=False)
+    try:
+        with env.begin() as txn:
+            arr = array.array("Q")
+            try:
+                # 命名 DB 的句柄要在只读事务里开(open_db 不带 txn 会内部开写事务,
+                # 只读环境直接 Permission denied);create=False 且库里没有这个
+                # 命名表时是 lmdb.NotFoundError(2027-01-01 实测;镜像上那次
+                # ReadonlyError 是缺省 create=True 在只读环境的表现)——只认
+                # NotFoundError 才回落未命名主库(.eval-prod-data 12-28 快照的
+                # 纪元数据就长在主库里,34 条断言,2027-01-01 实测);别的
+                # lmdb.Error(坏库 / 撕页)向上抛,不许静默回落
+                sdb = env.open_db(b"stats", txn=txn, create=False)
+            except lmdb.NotFoundError:
+                sdb = None
+            for key, _ in txn.cursor(db=sdb):
+                # 键尾 2 字节是源号,留档边车丢源号(D2,多源重复只留一条)
+                canonical = _keys.normalize_hash(
+                    _ret_layout.decode_hash_key(key)[0])
+                if canonical is None:
+                    raise ValueError(
+                        f"hash-retention: key bytes not a canonical hash: "
+                        f"{key!r}")
+                arr.append(int.from_bytes(_strkeys._digest(canonical)[:8],
+                                          "big"))
+        # 回落扫到空 = 不知道有没有留档,不当「已覆盖 0 条」:走今天的
+        # 无留档路径(covered=false),别落一个只有头锚的空边车
+        if sdb is None and not len(arr):
+            return None, None, time.monotonic() - t0
+    finally:
+        env.close()
+    # 扫后复核头锚:lock=False 下写者可能在扫描期间原地提交(撕页,
+    # 与读多久无关),锚变了这份快照不可信
+    try:
+        st2 = (epoch_dir / "data.mdb").stat()
+    except OSError:
+        st2 = None
+    if st2 is None or (st2.st_mtime_ns, st2.st_size) != (st.st_mtime_ns,
+                                                         st.st_size):
+        raise RuntimeError("hash-retention: data.mdb 在扫描期间被改写,"
+                           "请重跑 build")
+    uniq = np.unique(np.frombuffer(arr, dtype=np.uint64))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.parent / f"{p.name}.new.{os.getpid()}"
+    with open(tmp, "wb") as f:
+        f.write(anchor)
+        f.write(uniq.astype("<u8").tobytes())
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, p)
+    # 删旧纪元边车:只删严格同名(_strkeys_negidx.build 同法)
+    for e in range(epoch):
+        _retention_side_path(sidecar_dir, e).unlink(missing_ok=True)
+    return p, epoch, time.monotonic() - t0
 
 
 def _sidecar_source_name(p: Path) -> str | None:
     """边车文件名 → 源名:``<源名>.strkeys.lmdb.negidx.<纪元>.u64``
     (``_strkeys_negidx.side_path`` 的落盘形态);不匹配回 None。"""
     m = re.match(r"^(.*)\.strkeys\.lmdb\.negidx\.\d+\.u64$", p.name)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    # 留档边车(H1,#2261):固定虚拟源名
+    if re.match(r"^hash-retention\.\d+\.retidx\.u64$", p.name):
+        return RETENTION_SOURCE
+    return None
 
 
 def _family_of(name: str) -> str:
@@ -239,6 +379,12 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
     只存 k / nbits,bits_per_key 建完复原不了)。"""
     arrays = [load_sidecar(p) for p in sidecars]
     cursors = [0] * len(arrays)
+    # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention
+    # 源 → retention 只进布隆不写表;整段全是 retention 才写 keys.bin,
+    # 源号 = retention 下标(这些是孤儿,现役键库都不含)
+    r_idx = (names.index(RETENTION_SOURCE)
+             if RETENTION_SOURCE in names else None)
+    n_orphan = 0
     out_dir.mkdir(parents=True, exist_ok=True)
     kb_buf: list[bytes] = []
     eb_buf: list[bytes] = []
@@ -261,11 +407,15 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
                 if c >= len(arr) or arr[c] != digest:
                     continue
                 end = int(np.searchsorted(arr[c:], digest, side="right")) + c
-                if s != first:
+                if s != first and s != r_idx:
+                    # retention 不进例外表:例外是「现役源之间谁漏了」的修正,
+                    # 留档不是现役源,写成例外会让读侧把留档命中当现役冲突
                     eb_buf.append(struct.pack(RECORD_FMT, digest, s))
                     extra_by_source[s] += 1
                     n_extra += 1
                 cursors[s] = end
+            if first == r_idx:
+                n_orphan += 1
             if len(kb_buf) >= 65536:
                 _flush(kb_buf, kf)
             if len(eb_buf) >= 65536:
@@ -288,6 +438,7 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
                         out_dir / "extra.bin")
     return {"n_keys": n_keys, "n_extra": n_extra,
             "n_extra_digests": n_extra_digests,
+            "n_orphan": n_orphan,
             "n_by_source": [int(a.size) for a in arrays],
             "extra_by_source": extra_by_source,
             "kbloom": {"bits_per_key": bits_per_key,
@@ -331,13 +482,31 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
     if not sources:
         raise RuntimeError(f"{data_dir}: 没有键库(*.strkeys.lmdb)")
     names = [s.name for s in sources]
+    if RETENTION_SOURCE in names:
+        raise RuntimeError(f"proto-keytable: 键库源名 {RETENTION_SOURCE!r} "
+                           "与留档虚拟源撞车,请重命名该键库")
     sidecars, epochs, sidecar_seconds = ensure_sidecars(
         sources, out_dir / "negidx")
+    # 留档边车一路(H1,#2261,设计稿 D1/D2):root 缺 / .ptr 缺 /
+    # data.mdb 不可读时回 (None, None, 0.0),表照建(covered=false);
+    # 这里不接进 ensure_sidecars 是因为 meta.retention 要单记留档自己的
+    # 秒数,而 ensure_sidecars 的三返回值契约(T15 已冻)装不下它
+    retention_root = data_dir / "hash-retention"
+    ret_path, ret_epoch, ret_seconds = ensure_retention_sidecar(
+        retention_root, out_dir / "negidx")
+    ret_info = {"covered": ret_path is not None, "epoch": ret_epoch,
+                "n_orphan": 0, "sidecar_seconds": round(ret_seconds, 3)}
+    if ret_path is not None:
+        names.append(RETENTION_SOURCE)
+        sidecars.append(ret_path)
+        epochs.append(ret_epoch)
+        sidecar_seconds += ret_seconds
     t0 = time.monotonic()
     stats = merge_sidecars(sidecars, names, out_dir, bits_per_key)
     seconds = time.monotonic() - t0
     digest = content_digest(out_dir)
     sidecar_bytes = sum(p.stat().st_size for p in sidecars)
+    ret_info["n_orphan"] = stats["n_orphan"]
     from ipdb import _strkeys
     meta = {
         "format": KEYS_FORMAT,
@@ -356,12 +525,14 @@ def build_table(data_dir: Path, out_dir: Path, limit_sources: int | None = None,
         "sidecar_bytes": sidecar_bytes,
         "sidecar_seconds": round(sidecar_seconds, 3),
         "build_seconds": round(seconds, 3),
+        "retention": ret_info,
         "content_digest": digest,
     }
     (out_dir / "meta.json").write_text(
         json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
     stats.update({"sources": len(sources), "seconds": seconds,
                   "peak_rss_mb": _peak_rss_mb(), "content_digest": digest,
+                  "retention": ret_info,
                   "kbloom_mb": (out_dir / "kbloom.bin").stat().st_size / 1e6})
     return stats
 
@@ -583,9 +754,14 @@ def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
                 problems.append(f"sidecar {p.stem}: 不在 meta.names")
                 continue
             src = meta["names"].index(name)
+            is_ret = name == RETENTION_SOURCE
             for d in load_sidecar(p).astype(np.uint64).tolist():
                 checked += 1
-                if src not in kt.sources(int(d)):
+                hit = kt.sources(int(d))
+                # 留档边车不含源号,对拍只看「在不在表」(D2):
+                # 现役源才验首源号与例外表
+                missed = (not hit) if is_ret else (src not in hit)
+                if missed:
                     miss += 1
                     if miss <= 3:
                         problems.append(f"miss: {name}[{src}] 摘要 {d:x} 不在表"
@@ -724,6 +900,10 @@ def cmd_build(args) -> None:
           f"n_extra_digests={stats['n_extra_digests']} "
           f"kbloom_mb={stats['kbloom_mb']:.1f} seconds={stats['seconds']:.1f} "
           f"peak_rss_mb={stats['peak_rss_mb']:.0f} "
+          f"retention covered={str(stats['retention']['covered']).lower()} "
+          f"epoch={stats['retention']['epoch']} "
+          f"n_orphan={stats['retention']['n_orphan']} "
+          f"sidecar_s={stats['retention']['sidecar_seconds']} "
           f"content_digest={stats['content_digest'][:12]}")
 
 

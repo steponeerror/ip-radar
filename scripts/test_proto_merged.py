@@ -4,6 +4,7 @@
 """
 import importlib.util
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -868,3 +869,281 @@ def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
         "build", "--buckets", str(bdir), "--out", str(out),
         "--bucket-bits", "2", "--dense-names", ""])
     assert rc == 0
+
+# ── 9. 读侧:locate / members + verify + equiv(T11)─────────────────
+
+def _make_read_side_table(tmp_path, seed=4, n_records=800):
+    """约 2,500 段的小表(地址 < 2^20,bits=2;两个密集源、三个稀疏源)。"""
+    rng = np.random.default_rng(seed)
+    sources = [
+        _src("dense_a", [(3, 2**32 - 1)]),
+        _src("dense_b", [(7, 2**32 - 1)]),
+    ]
+    for name in ("s0", "s1", "s2"):
+        st = np.sort(rng.integers(0, 2**20, size=n_records).astype(np.uint32))
+        en = np.minimum(st + rng.integers(1, 50, size=n_records).astype(np.uint32),
+                        2**20 - 1)
+        sources.append(_src(name, list(zip(st.tolist(), en.tolist()))))
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "tbl"
+    proto_merged.build_table(bdir, out, {"dense_a", "dense_b"}, n_buckets_bits=2)
+    return bdir, out, sources
+
+
+def _read_addrs(seed=1):
+    r = random.Random(seed)
+    return list(range(0, 2**20, 97)) + [r.randrange(0, 2**20) for _ in range(500)]
+
+
+def test_locate_equals_bisect_over_whole_axis_and_reads_one_page(tmp_path):
+    import bisect
+
+    _bdir, out, _sources = _make_read_side_table(tmp_path)
+    mt = proto_merged.MergedTable(out)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    try:
+        assert mt.locate(1) is None  # 首段(起点 3)之前
+        try:
+            mt.locate(-1)
+            raise AssertionError("negative address must raise")
+        except ValueError:
+            pass
+        assert mt.axis_pages_read == 0  # 首段之前不碰段轴,不计页
+        for a in _read_addrs():
+            before = mt.axis_pages_read
+            exp = bisect.bisect_right(starts, a) - 1
+            got = mt.locate(a)
+            assert got == (None if exp < 0 else exp)
+            if got is not None:
+                assert mt.axis_pages_read == before + 1  # 恒读一页
+            else:
+                assert mt.axis_pages_read == before
+    finally:
+        mt.close()
+
+
+def test_members_equals_brute_force_including_bloom_false_positive_path(tmp_path):
+    import bisect
+
+    _bdir, out, sources = _make_read_side_table(tmp_path)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    # 暴力:逐条记录 bisect 算 lo..hi 收集来源号
+    covered: dict[int, set[int]] = {}
+    names = [s.name for s in sources]
+    for si, s in enumerate(sources):
+        for st, en in zip(s.st.tolist(), s.en.tolist()):
+            lo = bisect.bisect_right(starts, st) - 1
+            hi = bisect.bisect_right(starts, en) - 1
+            for seg in range(lo, hi + 1):
+                covered.setdefault(seg, set()).add(si)
+    sample = _read_addrs()[::4][:300]
+    mt = proto_merged.MergedTable(out)
+    try:
+        got = {a: set(mt.members(a)) for a in sample}
+    finally:
+        mt.close()
+    for a in sample:
+        seg = bisect.bisect_right(starts, a) - 1
+        assert got[a] == covered.get(seg, set())
+    # 假阳性路径:把 sbloom.bin 换成「所有段号都在里面」的布隆(位数不变),
+    # 结果必须不变——tseg 二次确认拦住假阳性,不许多回成员
+    from ipdb import _bloom
+
+    old = _bloom.Bloom.from_bytes((out / "sbloom.bin").read_bytes())
+    full = _bloom.Bloom(bytearray(len(old.bits)), old.k, old.nbits)
+    for seg in np.fromfile(out / "tseg.u32", dtype="<u4").tolist():
+        full.add(seg)
+    (out / "sbloom.bin").write_bytes(full.to_bytes())
+    mt2 = proto_merged.MergedTable(out)
+    try:
+        for a in sample:
+            assert set(mt2.members(a)) == got[a]
+    finally:
+        mt2.close()
+
+
+def test_verify_passes_then_catches_corruption(tmp_path, capsys):
+    _bdir, out, _sources = _make_read_side_table(tmp_path)
+    rc = proto_merged.main([
+        "verify", "--table", str(out), "--buckets", str(_bdir),
+        "--sample", "100000", "--seed", "2221"])
+    assert rc == 0
+    assert "verify ok" in capsys.readouterr().out
+    # 改 members.u16 一个字节 → 摘要先红(stderr 含 digest)
+    data = bytearray((out / "members.u16").read_bytes())
+    data[0] ^= 0xFF
+    (out / "members.u16").write_bytes(bytes(data))
+    capsys.readouterr()
+    rc = proto_merged.main([
+        "verify", "--table", str(out), "--buckets", str(_bdir),
+        "--sample", "100000", "--seed", "2221"])
+    assert rc == 1
+    assert "digest" in capsys.readouterr().err
+    # 绕过摘要:digest 改成重算值 → 仍退 1,报 seg_mismatch 与 brute 现场
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    meta["content_digest"] = proto_merged.content_digest(out,
+                                                         proto_merged._DATA_FILES)
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                    encoding="utf-8")
+    capsys.readouterr()
+    rc = proto_merged.main([
+        "verify", "--table", str(out), "--buckets", str(_bdir),
+        "--sample", "100000", "--seed", "2221"])
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "seg_mismatch=" in captured.err and "brute=" in captured.err
+
+
+def _fake_segtable_module(monkeypatch, sources, names=None, extra_at=None):
+    """塞一个假 ipdb._segtable:load 返回带 names 与 members(ip) 的假对象,
+    成员由暴力算法给。extra_at = 故意多报一个源的地址。"""
+    import bisect
+    import ipdb
+    import types
+
+    def make_view(starts, covered):
+        view_names = list(names if names is not None else
+                          (s.name for s in sources))
+
+        class FakeView:
+            names = view_names
+
+            def members(self, ip):
+                seg = bisect.bisect_right(starts, ip) - 1
+                got = sorted(covered.get(seg, set()), reverse=True)
+                if ip == extra_at:
+                    return got + ["zzz"]
+                return got
+        return FakeView()
+
+    def load(family, root=None):
+        assert family == "v4"
+        return holder["view"]
+
+    fake = types.ModuleType("ipdb._segtable")
+    fake.load = load
+    holder: dict[str, object] = {"view": None}
+
+    def install(out):
+        import numpy as _np
+
+        starts = _np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+        covered: dict[int, set[str]] = {}
+        for s in sources:
+            for st, en in zip(s.st.tolist(), s.en.tolist()):
+                lo = bisect.bisect_right(starts, st) - 1
+                hi = bisect.bisect_right(starts, en) - 1
+                for seg in range(lo, hi + 1):
+                    covered.setdefault(seg, set()).add(s.name)
+        holder["view"] = make_view(starts, covered)
+    fake._install = install
+    monkeypatch.setattr(ipdb, "_segtable", fake, raising=False)
+    monkeypatch.setitem(sys.modules, "ipdb._segtable", fake)
+    return fake
+
+
+def test_locate_reads_sparse_every_from_meta_not_magic_1024(tmp_path):
+    # 页宽读 meta["sparse_every"](OCR-2277-1):写侧 every 改成 1500 建表
+    # (不整除 1024,旧读侧的 >>10 页窗罩不住答案,必红),读侧若写死 1024
+    # 会定位到错页——本测试在旧读侧上红
+    import bisect
+
+    real_every = proto_merged._SPARSE_EVERY
+    proto_merged._SPARSE_EVERY = 1500
+    try:
+        _bdir, out, _sources = _make_read_side_table(tmp_path, seed=7,
+                                                     n_records=300)
+    finally:
+        proto_merged._SPARSE_EVERY = real_every
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["sparse_every"] == 1500
+    sparse = np.fromfile(out / "sparse.idx", dtype="<u4").reshape(-1, 2)
+    assert len(sparse) > 1  # 多项稀疏索引才有定位可言
+    mt = proto_merged.MergedTable(out)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4").tolist()
+    try:
+        for a in _read_addrs():
+            exp = bisect.bisect_right(starts, a) - 1
+            got = mt.locate(a)
+            assert got == (None if exp < 0 else exp)
+    finally:
+        mt.close()
+
+
+def test_brute_pairs_by_seg_only_expands_intersection(tmp_path):
+    # 暴力算法只展开「记录与抽样段的交集」(P2-1):np.repeat 物化的元素总数
+    # 有界(≤ 记录数 × 抽样段数),远小于整桶 span 展开——旧实现整桶展开,
+    # copy1000 密集副本单条横跨整桶,本测试在旧实现上红
+    real_repeat = proto_merged.np.repeat
+    sizes: list[int] = []
+
+    def _repeat(*a, **kw):
+        arr = a[0]
+        n = a[1].sum() if hasattr(a[1], "sum") else a[1]
+        sizes.append(int(n) * len(arr) if hasattr(arr, "__len__") else 0)
+        return real_repeat(*a, **kw)
+
+    _bdir, out, _sources = _make_read_side_table(tmp_path, seed=8,
+                                                 n_records=100)
+    starts = np.fromfile(out / "starts.u32", dtype="<u4")
+    nseg = len(starts)
+    seg = int(nseg // 2)
+    proto_merged.np.repeat = _repeat
+    try:
+        locals_ = list(proto_merged._brute_pairs_by_seg(
+            _bdir, starts, np.array([seg], dtype=np.int64)))
+    finally:
+        proto_merged.np.repeat = real_repeat
+    # 结果与读侧一致(交集过滤不丢成员;逐桶 yield,单桶 = 单字典;
+    # 字典值是来源位掩码,与读侧集合比时转回集合)
+    got: dict[int, int] = {}
+    for local in locals_:
+        for k, v in local.items():
+            got[k] = got.get(k, 0) | v
+    mt = proto_merged.MergedTable(out)
+    try:
+        want = 0
+        for i in mt.members(int(starts[seg])):
+            want |= 1 << i
+        assert got.get(seg, 0) == want
+    finally:
+        mt.close()
+    # 密集副本横跨整轴:单条记录 span = nseg,抽样交集 = 1;物化总量必须
+    # 有界,旧实现的 span 展开在 100 条密集记录上 ≈ 100 × nseg
+    assert len(sizes)
+    assert max(sizes) <= 100 * 1 * 3  # repeat 三次(src / aa / cum),每次 ≤ 100
+
+
+def test_members_at_raises_after_close(tmp_path):
+    # close() 后查询抛 ValueError(P3-3):_members_at 与 locate 对称守卫
+    _bdir, out, _sources = _make_read_side_table(tmp_path, seed=9,
+                                                 n_records=50)
+    mt = proto_merged.MergedTable(out)
+    mt.close()
+    with pytest.raises(ValueError, match="closed"):
+        mt._members_at(0)
+    with pytest.raises(ValueError, match="closed"):
+        mt.locate(0)
+
+
+def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
+    _bdir, out, sources = _make_read_side_table(tmp_path, seed=5, n_records=200)
+    fake = _fake_segtable_module(monkeypatch, sources)
+    fake._install(out)
+    argv = ["equiv", "--table", str(out), "--buckets", str(_bdir),
+            "--data", str(tmp_path), "--n-random", "20", "--seed", "2221"]
+    assert proto_merged.main(argv) == 0
+    assert "diff=0 stale=0" in capsys.readouterr().out
+    # 假对象故意在一个地址上多报一个源 → 退 1、diff=1
+    fake2 = _fake_segtable_module(monkeypatch, sources, extra_at=3)
+    fake2._install(out)
+    capsys.readouterr()
+    assert proto_merged.main(argv) == 1
+    assert "diff=1" in capsys.readouterr().out
+    # 假对象的 names 少一个 → 该源记 stale、剔掉后照常一致,退 0
+    short_names = [s.name for s in sources if s.name != "s0"]
+    fake3 = _fake_segtable_module(monkeypatch, sources, names=short_names)
+    fake3._install(out)
+    capsys.readouterr()
+    assert proto_merged.main(argv) == 0
+    assert "stale=1" in capsys.readouterr().out
