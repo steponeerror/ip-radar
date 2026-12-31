@@ -473,18 +473,27 @@ jobs:
       # (会与 #2264 在 scripts/merge_pr.py 的 NON_GATING_WORKFLOWS 打架)。
       - name: Dependency audit (pip-audit)
         run: |
-          pip install pip-audit
+          pip install "pip-audit==2.10.1" # 钉版与 audit.yml 同一版本(#2265 r1 评审候选 2,两处口径一致)
           set +e +o pipefail # GH Actions 默认 shell 带 -e -o pipefail,须先摘掉才能接退出码
           pip-audit --skip-editable | tee /tmp/pip-audit-output.txt
           code=${PIPESTATUS[0]}
-          set -e -o pipefail
+          # #2265 P2-1(r1 评审):不恢复 -e -o pipefail。恢复后 grep|head 的
+          # SIGPIPE(grep 匹配行 >3 时 head 先退,grep 收 SIGPIPE 退 141,pipefail
+          # 把码带出)会让 errexit 在 exit 0 之前杀掉步进程,backend 检查多一条
+          # 「Process completed with exit code 1.」注解(run 53014230621 实测)。
+          # 宽松模式保持到步末显式 exit 0,失败路径也恒退 0。
           if [ "$code" -ne 0 ]; then
-            echo "::error title=pip-audit::pip-audit exited $code — vulnerable dependencies found (informative, non-gating; see step summary)"
+            if grep -qE 'Found [0-9]+ known vulnerabilit' /tmp/pip-audit-output.txt; then
+              n=$(grep -oE 'Found [0-9]+' /tmp/pip-audit-output.txt | head -1 | grep -oE '[0-9]+' || echo '?')
+              echo "::error title=pip-audit::pip-audit exited $code — $n known vulnerabilities (informative, non-gating; see step summary)"
+            else
+              echo "::error title=pip-audit::pip-audit exited $code (non-vulnerability failure: install/network/parse; see step summary)"
+            fi
             {
               echo "### pip-audit: FAILED (non-gating)"
               echo ""
               echo '```'
-              grep -E '^(WARNING|ERROR|Found|[0-9]+ vulnerab)' /tmp/pip-audit-output.txt | head -3
+              (grep -E '^(WARNING|ERROR|Found|[0-9]+ vulnerab)' /tmp/pip-audit-output.txt | head -3) || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
