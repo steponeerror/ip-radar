@@ -121,7 +121,11 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
             np.bitwise_or.at(
                 bitmap, (arr >> 3).astype(np.int64),
                 np.left_shift(np.int64(1), shift).astype(np.uint8))
-    return int(np.frombuffer(_POPCOUNT, dtype=np.uint8)[bitmap].sum())
+    tbl = np.frombuffer(_POPCOUNT, dtype=np.uint8)
+    # 分片累加:整张 tbl[bitmap] 会再物化一份同尺寸临时数组,把峰值 RSS 抬高
+    # 一倍,而本命令打印的 peak_rss_mb 正是后续建表票的预算输入(#2241 OCR-1)
+    step = 1 << 26  # 64 MiB 一片
+    return sum(int(tbl[bitmap[i:i + step]].sum()) for i in range(0, len(bitmap), step))
 
 
 def _merge_axis_base(base: list[SourceRecords]) -> int:
@@ -133,9 +137,12 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
 
 def cmd_synth(args) -> int:
     t0 = time.monotonic()
+    import lmdb
     try:
         base = load_base_sources(args.data, args.family)
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, lmdb.Error) as e:
+        # lmdb.Error 不是 OSError 子类(_base/_hashretention 同款口径),坏数据目录
+        # 走 rc=2 而不是 traceback(#2241 OCR-2)
         print(f"proto-merged: cannot read data dir {args.data}: {e}", file=sys.stderr)
         return 2
     if not base:
