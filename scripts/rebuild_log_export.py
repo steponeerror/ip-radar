@@ -42,6 +42,13 @@ GAPS = [
 ]
 
 
+def _positive_int(v: str) -> int:
+    n = int(v)
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"--lanes 须为正整数,得到 {v!r}")
+    return n
+
+
 def parse_tz(name: str):
     """UTC / IANA 名(zoneinfo)/ +HH:MM 固定偏移;拿不到退 2 并提示。"""
     if name.upper() == "UTC":
@@ -50,7 +57,12 @@ def parse_tz(name: str):
         sign = 1 if name[0] == "+" else -1
         body = name[1:]
         hh, _, mm = body.partition(":")
-        return timezone(sign * timedelta(hours=int(hh), minutes=int(mm)))
+        try:
+            return timezone(sign * timedelta(hours=int(hh), minutes=int(mm)))
+        except ValueError:
+            print(f"rebuild-log-export: 解析不了固定偏移 {name!r}(形如 +01:00;负偏移请写 --tz=-05:00)",
+                  file=sys.stderr)
+            raise SystemExit(2)
     try:
         import zoneinfo
         return zoneinfo.ZoneInfo(name)
@@ -252,7 +264,7 @@ def main(argv=None) -> int:
     sp.add_argument("--since", default=None, help="起始日期 YYYY-MM-DD(按 --tz 的本地日期)")
     sp.add_argument("--until", default=None, help="结束日期 YYYY-MM-DD(含)")
     sp.add_argument("--tz", default="Europe/Berlin", help="分桶时区:IANA 名 / UTC / +HH:MM")
-    sp.add_argument("--lanes", type=int, default=1, help="重建车道数(J8 折算用)")
+    sp.add_argument("--lanes", type=_positive_int, default=1, help="重建车道数(J8 折算用)")
     sp.add_argument("--out", required=True, help="输出 JSON 路径")
     sp.add_argument("--md", default=None, help="输出 Markdown 路径(可选)")
     args = ap.parse_args(argv)
@@ -280,10 +292,11 @@ def main(argv=None) -> int:
     print(f"rebuild-log-export: lines={summary['lines']} bad_lines={bad_lines} "
           f"committed={committed} download_failed={events.get('download_failed', 0)} "
           f"rebuild_failed={events.get('rebuild_failed', 0)}")
-    ratio = summary["peak_day_ratio"]
+    ratio = (summary["peak_day_wall_s"] / args.lanes / J8_LIMIT_S) if summary["peak_day"] else 0.0
     print(f"rebuild-log-export: runs={summary['runs']} sources={len(summary['sources'])} "
           f"peak_day={summary['peak_day']} wall_s={summary['peak_day_wall_s']:.1f} "
-          f"ratio={ratio:.3f} (J8 线 {int(J8_LIMIT_S)} 秒 ÷ lanes {args.lanes})")
+          f"ratio={ratio:.3f} (墙钟 ÷ lanes {args.lanes} ÷ J8 线 {int(J8_LIMIT_S)} 秒) "
+          f"j8_ok={summary['j8_ok']}")
     print("rebuild-log-export: gaps " + ";".join(g.split("(")[0].strip() for g in GAPS))
     written = args.out + (" " + args.md if args.md else "")
     print(f"rebuild-log-export: written {written}")

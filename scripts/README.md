@@ -147,9 +147,9 @@
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
+- `rebuild_log_export.py` — 重建日志导出(#2220,只量不改;每源三段秒数、逐日分桶、J8 线对照)
 - `render_social_preview.py` — 社交预览图渲染
 - `replay_download_gate.py` — 下载重放门
-- `rebuild_log_export.py` — 重建日志导出(#2220,只量不改;每源三段秒数、逐日分桶、J8 线对照)
 - `review_pack.py` — 评审件打包
 - `stix_attrib_bytecheck.py` — STIX 归属字节核查
 - `truth_v2_weekly_snapshot.sh` — 真值快照周任务
