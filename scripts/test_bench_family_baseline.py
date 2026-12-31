@@ -337,6 +337,8 @@ def test_run_hot_keeps_last_two_rounds(tmp_path, monkeypatch):
     assert rc == 0, out_s
     doc = json.loads(out.read_text())
     hot = doc["results"]["ipv4"]["miss"]["hot"]
+    # 键集与 _empty_stats 对齐(OCR-2240-r4-1):空格与非空格同形状
+    assert set(hot) == set(fb._empty_stats())
     vals = sorted([0, 1, 2, 3, 4] * 2)
     assert hot["n"] == 10
     assert hot["p50_ms"] == vals[int(0.5 * len(vals))]
@@ -428,6 +430,7 @@ def test_first_touch_drops_before_every_query(tmp_path, monkeypatch):
     assert rc == 0, out_s
     doc = json.loads(out.read_text())
     fam = doc["results"]["ipv4"]
+    assert set(fam["miss"]["first-touch"]) == set(fb._empty_stats())
     # 每个样本查之前清一次:miss 5 + few 1 + many 1 = 7;且每次 drop 前先
     # 解 env 映射(OCR-2240-1,否则 DONTNEED 逐不掉已映射热页)
     drops = [i for i, e in enumerate(events) if e == "drop"]

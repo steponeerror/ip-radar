@@ -306,7 +306,8 @@ def _hot_tier(registry, keys: list[str], seed: int) -> dict:
             if _round >= 1:
                 wall.append(t1 - t0)
                 cpu.append(c1 - c0)
-    st = bqs._stats_from_ns(wall)
+    st = _empty_stats()
+    st.update(bqs._stats_from_ns(wall))
     st["cpu_p50_ms"] = bqs._stats_from_ns(cpu)["p50_ms"]
     return st
 
@@ -365,7 +366,8 @@ def _cold_tier(registry, keys: list[str], paths, *,
         rb0, rb1 = io0.get("read_bytes"), io1.get("read_bytes")
         if rb0 is not None and rb1 is not None:
             read_kib.append((rb1 - rb0) / 1024)
-    st = bqs._stats_from_ns(wall)
+    st = _empty_stats()
+    st.update(bqs._stats_from_ns(wall))
     st["majflt_mean"] = round(sum(majflts) / len(majflts), 4)
     st["read_kib_mean"] = (round(sum(read_kib) / len(read_kib), 4)
                            if read_kib else None)
@@ -456,7 +458,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                       f"p90={st['p90_ms']}ms "
                       + (f"majflt={st['majflt_mean']} "
                          f"valid={st['valid_ratio']}"
-                         if "majflt_mean" in st else ""))
+                         if st.get("majflt_mean") is not None else ""))
 
     # 口径同仓内判法("v4" in flat_array):flat_array 缺省是空元组不是
     # None,is not None 判法会恒真(OCR-2240-r3-1)
