@@ -1226,10 +1226,11 @@ def _bench_cell(non_dense: int) -> str:
     return "few" if non_dense <= 2 else "many"
 
 
-def _bench_percentile(sorted_us: list[float], q: float) -> float:
-    """最近邻分位:sorted_us 已升序,q ∈ (0, 1]。"""
+def _bench_percentile(sorted_us: list[float], q: float) -> float | None:
+    """最近邻分位:sorted_us 已升序,q ∈ (0, 1];空列回 None(n=0 格,
+    机读件写 null,0.0 会被下游读成「最好」——review-2289-r2 P1-1)。"""
     if not sorted_us:
-        return 0.0
+        return None
     return sorted_us[min(len(sorted_us) - 1, int(len(sorted_us) * q))]
 
 
@@ -1322,7 +1323,7 @@ def cmd_bench(args) -> int:
         for c in _BENCH_CELLS:
             cas = by_cell[c]
             if not cas:
-                cold_cells[c], cold_majflt[c] = [], 0.0
+                cold_cells[c] = []
                 continue
             r = bench_one(mt, cas)
             cold_cells[c] = r["times_us"]
@@ -1333,26 +1334,30 @@ def cmd_bench(args) -> int:
                     "axis_pages_per_query": axis_pages,
                     "cells": {}, "samples": [
                         {"addr": a, "cell": c} for a, c in zip(addrs, cell_of)]}
+        def fmt(v) -> str:
+            return "nan" if v is None else f"{v:.2f}"
+
+        def fmt4(v) -> str:
+            return "nan" if v is None else f"{v:.4f}"
+
         for c in _BENCH_CELLS:
             h_sorted = sorted(t for t, cc in zip(hot["times_us"], cell_of) if cc == c)
             c_sorted = sorted(cold_cells[c])
             n_c = sum(1 for cc in cell_of if cc == c)
             # n=0 的格没有样本:机读件写 null(0.0 会被下游读成「最好」),
-            # stdout 打 nan(review-2289-r1 P2-2)
+            # stdout 打 nan(review-2289-r1 P2-2;死码守卫已删——review-2289-r2 P1-1)
             stats = {
                 "n": n_c,
-                "hot_p50_us": _bench_percentile(h_sorted, 0.50) if h_sorted else None,
-                "hot_p95_us": _bench_percentile(h_sorted, 0.95) if h_sorted else None,
+                "hot_p50_us": _bench_percentile(h_sorted, 0.50),
+                "hot_p95_us": _bench_percentile(h_sorted, 0.95),
                 "hot_mean_us": (sum(h_sorted) / len(h_sorted)) if h_sorted else None,
-                "cold_p50_us": _bench_percentile(c_sorted, 0.50) if c_sorted else None,
-                "cold_p95_us": _bench_percentile(c_sorted, 0.95) if c_sorted else None,
+                "cold_p50_us": _bench_percentile(c_sorted, 0.50),
+                "cold_p95_us": _bench_percentile(c_sorted, 0.95),
                 # 热查缺页是进程级整批计数,不按格拆:各格报同一个每查值
                 "hot_majflt_per_query": hot_majflt,
-                "cold_majflt_per_query": cold_majflt[c] if c_sorted else None,
+                "cold_majflt_per_query": cold_majflt.get(c),
             }
             json_out["cells"][c] = stats
-            fmt = lambda v: "nan" if v is None else f"{v:.2f}"
-            fmt4 = lambda v: "nan" if v is None else f"{v:.4f}"
             print(f"proto-merged: bench table={d.name} cell={c} n={n_c}"
                   f" hot_p50_us={fmt(stats['hot_p50_us'])}"
                   f" hot_p95_us={fmt(stats['hot_p95_us'])}"

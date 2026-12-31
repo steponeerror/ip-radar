@@ -1199,7 +1199,11 @@ def test_bench_reports_all_cells_and_null_for_empty(tmp_path, capsys):
              and "cell=" in ln]
     assert len(lines) == 3
     res = json.loads(jpath.read_text(encoding="utf-8"))
+    # 空格支必须真跑到:夹具 + 种子 2221 + n=500 下恰好一个格为空,
+    # None 改回 0.0(变异)由下面的 null 断言接住(review-2289-r2 P3-2)
+    assert any(res["cells"][c]["n"] == 0 for c in ("miss", "few", "many"))
     total = 0
+    row = {ln.split("cell=")[1].split()[0]: ln for ln in lines}
     for c in ("miss", "few", "many"):
         cell = res["cells"][c]
         total += cell["n"]
@@ -1207,6 +1211,7 @@ def test_bench_reports_all_cells_and_null_for_empty(tmp_path, capsys):
             for k in ("hot_p50_us", "hot_p95_us", "hot_mean_us",
                       "cold_p50_us", "cold_p95_us", "cold_majflt_per_query"):
                 assert cell[k] is None, f"{c}.{k} must be null for n=0"
+            assert "=nan" in row[c], f"stdout cell={c} must print nan for n=0"
         else:
             assert math.isfinite(cell["hot_majflt_per_query"])
             assert math.isfinite(cell["cold_majflt_per_query"])
@@ -1214,8 +1219,6 @@ def test_bench_reports_all_cells_and_null_for_empty(tmp_path, capsys):
             assert math.isfinite(cell["cold_p50_us"])
     assert total == 500
     assert res["axis_pages_per_query"] <= 1.000001
-    row = {ln.split("cell=")[1].split()[0]: ln
-           for ln in lines}
     for c, ln in row.items():
         assert f"n={res['cells'][c]['n']} " in ln
 
