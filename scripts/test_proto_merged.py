@@ -1391,3 +1391,102 @@ def test_bench_fadvise_evicts_data_files_but_not_bloom(tmp_path, monkeypatch):
     assert sorted(evicted) == sorted(
         ["starts.u32", "sparse.idx", "enrich.u8", "members.u16",
          "tseg.u32", "toff.u32"]), evicted
+
+
+def test_v6_segidx_returns_in_input_order(tmp_path):
+    # OCR-2292-1:_v6_segidx 必须按入参顺序返回(与 np.searchsorted 契约一致);
+    # 查询点乱序时若不散回原下标,结果按位错配
+    mask = (1 << 64) - 1
+    bs_h = np.array([0, 10, 20, mask], dtype=np.uint64)
+    bs_l = np.array([0, 0, 0, mask], dtype=np.uint64)
+    q_h = np.array([15, 5, 25], dtype=np.uint64)      # 乱序
+    q_l = np.array([7, 3, 9], dtype=np.uint64)
+    got = proto_merged._v6_segidx(bs_h, bs_l, q_h, q_l)
+    want = np.array([2, 1, 3], dtype=np.int64)
+    assert got.tolist() == want.tolist()
+    # 同键时 start 稳定排在 query 前(side='right')
+    got2 = proto_merged._v6_segidx(bs_h, bs_l,
+                                   np.array([10, 0], dtype=np.uint64),
+                                   np.array([0, 0], dtype=np.uint64))
+    assert got2.tolist() == [2, 1]
+
+
+def test_v6_build_enrich_bitmap_survives_reversed_en_order(tmp_path):
+    # OCR-2292-1 端到端:两源起点序与终点序相反(b 先开、a 先收),
+    # _v6_segidx 不散回原下标时两条记录的 hi 互换 → 位图错
+    mask = (1 << 64) - 1
+    b = 1 << 56
+    sources = [
+        _src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7)]),
+        _src_v6("b", [(b * 0x20, 0, b * 0x21 + 5, 0)]),
+    ]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(tmp_path, tmp_path / "tbl",
+                                           ["a", "b"], n_buckets_bits=8)
+    out = tmp_path / "tbl"
+    hi = np.fromfile(out / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(out / "starts.lo.u64", dtype="<u8")
+    bm = np.fromfile(out / "enrich.u8", dtype=np.uint8).reshape(-1, 1)
+    # 独立参照:轴点 = 全部起点 ∪ 非回绕终点+1,段内覆盖恒定 → 取段起点
+    # (h, l) 本身点查即可(128 位整数比较)
+    axis = sorted(set((h, l) for h, l in zip(hi.tolist(), lo.tolist())))
+    recs = {0: [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7)],
+            1: [(b * 0x20, 0, b * 0x21 + 5, 0)]}
+    r128 = {si: [((sh << 64) | sl, ((eh << 64) | el) + 1)
+                 for sh, sl, eh, el in rr] for si, rr in recs.items()}
+
+    for k in range(len(axis)):
+        h, l = axis[k]
+        p = (h << 64) | l
+        want = {si for si, rr in r128.items()
+                if any(a <= p < z for a, z in rr)}
+        gotbits = {d for d in (0, 1) if bm[k, 0] & (1 << d)}
+        assert gotbits == want, (k, hex(h), hex(l), gotbits, want)
+
+
+def test_v6_build_prepends_pending_when_next_bucket_starts_past_it(tmp_path):
+    # OCR-2292-3:桶尾真终点挂起后,下一桶最小 hi 恰为 pending 但最小 lo
+    # 来自另一条记录(min 拼对误判)→ 真轴点被丢;逐行比对要接住
+    mask = (1 << 64) - 1
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x21 - 1, mask),
+                             (b * 0x21, 5, b * 0x21 + 0x10, 0),
+                             (b * 0x21 + 8, 0, b * 0x21 + 0x20, 0)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(tmp_path, tmp_path / "tbl",
+                                           [], n_buckets_bits=8)
+    hi = np.fromfile(tmp_path / "tbl" / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(tmp_path / "tbl" / "starts.lo.u64", dtype="<u8")
+    pts = set(zip(hi.tolist(), lo.tolist()))
+    # 桶尾真终点 (b*0x21, 0) 必须在轴上(记录 1 以 (b*0x21, 5) 开头,
+    # min-lo 拼对 (b*0x21, 0) 与 pending 形似,靠它跳过 prepend 就丢点)
+    assert (b * 0x21, 0) in pts
+
+
+def test_cli_synth_v6_selfcheck_uses_width_128(tmp_path, monkeypatch):
+    # OCR-2292-2:synth --family v6 的两处 count_axis_points 必须传 128,
+    # 缺省 32 会把 hi 当 u32 位图越界(真实数据)或漏 lo(小值)→ 自检退 1
+    mask = (1 << 64) - 1
+    v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                             (0x2f, 0xffff0000, mask, mask)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "3", "--mode", "copy"])
+    assert rc == 0
+
+
+def test_cli_build_rejects_family_bucket_dir_mismatch(tmp_path):
+    # OCR-2292-5:对 v4 桶目录跑 build --family v6 会 glob 零个桶文件、
+    # 静默写出 nseg=0 的表;发现另一族后缀的桶文件必须退 2
+    bdir = tmp_path / "b"
+    (bdir / "buckets").mkdir(parents=True)
+    (bdir / "names.json").write_text(json.dumps(
+        [{"name": "a", "base": "a", "epoch_label": "1"}]), encoding="utf-8")
+    (bdir / "buckets" / "b0000.u32").write_bytes(b"\x00" * 12)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
+        "--family", "v6", "--bucket-bits", "8"])
+    assert rc == 2

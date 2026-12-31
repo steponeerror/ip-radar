@@ -249,7 +249,9 @@ def _v6_en1(eh, el):
 
 def _v6_segidx(bs_hi, bs_lo, q_hi, q_lo) -> np.ndarray:
     """128 位 searchsorted(side='right'):每个查询点 q,返回 ≤ q 的段起
-    点个数(段号 = 个数 − 1)。
+    点个数(段号 = 个数 − 1),**按入参顺序**返回——与 np.searchsorted 契约
+    一致(OCR-2292-1:merge 后 lexsort 的查询位次 ≠ 入参次,终点序可逆于起
+    点序,必须散回原下标)。
 
     合并 starts 与查询后 lexsort((lo, hi)) 稳定排序:starts 先拼接,同键时
     start 稳定排在 query 前,query 位置的 start 前缀计数 = 段起点 ≤ q 的个
@@ -264,7 +266,10 @@ def _v6_segidx(bs_hi, bs_lo, q_hi, q_lo) -> np.ndarray:
     is_q[n_s:] = True
     order = np.lexsort((cl, ch))
     starts_before = np.cumsum(~is_q[order])
-    return starts_before[np.flatnonzero(is_q[order])].astype(np.int64)
+    res = np.empty(n_q, dtype=np.int64)
+    # 排序后第 j 个查询位置对应原查询下标 order[pos] − n_s,散回原位
+    res[order[is_q[order]] - n_s] = starts_before[np.flatnonzero(is_q[order])]
+    return res
 
 
 def count_axis_points(sources, width_bits: int = 32) -> int:
@@ -518,8 +523,11 @@ def cmd_synth(args) -> int:
             + f" base_sources={len(base)} base_records={base_records}"
               f" k={k} extra={extra} sources={args.n_sources}")
     print(head)
+    # 自检位宽按 family 取:v6 必须传 128,缺省 32 会把 hi 当 u32 用
+    # (真实数据 hi ≥ 2^32 位图越界;OCR-2292-2)
+    width = 128 if args.family == "v6" else 32
     base_axis = _merge_axis_base(base)
-    check_axis = count_axis_points(base)
+    check_axis = count_axis_points(base, width)
     if base_axis != check_axis:
         print(f"proto-merged: self-check mismatch axis_points_base={base_axis}"
               f" axis_points_check={check_axis}", file=sys.stderr)
@@ -528,7 +536,8 @@ def cmd_synth(args) -> int:
         synth_axis = base_axis  # 副本共用基源数组,边界与基线完全重合
     else:
         synth_axis = count_axis_points(
-            replicate(base, args.n_sources, "jitter", args.seed, args.jitter_hosts))
+            replicate(base, args.n_sources, "jitter", args.seed,
+                      args.jitter_hosts), width)
     print(
         f"proto-merged: synth {args.family} axis_points_base={base_axis}"
         f" axis_points_check={check_axis} axis_points_synth={synth_axis}"
@@ -1068,8 +1077,11 @@ def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                             f" {b}; --bucket-bits does not match bucket --buckets")
             prepend = None
             if pending is not None:
-                if rec is None or (int(rec["sh"].min()),
-                                   int(rec["sl"].min())) != pending:
+                # 「有记录以 pending 为起点」要逐行比对,不能 (min_hi, min_lo)
+                # 各自取最小再拼对——两最小可能来自不同记录,误判会丢桶尾
+                # 真终点的轴点(OCR-2292-3;v4 单字段 min 无此问题)
+                if rec is None or not ((rec["sh"] == pending[0])
+                                       & (rec["sl"] == pending[1])).any():
                     prepend = pending
                 pending = None
             if rec is None:
@@ -1100,11 +1112,19 @@ def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 if prepend is not None:
                     ev_h = np.concatenate([ev_h, [prepend[0]]])
                     ev_l = np.concatenate([ev_l, [prepend[1]]])
-                # 128 位 unique:structured 排序按字段序 (hi, lo) 比较,等价
-                # 对 (hi, lo) 的字典序去重
-                ev = np.empty(len(ev_h), dtype=_V6_DT)
-                ev["hi"], ev["lo"] = ev_h, ev_l
-                bs = np.unique(ev)
+                # 128 位排序去重:显式 lexsort((lo, hi)) + 相邻比较,不靠
+                # structured 数组的 np.unique 排序语义(与段轴全程只走两个
+                # u64 平行数组同口径)
+                ord2 = np.lexsort((ev_l, ev_h))
+                ev_h, ev_l = ev_h[ord2], ev_l[ord2]
+                if len(ev_h):
+                    keep = np.empty(len(ev_h), dtype=bool)
+                    keep[0] = True
+                    keep[1:] = ((ev_h[1:] != ev_h[:-1])
+                                | (ev_l[1:] != ev_l[:-1]))
+                    ev_h, ev_l = ev_h[keep], ev_l[keep]
+                bs = np.empty(len(ev_h), dtype=_V6_DT)
+                bs["hi"], bs["lo"] = ev_h, ev_l
             bs["hi"].tofile(f_hi)
             bs["lo"].tofile(f_lo)
             nseg_before = nseg
@@ -1266,6 +1286,15 @@ def cmd_build(args) -> int:
     bsub = bdir / "buckets"
     if not bsub.is_dir():
         print(f"proto-merged: cannot read bucket dir {bdir}: buckets/ missing",
+              file=sys.stderr)
+        return 2
+    # family 交叉校验(OCR-2292-5):对 v4 桶目录跑 v6 build 会 glob 到零个
+    # 桶文件、把所有桶当空桶,静默写出 nseg=0 的表;发现另一族后缀的桶文件
+    # 就报错退 2
+    other_ext = "v6" if family == "v4" else "u32"
+    if not any(bsub.glob(f"b*.{ext}")) and any(bsub.glob(f"b*.{other_ext}")):
+        print(f"proto-merged: no b*.{ext} bucket files in {bsub} but"
+              f" b*.{other_ext} found; --family does not match the bucket dir",
               file=sys.stderr)
         return 2
     n_buckets = 1 << args.bucket_bits
