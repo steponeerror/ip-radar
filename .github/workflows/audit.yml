@@ -63,12 +63,24 @@ jobs:
           #   这些直接 exit 0、不会发信号,复查靠每月依赖体检(#1114 系列)
           #   人工过一遍到期条件。迁移调研见 #1286。名单与 ci.yml 的 pip-audit
           #   步(--ignore-vuln 三条,#2268)保持一致,改一处要同步另一处。
+          # 名单一处定义(#2283):三处 --ignore-vuln 改成数组,改名单不会漏改;
+          # 展开成 --ignore-vuln <id> 序列传给 pip-audit(展开成对:实测把
+          # "--ignore-vuln ID" 拼成单 token 会被 argparse 拒,rc=2)。
+          IGNORE_VULNS=(PYSEC-2026-4406 PYSEC-2026-4403 PYSEC-2026-4405)
+          ignore_flags=(); for id in "${IGNORE_VULNS[@]}"; do ignore_flags+=(--ignore-vuln "$id"); done
           pip-audit --disable-pip --no-deps \
-            --ignore-vuln PYSEC-2026-4406 \
-            --ignore-vuln PYSEC-2026-4403 \
-            --ignore-vuln PYSEC-2026-4405 \
+            "${ignore_flags[@]}" \
             -r backend/constraints.txt > "$RUNNER_TEMP/pip-audit.txt" 2>&1
           echo "$?" > "$RUNNER_TEMP/pip-audit.status"
+          # 步摘要两种结果都写一行(#2283,P3-J):豁免名单以前只在 job 日志里可见,
+          # 退 0 时步摘要完全空白。known vulnerabilities 计数从 pip-audit 输出取
+          # (表尾 Found N known vulnerabilities 行;豁免过的不计入);退非零仍
+          # informative,不改门性质(#2266 / #2274 口径)。
+          vuln_count="$(grep -oE '[0-9]+ known vulnerabilit(y|ies)' "$RUNNER_TEMP/pip-audit.txt" | grep -oE '^[0-9]+' | tail -1 || true)"
+          [ -n "$vuln_count" ] || vuln_count=0
+          {
+            echo "pip-audit: 退出码 $(cat "$RUNNER_TEMP/pip-audit.status");known vulnerabilities ${vuln_count};ignored: ${IGNORE_VULNS[*]}(orjson,上游 unfixed,见 #2268)"
+          } >> "$GITHUB_STEP_SUMMARY"
           set -e
           exit 0
 
