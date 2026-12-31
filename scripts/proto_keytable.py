@@ -640,6 +640,9 @@ def cmd_verify(args) -> int:
         print(f"proto-keytable: verify problem: {p}")
     print(f"proto-keytable: verify bloom_fp={res['fp_rate']:.5f} "
           f"expected={res['fp_expected']:.5f}(理论)")
+    if args.json:
+        Path(args.json).write_text(
+            json.dumps(res, ensure_ascii=False, indent=2) + "\n")
     return 0 if res["ok"] else 1
 
 
