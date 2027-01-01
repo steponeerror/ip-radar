@@ -80,8 +80,8 @@ describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
   });
 });
 
-describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无裁决两键", () => {
-  it("disk_usage 条目显标题/impact 但不显停用/观察两键与后果行(伪源不可停用,decide 会 422)", async () => {
+describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无停用键", () => {
+  it("disk_usage 条目显标题/impact 但不显停用键与后果行,观察键保留(伪源不可停用,decide 会 422;watch 是唯一人裁出口)", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([mkItem({
       action: "review_disk_ledger",
       cause_group: "capacity",

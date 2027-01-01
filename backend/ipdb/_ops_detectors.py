@@ -74,11 +74,11 @@ DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
 CAUSE_GROUPS = ("download_failure", "staleness", "redundancy", "capacity")
 CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY, CAUSE_CAPACITY = CAUSE_GROUPS
-# capacity(#2221 T35,待所有者裁 R18):盘账本探测器专用——数据目录对 60 GB
-# 线的占用;不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局)。
-# 名字取 capacity 的理由(任务书 T35 §8):复用 staleness 语义错且会被自动
-# 关;disk 太窄,内存线以后要再加一组。裁定前不许别处复用;裁定不同只改
-# 这一处常量。
+# capacity(#2221 T35,所有者裁 R18:入闭集词表,rulings-2027-01-01-2307):
+# 盘账本探测器专用——数据目录对 60 GB 线的占用;不进
+# _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局)。名字取 capacity
+# 的理由(任务书 T35 §8):复用 staleness 语义错且会被自动关;disk 太窄,
+# 内存线以后要再加一组。别处复用仍走 spec 裁决;裁定变动只改这一处常量。
 # redundancy(#2176,父票 #2150 乙2):独占率准入探针产条专用——
 # 不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(所有者裁:redundancy
 # 不进自动关,条目只能人裁关),探测与产条见 _admission_probe。

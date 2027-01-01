@@ -193,6 +193,7 @@ def test_below_line_with_gaps_warns_no_item(mod, ops_env, caplog):
     assert _read_items(ops_env) == []
     assert any("量不全" in r.getMessage() and "2" in r.getMessage()
                and "/data/gone-0" in r.getMessage()   # 路径带前 3 条(r2 评审 P3;dict gap 取 path 字段)
+               and "Errno" not in r.getMessage()      # 字典 repr 不进日志(三审 P2-B 变异钉子)
                for r in caplog.records), [r.getMessage() for r in caplog.records]
 
 
@@ -209,6 +210,7 @@ def test_over_line_with_gaps_marks_lower_bound(mod, ops_env):
     assert "unmeasured_count: 3" in text
     assert "unmeasured_top" in text   # 前 5 条路径(r2 评审 P3,照 residue.top 口径)
     assert "/data/gone-0" in text and "'error'" not in text  # dict gap 取 path,不落字典 repr(OCR-2321-2)
+    assert "Errno" not in text   # 同上:repr 痕迹不进证据(三审 P2-B 变异钉子)
     assert "缺口 3 项" in fm_text
     assert "下界" in fm_text
     assert "(账本有缺口 3 项,下界)" in text   # impact(frontmatter)也带下界标注(r2 评审 P2)

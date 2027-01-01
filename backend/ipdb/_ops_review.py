@@ -327,7 +327,8 @@ def decide(item_id: str, decision: str, *, days: int = 7,
         # PR #2321 二审 P2:盘账本条目没有「停用源」语义(伪源 disk_ledger
         # 不在 registry,往下走 set_source_enabled 是 500)。校验面挡下 →
         # 422,判例/状态零写;watch(snooze)语义成立,照放行。前端同缝
-        # 隐藏两键(OpsPendingSection:dedup_key.probe_class 同条件)。
+        # 只隐藏停用键及其后果行,观察键保留(OpsPendingSection:
+        # dedup_key.probe_class 同条件)。
         raise ReviewValidationError(
             "disk_usage 条目没有可停用的源(机器只报不删),"
             "请按条目类别表人工清理")
