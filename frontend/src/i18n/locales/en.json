@@ -214,7 +214,7 @@
   "lookup.error.retryAfterHint": "retry possible in ~{n}s",
   "lookup.error.stream_truncated": "The response stream ended unexpectedly — results may be incomplete, please retry",
   "lookup.error.timeout": "Request timed out (no connection within 30s or idle for 120s) — please retry",
-  "lookup.error.total_deadline": "The query exceeded the total time cap (10 minutes) and was terminated early — try a smaller batch",
+  "lookup.error.total_deadline": "The query exceeded the server's total time cap and was terminated early — try a smaller batch",
   "lookup.error.validation_error": "Invalid request parameters",
   "lookup.lookingUp": "Looking up {done} / {total} IPs",
   "lookup.noSources": "No data sources enabled — enable at least one in the admin console (/admin)",

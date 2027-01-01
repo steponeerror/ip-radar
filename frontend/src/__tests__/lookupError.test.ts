@@ -179,9 +179,9 @@ describe("lookup.error.total_deadline locale 句子(#2243)", () => {
 
   it("en/zh 句子与任务书逐字一致", () => {
     expect(readLocale("en.json")["lookup.error.total_deadline"])
-      .toBe("The query exceeded the total time cap (10 minutes) and was terminated early — try a smaller batch");
+      .toBe("The query exceeded the server's total time cap and was terminated early — try a smaller batch");
     expect(readLocale("zh-CN.json")["lookup.error.total_deadline"])
-      .toBe("查询超过总时长上限（10 分钟），服务端已提前收尾，请缩小批量后重试");
+      .toBe("查询超过服务端总时长上限，服务端已提前收尾，请缩小批量后重试");
   });
 });
 

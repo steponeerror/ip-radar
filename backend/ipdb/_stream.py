@@ -7,9 +7,9 @@
 frontend/src/api.ts 的 `type StreamEvent`;两边键集由机读契约对拍
 (backend/tests/core/test_stream_contract.py),改形状先改这里再改前端。
 已知例外:start 无构造函数(全仓单点发射,_stream_lookup 入口一处,
-仍手写字面量);出错变体的两个实参(error=str(e) or type(e).__name__、
-code=ErrorCode.internal.value)在 4 个调用点各写一遍,实参值写错键集
-守卫抓不到。
+仍手写字面量);出错变体的实参(error=str(e) or type(e).__name__、
+code=ErrorCode.internal.value)统一经 _done_error_line 出线(四处内
+层异常 + 路由层总时长帽),实参值写错键集守卫仍抓不到。
 """
 import asyncio
 import itertools

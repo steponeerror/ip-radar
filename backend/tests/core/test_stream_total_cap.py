@@ -58,7 +58,7 @@ def test_cap_fires_on_never_ending_stream(caplog, monkeypatch):
     monkeypatch.setattr(stream_router, "STREAM_TOTAL_CAP_S", 1)
     inner = _never_ending_stream()
     expansion = SimpleNamespace(invalid=1, ipv6=0, recognized=2,
-                                key_type_disabled=["domain"])
+                                key_type_disabled=3)
     with caplog.at_level(logging.WARNING, logger="routers.stream"):
         chunks = _consume(stream_router.total_cap_guard(inner, expansion))
     events = [json.loads(c) for c in chunks]
@@ -69,7 +69,7 @@ def test_cap_fires_on_never_ending_stream(caplog, monkeypatch):
     assert last["invalid_lines"] == 1
     assert last["ipv6_unsupported"] == 0
     assert last["recognized"] == 2
-    assert last["key_type_disabled"] == ["domain"]
+    assert last["key_type_disabled"] == 3
     assert inner.ag_frame is None  # 桩流已被关闭,不留挂起的帧
     recs = [r for r in caplog.records if "total_deadline" in r.getMessage()]
     assert len(recs) == 1

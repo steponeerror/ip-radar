@@ -56,15 +56,15 @@ STREAM_TOTAL_CAP_S = _cap_from_env()
 async def total_cap_guard(inner, expansion):
     """整条流总时长帽(#2243):罩住 _stream_lookup 的迭代,墙钟超过
     STREAM_TOTAL_CAP_S 就收尾 —— 发一片带 total_deadline 码的 done-error
-    后关闭流。实现:每步 anext 用 asyncio.timeout(剩余预算)罩住;心跳
-    (_wait_step_with_heartbeat)让内层每 ≤20 秒让出一次,帽在两拍内生效;
+    后关闭流。实现:每步 anext 用 asyncio.timeout(剩余预算)罩住;
     内层挂在永不完成的 await 上时,超时取消直接打断那个 await(其 finally
     自会收掉在飞 future)。done-error 键口径与 _stream.py 四处内层异常发
     射点一致(带 recognized / key_type_disabled,[OCR-2342-1]),复用
     _done_error_line——本模块被 AST 闸禁 orjson,序列化住在 _stream.py。
     客户端断开走 GeneratorExit/CancelledError,原样穿出,不算帽触发、
     不打日志。到点日志一行带查询 id、已发出片数、总时长三要素(#2212),
-    ops 健康轮 grep 'code":"total_deadline' 计数(与 _log_internal 同款)。"""
+    日志行带 'code":"total_deadline' 子串可供 grep;健康轮尚未接这个
+    计数。"""
     query_id = uuid.uuid4().hex[:12]
     started = time.monotonic()
     deadline = started + STREAM_TOTAL_CAP_S
