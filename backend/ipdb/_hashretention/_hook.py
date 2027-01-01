@@ -452,7 +452,8 @@ TUNING = {"iowait_threshold": 0.25,
 # 基线 <5%,0.25 取中留余量;窗口 1 秒 = /proc/stat 两次采样的最小
 # 可用粒度;轮询 5 秒与调度扫描节奏同量级,探针本身便宜。TUNING 是
 # 公开测试缝(照 _segtable.TUNING 口径:测试 setattr,生产只读)。
-_last_quiet_at = 0.0        # 上次「盘闲」判定的 monotonic 时刻(wait_disk_quiet 用)
+LAST_QUIET_AT = 0.0        # 上次「盘闲」判定的 monotonic 时刻(wait_disk_quiet 用;
+                            # 公开名,测试直接复位,#557 私名 patch 基线只许降)
 
 
 def _iowait_sample():
@@ -486,36 +487,45 @@ def _rebuild_in_flight() -> bool:
     return False
 
 
-def _disk_busy() -> bool:
-    """重建在途,或 iowait_window_s 短窗里 iowait 占比高于阈值 → 盘忙。"""
-    if _rebuild_in_flight():
+def _disk_busy(*, probe=None, rebuild_in_flight=None) -> bool:
+    """重建在途,或 iowait_window_s 短窗里 iowait 占比高于阈值 → 盘忙。
+    probe / rebuild_in_flight:测试缝(缺省 None = 真探针/真任务表)。"""
+    rif = rebuild_in_flight if rebuild_in_flight is not None \
+        else _rebuild_in_flight
+    prb = probe if probe is not None else _iowait_sample
+    if rif():
         return True
     window = TUNING["iowait_window_s"]
-    a = _iowait_sample()
+    a = prb()
     if a is None or window <= 0:
         return False
     time.sleep(window)
-    b = _iowait_sample()
+    b = prb()
     if b is None:
         return False
     dtot, dio = b[0] - a[0], b[1] - a[1]
     return dtot > 0 and dio / dtot > TUNING["iowait_threshold"]
 
 
-def wait_disk_quiet(stop_event=None) -> None:
+def wait_disk_quiet(stop_event=None, *, probe=None,
+                    rebuild_in_flight=None) -> None:
     """盘忙就让路(#2327):每 busy_poll_s 重看,直到盘闲或 stop 置位。
     只在播种开轮前调;无截止时间——让路是本票的目的,重建跑多久
     归档等多久(补播名单下次扫描会重算,宁少算)。距上一次「盘闲」
     判定不到 busy_poll_s 时直接回(判定还新鲜,免得小源名单逐源
-    重付 iowait 窗口)。"""
-    global _last_quiet_at
-    if time.monotonic() - _last_quiet_at < TUNING["busy_poll_s"]:
+    重付 iowait 窗口)。probe / rebuild_in_flight 是只给测试用的参数缝
+    (#557:缺省 None = 生产行为不变,用真探针/真任务表)。"""
+    global LAST_QUIET_AT
+    rif = rebuild_in_flight if rebuild_in_flight is not None \
+        else _rebuild_in_flight
+    prb = probe if probe is not None else _iowait_sample
+    if time.monotonic() - LAST_QUIET_AT < TUNING["busy_poll_s"]:
         return
     while not (stop_event is not None and stop_event.is_set()) \
-            and _disk_busy():
+            and _disk_busy(probe=prb, rebuild_in_flight=rif):
         time.sleep(TUNING["busy_poll_s"])
-        _last_quiet_at = 0.0     # 忙过一轮,判定作废,下个源重探
-    _last_quiet_at = time.monotonic()
+        LAST_QUIET_AT = 0.0     # 忙过一轮,判定作废,下个源重探
+    LAST_QUIET_AT = time.monotonic()
 
 
 def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,

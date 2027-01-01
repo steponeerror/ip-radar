@@ -7,13 +7,17 @@
 两条车道跑同一轮的归档产物须一致:原始证据(gzip 解压后的行)字节级
 一致、meta 纪元一致;索引 LMDB 文件字节级不比(压实时机不同,拿读面
 等价性兜住:meta + 原始行)。
+
+私名 patch 基线只许降(#557):让路这组测试全部走公开缝——
+wait_disk_quiet / _disk_busy 的 probe / rebuild_in_flight 参数缝
+(缺省 None = 生产行为不变)、公开模块名 LAST_QUIET_AT,以及公开函数
+wait_disk_quiet 本身(播种接线用例 monkeypatch 公开名)。
 """
 
 import sys
-from datetime import datetime, timezone
 import threading
 import time
-from pathlib import Path
+from datetime import datetime, timezone
 
 import pytest
 
@@ -37,11 +41,11 @@ FIXED_NOW = datetime(2027, 1, 2, tzinfo=timezone.utc)
 def _no_revindex(monkeypatch):
     # 只量归档不量建反查索引(照 test_hashretention_hook 的口径)。
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")
-    # _last_quiet_at 是模块级缓存:上一条用例留下的「盘闲」判定不许污染本条。
-    monkeypatch.setattr(_hook, "_last_quiet_at", 0.0)
+    # LAST_QUIET_AT 是模块级缓存:上一条用例留下的「盘闲」判定不许污染本条。
+    monkeypatch.setattr(_hook, "LAST_QUIET_AT", 0.0)
 
 
-def _raw_text(root: Path) -> str:
+def _raw_text(root):
     """解出 raw/ 下全部 gzip 成员的明文(按文件名排,拼接)。"""
     import gzip
     raws = sorted((root / "raw").rglob("*.jsonl.gz"))
@@ -53,8 +57,6 @@ def _raw_text(root: Path) -> str:
 
 def test_rebuild_defers_to_seed_lane(tmp_path):
     """缺省(catchup 开):rebuild_with_keys 不建留档目录;播种车道补上。"""
-    from ipdb._hashretention._store import RetentionUnavailable
-
     src = _RebuildingSrc(tmp_path, CASE10_ROWS)
     rebuild_with_keys(src)
     root = tmp_path / "hash-retention"
@@ -138,15 +140,18 @@ def test_rebuild_gets_slot_while_archive_child_running(tmp_path):
 # ── 盘忙让路(wait_disk_quiet)──────────────────────────────
 
 def test_seed_yields_while_rebuild_in_flight(tmp_path, monkeypatch):
-    """重建在途(_tasks 非终态):播种开轮前让路,runner 不动;stop 置位
-    后立刻让出(不等盘闲)。"""
+    """重建在途:播种开轮前让路(用公开缝把 wait_disk_quiet 换成「等到
+    stop 才回」的桩,只考播种的接线),runner 不动;stop 置位后立刻让出
+    (不等盘闲)——让完重看再干,不许开轮。"""
     src = _RebuildingSrc(tmp_path, CASE10_ROWS)
     _commit_store(src)
     root = tmp_path / "hash-retention"
-    monkeypatch.setattr(_hook, "_rebuild_in_flight", lambda: True)
-    monkeypatch.setattr(_hook, "_iowait_sample", lambda: None)  # 探针哑火:
-    # 本用例只考「重建在途」这一路信号,不掺真机 iowait 噪声
-    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.05)
+
+    def fake_wait(stop_event=None, **kw):
+        while not (stop_event is not None and stop_event.is_set()):
+            time.sleep(0.02)
+
+    monkeypatch.setattr(_hook, "wait_disk_quiet", fake_wait)
     calls = []
     stop = threading.Event()
     timer = threading.Timer(0.3, stop.set)
@@ -163,34 +168,51 @@ def test_seed_yields_while_rebuild_in_flight(tmp_path, monkeypatch):
     assert time.monotonic() - t0 >= 0.25   # 确实让路了一阵,不是直接冲
 
 
-def test_disk_busy_yields_then_proceeds(tmp_path, monkeypatch):
-    """iowait 超阈值 → 让;回落后放行,并盖「盘闲」新鲜章。"""
+def test_disk_busy_yields_then_proceeds(monkeypatch):
+    """iowait 超阈值 → 让;回落后放行(走 probe / rebuild_in_flight 参数缝)。"""
     samples = [(1000.0, 0.0), (1001.0, 1.0),      # 第一看:窗口比值 1.0 > 0.25
                (2000.0, 0.0), (2001.0, 0.0)]      # 第二看:0.0 → 闲
     n_calls = []
-    monkeypatch.setattr(_hook, "_iowait_sample",
-                        lambda: n_calls.append(1)
-                        or (samples.pop(0) if samples else None))
+
+    def fake_probe():
+        n_calls.append(1)
+        return samples.pop(0) if samples else None
+
     monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
     monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.01)
-    monkeypatch.setattr(_hook, "_rebuild_in_flight", lambda: False)
     t0 = time.monotonic()
-    wait_disk_quiet()
+    wait_disk_quiet(probe=fake_probe, rebuild_in_flight=lambda: False)
     assert time.monotonic() - t0 < 5       # 让了一轮就回,不是死等
     assert len(n_calls) >= 4               # 真的看了两眼(2 采样 × 2 检查)
-    assert _hook._last_quiet_at > 0.0
 
 
-def test_fresh_quiet_verdict_skips_reprobe(tmp_path, monkeypatch):
-    """距上次「盘闲」判定不到 busy_poll_s:相邻小源不重付 iowait 窗口。"""
-    monkeypatch.setattr(_hook, "_rebuild_in_flight", lambda: True)
-    stop = threading.Event()
-    threading.Timer(0.3, stop.set).start()
-    _hook._last_quiet_at = time.monotonic()      # 刚盖过「盘闲」新鲜章
+def test_disk_busy_ignores_iowait_when_probe_dead(monkeypatch):
+    """探针哑火(非 Linux / 读坏)→ 不判忙,直接放行(best-effort 语义)。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.01)
     t0 = time.monotonic()
-    wait_disk_quiet(stop)                        # 新鲜 → 立即回,不真等
-    assert time.monotonic() - t0 < 0.2           # 判定还新鲜,不重探
-    stop.set()
+    wait_disk_quiet(probe=lambda: None, rebuild_in_flight=lambda: False)
+    assert time.monotonic() - t0 < 1       # 没等(等了会睡 busy_poll_s)
+
+
+def test_fresh_quiet_verdict_skips_reprobe(monkeypatch):
+    """距上次「盘闲」判定不到 busy_poll_s:相邻小源不重付 iowait 窗口。
+    busy_poll_s 拉到 10 秒:判定新鲜时第二发立即回;摘掉短路的话第二发
+    会真等到 stop(0.5 秒),<0.2 断言红。"""
+    samples = [(1000.0, 0.0), (1001.0, 0.0)]      # 看一眼就闲(第一次用)
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 10.0)
+    wait_disk_quiet(probe=lambda: samples.pop(0) if samples else None,
+                    rebuild_in_flight=lambda: False)   # 盖「盘闲」新鲜章
+    stop = threading.Event()
+    threading.Timer(0.5, stop.set).start()
+    try:
+        t0 = time.monotonic()
+        wait_disk_quiet(stop, probe=lambda: None,
+                        rebuild_in_flight=lambda: True)  # 重建在途也没用
+        assert time.monotonic() - t0 < 0.2           # 判定还新鲜,不重探
+    finally:
+        stop.set()
 
 
 def test_iowait_sample_reads_proc_stat():
