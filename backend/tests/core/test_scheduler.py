@@ -1230,8 +1230,9 @@ def test_scan_no_rearm_after_stop_event(tmp_path, monkeypatch):
     assert calls == []
 
 
-def test_scan_skips_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
-    """#1989:该源有在途重建任务 → 不进补播名单(子进程提交后自己会归档)。"""
+def test_scan_includes_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
+    """#2327 换道(原 #1989 豁免「在途重建源不进补播名单」已摘):归档挪出
+    重建车道后,刚提交的键库由播种车道补归档——在途重建源也在名单里。"""
     import ipdb._hashretention as hr
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     src = _CatchupSrc("busy", tmp_path)
@@ -1247,4 +1248,5 @@ def test_scan_skips_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
     monkeypatch.setattr(hr, "start_seed_background",
                         lambda **kw: calls.append(kw) or None)
     sch.scan(NOW)
-    assert calls == []
+    assert len(calls) == 1
+    assert [s.name for s in calls[0]["sources"]] == ["busy"]

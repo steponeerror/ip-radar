@@ -233,10 +233,13 @@ def _stats(root, key):
 def test_case10_rebuild_with_keys_archives_and_dedups_second_round(tmp_path,
                                                                    monkeypatch):
     """用例 10:首轮建档(3 哈希进,2 域名不进,epoch=1);改 mtime 二轮
-    (同内容新纪元)→ rounds=2、last_listed_ts 推进、meta 纪元推进。"""
+    (同内容新纪元)→ rounds=2、last_listed_ts 推进、meta 纪元推进。
+    #2327 换道后 rebuild_with_keys 只在 catchup 关时兜底就地归档,本用例
+    测的就是那段兜底,故关掉 catchup。"""
     from ipdb._hashretention._layout import read_meta, ts_number
     from ipdb._strkeys import rebuild_with_keys
 
+    monkeypatch.setenv("IP_RADAR_RETENTION_CATCHUP", "0")
     src = _RebuildingSrc(tmp_path, CASE10_ROWS)
     n = rebuild_with_keys(src)
     assert n > 0                              # IP 腿照常提交
@@ -356,6 +359,8 @@ def test_case14_apply_failure_does_not_block_rebuild_and_records_three_traces(
     from ipdb._strkeys import rebuild_with_keys
 
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    # #2327:本用例测 rebuild 兜底就地归档的三痕迹,catchup 关才走这条。
+    monkeypatch.setenv("IP_RADAR_RETENTION_CATCHUP", "0")
     reg.install_sources([_StatusOnlySource("fakekeys")])
     src = _RebuildingSrc(tmp_path, CASE10_ROWS)
     root = _data_dir_root()
@@ -766,11 +771,14 @@ def test_streaming_archive_memory_growth_under_64mb(tmp_path, monkeypatch,
 
 # ── ransomware_live(STIX 夹具)──
 
-def test_ransomware_live_rebuild_with_keys_archives_hashes(tmp_path):
+def test_ransomware_live_rebuild_with_keys_archives_hashes(tmp_path,
+                                                           monkeypatch):
     from tests.sources.test_ransomware_live import MD5, _hash_fixture
     from ipdb._hashretention import RetentionReader
     from ipdb._strkeys import rebuild_with_keys
 
+    # #2327:测 rebuild 兜底就地归档(catchup 关),缺省开时归档归播种车道。
+    monkeypatch.setenv("IP_RADAR_RETENTION_CATCHUP", "0")
     src = _hash_fixture(tmp_path)                     # 已落原始 jsonl + STIX 对象
     n = rebuild_with_keys(src)                        # 夹具只含哈希指标,IP 腿可为 0
     root = tmp_path / "hash-retention"

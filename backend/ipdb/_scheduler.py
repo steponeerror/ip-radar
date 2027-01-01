@@ -533,14 +533,12 @@ class RefreshScheduler:
         # 不看名单(补播等下一次启动,宁少算)。
         if self._stop_event is not None and self._stop_event.is_set():
             return
-        busy = set()
-        for name, task_id in self._last_task.items():
-            state = self._manager.task_state(task_id)
-            if state is not None and state not in ("done", "failed", "cancelled"):
-                busy.add(name)     # 在途重建任务:子进程提交后自己会归档
-        cands = [s for s in self._enabled_offline_sources()
-                 if s.name not in busy]
-        cands = _hashretention.catchup_candidates(cands)
+        # #2327 换道(裁决 rulings-2027-01-02-0126 Q1 / facts-archive-
+        # codelake §3 候选 1):在途重建任务的源不再豁免——归档已挪出
+        # 重建车道(rebuild_with_keys 只在 catchup 关时兜底就地归档),
+        # 刚提交的键库由本播种车道补归档,重建名额不再被归档占住。
+        cands = _hashretention.catchup_candidates(
+            self._enabled_offline_sources())
         if cands:
             # #1995 二审:目录在起线程的线程里定死成 default_root(),线程内
             # 不再运行期重读环境变量(关停期数据目录可能已被换/清)。

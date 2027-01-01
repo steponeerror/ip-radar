@@ -1974,14 +1974,18 @@ def rebuild_with_keys(source, **kwargs) -> int:
             f"raw file changed during rebuild: {source._path} "
             f"{staged.raw_sig} -> {new_sig}")
     staged.commit()
-    # #1043 H2:留档接入点。必须在 staged.commit() 返回之后(IP 库、键库
-    # 都已提交;has_keys=False / staged is None / rebuild 抛错 / 原始文件
-    # 签名变动四条提前退出路都不触达这里)。就地扫刚提交的证据索引最省
-    # IO(页还热);子进程车道下本调用跑在重建子进程里,天然避开
-    # py-lmdb 同进程双开句柄限制。失败不挡源重建(archive_source_keys
-    # 内部接住,三痕迹:日志 ERROR / _lag.json / db-status warnings)。
+    # #1043 H2 → #2327 换道(裁决 rulings-2027-01-02-0126 Q1 / facts-
+    # archive-codelake §3 候选 1):就地归档占着唯一重建名额(codelake
+    # 一轮 ≈ 1.9 小时,每天 8% 名额),改成只在播种车道不可用时兜底:
+    # catchup 开(缺省)时由 _rearm_retention_catchup 拉起的播种车道按
+    # 纪元等式补归档,重建名额提前释放;catchup 关(IP_RADAR_RETENTION_
+    # CATCHUP=0,MANUAL 口径「只报不补」)时纪元推进无人补,保留就地
+    # 归档,旧语义逐字不变。失败不挡源重建的契约照旧(archive_source_keys
+    # 内部接住,三痕迹)。盘忙让路(重建在写时归档等)在播种车道
+    # _hook.wait_disk_quiet,不在这里。
     from . import _hashretention
-    _hashretention.archive_source_keys(source)
+    if not _hashretention.catchup_enabled():
+        _hashretention.archive_source_keys(source)
     return n
 
 
