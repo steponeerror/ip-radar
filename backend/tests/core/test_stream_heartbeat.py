@@ -8,10 +8,16 @@ _emit_chunks 的 asyncio.to_thread、_stream_lookup 进程池路的 asyncio.wait
 progress 心跳(至少 2 条);②结果在间隔内到达时不发心跳,事件序列与
 改动前相同(逐字节一致门);③取消时不留悬空任务(底层 future 被
 cancel,无异常穿出)。工作函数用假货,不碰真数据目录。
+
+#2287:不发心跳与取消两条路不再用固定 sleep 赌线程调度时序(CI 2 核
+高载下赌输 = 假心跳/取消落空),改条件等待——快片工作瞬完 + 间隔放大
+(等待步不会先超时),池路第二片挂在 go 事件上由测试看到第一片收口才
+放行,取消路把等待步窗口放大到 30s 再中途取消。
 """
 import asyncio
 import concurrent.futures
 import json
+import threading
 import time
 from types import SimpleNamespace
 
@@ -88,12 +94,23 @@ def _heartbeat_progresses(events, done):
 # ── 路 1:键行(_finish_key_rows,缺省线程执行器)──────────────────
 
 @pytest.mark.parametrize("sleep_s", [0.2, 0.0])
-def test_key_rows_heartbeats_then_identical_tail(sleep_s):
-    chunk_fn = lambda keys, allowed: (time.sleep(sleep_s),
-                                      [(idx, {"v": k.value}) for idx, k in keys])[1]
+def test_key_rows_heartbeats_then_identical_tail(monkeypatch, sleep_s):
     exp = _KeyExpansion(["k%d.example" % i for i in range(3)])
-    events = asyncio.run(_collect(
-        stream_mod._finish_key_rows(exp, None, chunk_fn=chunk_fn)))
+    if sleep_s:
+        # 慢片:工作超过一个间隔(0.2 = 4×0.05,负载下仍稳),行事件之前
+        # 必出心跳。
+        chunk_fn = lambda keys, allowed: (time.sleep(sleep_s),
+                                          [(idx, {"v": k.value}) for idx, k in keys])[1]
+        events = asyncio.run(_collect(
+            stream_mod._finish_key_rows(exp, None, chunk_fn=chunk_fn)))
+    else:
+        # 快片(#2287 条件等待):间隔放大到 5.0(工作只是毫秒级的一次执行
+        # 器跳转,等待步不会在结果前超时,负载余量 100×),不再用固定
+        # sleep 赌「结果在 0.05s 间隔内到」。
+        monkeypatch.setattr(stream_mod, "STREAM_HEARTBEAT_SECONDS", 5.0)
+        chunk_fn = lambda keys, allowed: [(idx, {"v": k.value}) for idx, k in keys]
+        events = asyncio.run(_collect(
+            stream_mod._finish_key_rows(exp, None, chunk_fn=chunk_fn)))
     hbs = _heartbeat_progresses(events, done=0)
     if sleep_s:
         # 行事件之前:至少 2 条 done=0 的心跳(done 与前一条相同)
@@ -115,14 +132,24 @@ def test_key_rows_heartbeats_then_identical_tail(sleep_s):
 # ── 路 2:IP 行线程路(_emit_chunks 的 asyncio.to_thread)─────────
 
 @pytest.mark.parametrize("sleep_s", [0.2, 0.0])
-def test_emit_chunks_heartbeats_then_identical_tail(sleep_s):
-    def _work(ips, allowed):
-        time.sleep(sleep_s)
-        return [{"ip": ip} for ip in ips]
-
+def test_emit_chunks_heartbeats_then_identical_tail(monkeypatch, sleep_s):
     pairs = [(i, "203.0.113.%d" % i) for i in range(5)]
-    events = asyncio.run(_collect(
-        stream_mod._emit_chunks(iter(pairs), len(pairs), work_chunk=_work)))
+    if sleep_s:
+        def _work(ips, allowed):
+            time.sleep(sleep_s)
+            return [{"ip": ip} for ip in ips]
+
+        events = asyncio.run(_collect(
+            stream_mod._emit_chunks(iter(pairs), len(pairs), work_chunk=_work)))
+    else:
+        # 快片(#2287 条件等待,同 key_rows 快片):间隔放大,工作瞬完。
+        monkeypatch.setattr(stream_mod, "STREAM_HEARTBEAT_SECONDS", 5.0)
+
+        def _work(ips, allowed):
+            return [{"ip": ip} for ip in ips]
+
+        events = asyncio.run(_collect(
+            stream_mod._emit_chunks(iter(pairs), len(pairs), work_chunk=_work)))
     hbs = _heartbeat_progresses(events, done=0)
     if sleep_s:
         assert len(hbs) >= 2
@@ -140,19 +167,50 @@ def test_emit_chunks_heartbeats_then_identical_tail(sleep_s):
 
 @pytest.mark.parametrize("sleep_s", [0.2, 0.0])
 def test_pooled_path_heartbeats_then_identical_tail(monkeypatch, sleep_s):
-    def _work(ips, allowed):
-        time.sleep(sleep_s)
-        return [{"ip": ip} for ip in ips]
-
     # get_pool 是公开名(patch 基线不计):换进程池为线程池,免真起
     # 子进程也免 pickle 测试局部函数;慢片靠 work_chunk 缝注入。
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
         monkeypatch.setattr(bp, "get_pool", lambda: pool)
         # 201 行 > INLINE_THRESHOLD(200)走池路;CHUNK=200 → 两片
         pairs = [(i, "203.0.113.%d" % (i % 256)) for i in range(201)]
-        events = asyncio.run(_collect(
-            stream_mod._stream_lookup(_IpExpansion(pairs), None,
-                                      work_chunk=_work)))
+        if sleep_s:
+            def _work(ips, allowed):
+                time.sleep(sleep_s)
+                return [{"ip": ip} for ip in ips]
+
+            events = asyncio.run(_collect(
+                stream_mod._stream_lookup(_IpExpansion(pairs), None,
+                                          work_chunk=_work)))
+        else:
+            # 快片(#2287 条件等待):两处修前红因都拔掉。①固定 sleep 0.0
+            # 赌「两片在一个 0.05s 间隔内跑完」,CI 2 核高载下线程起不来
+            # → 真超时发心跳 → 逐字节一致门红(修前 20 轮负载复现 8 次):
+            # 间隔放大到 5.0,第一片瞬完。②两片同窗完成时 FIRST_COMPLETED
+            # 的 finished 集合迭代序不定(progress(200)/progress(1) 谁先发
+            # 由 set 序随机,空载也复现过 done=1 先行):第二片挂 go2,测试
+            # 看到 progress(200) 才放行——两片先后完成,序列逐字节确定。
+            monkeypatch.setattr(stream_mod, "STREAM_HEARTBEAT_SECONDS", 5.0)
+            go2 = threading.Event()
+
+            def _work(ips, allowed):
+                if len(ips) > 1:
+                    return [{"ip": ip} for ip in ips]
+                go2.wait(10.0)   # 上限只兜底;progress(200) 后毫秒级被放行
+                return [{"ip": ip} for ip in ips]
+
+            async def _run():
+                events, released = [], False
+                async for raw in stream_mod._stream_lookup(
+                        _IpExpansion(pairs), None, work_chunk=_work):
+                    evt = json.loads(raw)
+                    events.append(evt)
+                    if evt["type"] == "progress" and evt["done"] == 200 \
+                            and not released:
+                        go2.set()   # 条件等待:第一片收口才放第二片
+                        released = True
+                return events
+
+            events = asyncio.run(_run())
     hbs = _heartbeat_progresses(events, done=0)
     if sleep_s:
         assert len(hbs) >= 2
@@ -253,21 +311,24 @@ class _NeverStartExecutor:
         return cf
 
 
-def test_cancel_after_first_heartbeat_closes_no_dangling():
+def test_cancel_after_first_heartbeat_closes_no_dangling(monkeypatch):
     chunk_fn = lambda keys, allowed: [(idx, {}) for idx, _ in keys]
     executor = _NeverStartExecutor()
     exp = _KeyExpansion(["k0.example"])
-
+    # #2287 条件等待:不再 sleep 0.02 赌「已进入等待步」。第一条心跳仍由
+    # 0.05s 超时发出(这是被钉的特性本身);随后把间隔放大到 30.0,第二段
+    # 等待步的取消窗口从 0.05s 变成 30s——task 起跑(sleep(0) 一次调度
+    # 交棒)后必然悬在等待步里,中途取消落点确定,不再与心跳间隔赛跑。
     async def _run():
         gen = stream_mod._finish_key_rows(exp, None, executor=executor,
                                           chunk_fn=chunk_fn)
         # 取到第一条心跳(done=0 的 progress)
         evt = json.loads(await gen.__anext__())
         assert evt == {"type": "progress", "done": 0, "total": 1}
-        # 下一次 __anext__ 重新进入心跳等待步的 asyncio.wait(间隔 0.05s),
-        # 在它等完之前中途取消任务
+        monkeypatch.setattr(stream_mod, "STREAM_HEARTBEAT_SECONDS", 30.0)
+        # 下一次 __anext__ 重新进入心跳等待步(30s 窗口);起跑后中途取消
         task = asyncio.ensure_future(gen.__anext__())
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)   # 一次调度交棒(非固定等待),task 已悬在等待步
         assert not task.done()
         task.cancel()
         try:
