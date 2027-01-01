@@ -2312,11 +2312,35 @@ _long_deferred: set[str] = set()
 
 def _last_build_total(family: str) -> float:
     """视图 meta 的 build_seconds_total;没有视图 / 旧 meta 没这个键 →
-    0.0(= 短表):首建与格式升级重建不会被让路。"""
+    0.0(= 短表):首建与格式升级重建不会被让路。没有缓存视图时退回
+    读盘上 meta.json(review-T21-r1 P2-a:进程重启后该族还没被查询过,
+    _views 是惰性的——不退回会把盘上长表当短表无条件整表重建一次;
+    读失败(无表 / 半写)照旧 0.0,首建语义不变)。"""
     hit = _views.get(family)
-    if hit is None:
-        return 0.0
-    return float(hit[1].meta.get("build_seconds_total", 0.0))
+    if hit is not None:
+        return float(hit[1].meta.get("build_seconds_total", 0.0))
+    try:
+        from ipdb import _paths
+        from ipdb._sources import _lmdb
+        base = table_base(family, _paths.data_dir())
+        epoch = _lmdb.read_ptr(base)
+        if epoch:
+            meta = json.loads(
+                (_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+            return float(meta.get("build_seconds_total", 0.0))
+    except Exception:
+        logger.debug("segtable %s: on-disk meta read failed", family,
+                     exc_info=True)
+    return 0.0
+
+
+def _stale_in_view(family: str) -> int:
+    """视图 names 里过期的源数(review-T21-r1 P3:让路判定与让路日志
+    两处共用;口径同 ensure_stale_blooms——不在视图 names 里的源不计)。"""
+    with _stale_lock:
+        hit = _views.get(family)
+        names = set(hit[1].names) if hit is not None else set()
+        return sum(1 for (f, n) in _stale if f == family and n in names)
 
 
 def _in_night_window(now: float | None = None) -> bool:
@@ -2344,11 +2368,7 @@ def _long_rebuild_reason(family: str, *, now: float | None = None
     total = _last_build_total(family)
     if total <= TUNING.get("long_build_s", _LONG_BUILD_S):
         return "short"
-    with _stale_lock:
-        hit = _views.get(family)
-        names = set(hit[1].names) if hit is not None else set()
-        stale_n = sum(1 for (f, n) in _stale
-                      if f == family and n in names)
+    stale_n = _stale_in_view(family)
     if stale_n >= TUNING.get("long_rebuild_stale_min",
                              _LONG_REBUILD_STALE_MIN):
         return "stale"
@@ -2358,12 +2378,6 @@ def _long_rebuild_reason(family: str, *, now: float | None = None
     if _in_night_window(now):
         return "night"
     return None
-
-
-def _long_rebuild_deferred(family: str, *, now: float | None = None) -> bool:
-    """设计 §7 规则 2:上次总用时 > long_build_s,且过期源 /
-    过期布隆都不到阈值、不在夜间窗口 → True(这次不建)。"""
-    return _long_rebuild_reason(family, now=now) is None
 
 
 def _wall_clock_cap(family: str, base_s: float) -> float:
@@ -2378,15 +2392,11 @@ def _wall_clock_cap(family: str, base_s: float) -> float:
                                   _LONG_BUILD_WALL_MULT) * total)
 
 
-def _defer_long_rebuild(family: str, *, now: float | None = None) -> None:
+def _defer_long_rebuild(family: str) -> None:
     """让路 = _requeue_retry(family)(10 分钟后按去抖节奏复查,
     不新增「等到窗口再建」的定时器)+ 连着让路只记第一条 info。"""
     total = _last_build_total(family)
-    with _stale_lock:
-        hit = _views.get(family)
-        names = set(hit[1].names) if hit is not None else set()
-        stale_n = sum(1 for (f, n) in _stale
-                      if f == family and n in names)
+    stale_n = _stale_in_view(family)
     bloom_mib = stale_bloom_bytes(family) / (1024.0 * 1024.0)
     if family not in _long_deferred:
         logger.info(
@@ -2580,9 +2590,17 @@ def _timer_loop(stop_ev: threading.Event,
                 _timer_wake.wait(min(wait_s, poll_s))
                 continue
             with _pending_lock:
+                fired = set(_pending)
                 _pending.clear()
                 _pending_since = None
                 _debounce_deadline = 0.0
+            # P1(review-T21-r1 / OCR-2323-1):只因失败 / 让路复查的
+            # __retry__ 标记而醒的那一轮,只处理自带标记的族——否则长表
+            # 让路自成稳态(复查每到点又让路又登记),兄弟短表每个去抖
+            # 周期被整表重建一次。真有源终态登记的那一轮 fired 里有源名
+            # (非 __retry__ 前缀),两族照旧都过判定,既有口径不变。
+            pure_retry = bool(fired) and all(
+                k.startswith("__retry__:") for k in fired)
             for family in _FAMILIES:
                 if stop_ev.is_set():
                     return
@@ -2592,6 +2610,8 @@ def _timer_loop(stop_ev: threading.Event,
                 reason = _long_rebuild_reason(family)
                 if reason is None:
                     _defer_long_rebuild(family)
+                elif pure_retry and "__retry__:" + family not in fired:
+                    continue
                 else:
                     _long_deferred.discard(family)
                     if reason != "short":

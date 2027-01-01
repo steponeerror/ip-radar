@@ -12,6 +12,7 @@ import datetime as dt
 import ipaddress
 import lmdb
 import pytest
+import threading
 import time
 import types
 from zoneinfo import ZoneInfo
@@ -19,6 +20,8 @@ from zoneinfo import ZoneInfo
 from ipdb import _segtable as st
 
 from ipdb._sources import _lmdb
+
+from _segtable_fakes import _FakeProc
 
 
 # ---------------------------------------------------------------- 夹具 ----
@@ -181,7 +184,7 @@ def test_long_table_deferred_outside_window():
     st._views["v4"] = ("1", _long_view())
     with st._stale_lock:
         st._stale.add(("v4", "alpha"))   # 1 个过期源 < 64
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is True
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is None
 
 
 def test_short_table_not_deferred():
@@ -189,7 +192,7 @@ def test_short_table_not_deferred():
     with st._stale_lock:
         st._stale.add(("v4", "alpha"))
     # 边界:上次总用时 ≤ 600 秒算短表,不让路
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is False
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is not None
 
 
 def test_stale_threshold_forces_rebuild():
@@ -197,40 +200,24 @@ def test_stale_threshold_forces_rebuild():
     st._views["v4"] = ("1", _long_view(names))
     with st._stale_lock:
         st._stale.update(("v4", n) for n in names)
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is False
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is not None
     # 63 个 → 仍让路
     with st._stale_lock:
         st._stale.discard(("v4", "src63"))
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is True
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is None
 
 
 def test_bloom_threshold_forces_rebuild(monkeypatch):
     st._views["v4"] = ("1", _long_view())
     monkeypatch.setattr(st, "stale_bloom_bytes",
                         lambda family=None: 32 << 20)
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is False
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is not None
     monkeypatch.setattr(st, "stale_bloom_bytes",
                         lambda family=None: (32 << 20) - 1)
-    assert st._long_rebuild_deferred("v4", now=_BERLIN_NOON) is True
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is None
 
 
 # -------------------------------------------------------- 7 计时线程 ----
-
-class _FakeProc:
-    """建表子进程桩(rc=0 立即完成;形状同 test_segtable_rebuild 同名类)。"""
-
-    def __init__(self):
-        self.returncode = 0
-
-    def communicate(self, timeout=None):
-        return (b"ok", None)
-
-    def terminate(self):
-        pass
-
-    def wait(self, timeout=None):
-        return 0
-
 
 def _recorder(procs):
     """返回记录族名的 spawn 桩(公开名 SPAWN_BUILD,不占私名 patch 基线 #557)。"""
@@ -336,17 +323,131 @@ def test_deferred_logs_once(caplog, monkeypatch):
     with st._stale_lock:
         st._stale.add(("v4", "alpha"))
     with caplog.at_level(logging.INFO, logger=st.logger.name):
-        st._defer_long_rebuild("v4", now=_BERLIN_NOON)
-        st._defer_long_rebuild("v4", now=_BERLIN_NOON)
+        st._defer_long_rebuild("v4")
+        st._defer_long_rebuild("v4")
         deferred = [r for r in caplog.records if "deferred" in r.message
                     and "v4" in r.message]
         assert len(deferred) == 1
         # 真建(短表语义模拟 = 直接放行)之后复位,下次让路再记一条
         st._long_deferred.discard("v4")
-        st._defer_long_rebuild("v4", now=_BERLIN_NOON)
+        st._defer_long_rebuild("v4")
         deferred = [r for r in caplog.records if "deferred" in r.message
                     and "v4" in r.message]
         assert len(deferred) == 2
     # 让路复用 _requeue_retry:复查登记在 _pending
     with st._pending_lock:
         assert "__retry__:v4" in st._pending
+
+
+# ------------------------------------------------- r1 修复(review-T21-r1)----
+
+def test_pure_retry_round_spares_sibling_short_table(monkeypatch, tmp_path):
+    """P1(OCR-2323-1):长表窗外让路的复查轮(._pending 里只有
+    __retry__ 标记)不重建兄弟短表——否则长表让路自成稳态,短表每个
+    去抖周期整表重建一次。首轮真登记(短表有真变更)照常建一次。"""
+    _small_tuning(monkeypatch)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(st, "ensure_stale_blooms", lambda family, root: {})
+    procs = []
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
+    _night_window(monkeypatch, inside=False)
+    st._views["v4"] = ("1", _long_view())                    # 长表 → 让路
+    st._views["v6"] = ("1", _fake_view(600.0, ["alpha"]))    # 短表
+    st.on_task_terminal({"state": "done", "source": "alpha"})
+    # 首轮短表建一次;之后复查轮短表零重建。采样跨 3 个以上去抖周期,
+    # 若短表被复查轮反复重建(bug 形态)提前退出。
+    deadline = time.monotonic() + 3 * 0.25 + 1.5
+    while time.monotonic() < deadline:
+        if procs.count("v6") >= 3:
+            break
+        time.sleep(0.02)
+    assert [f for f in procs if f == "v4"] == []
+    assert procs.count("v6") == 1
+
+
+def test_last_build_total_reads_disk_meta_without_view(monkeypatch, tmp_path):
+    """P2-a:进程重启后视图未载入,_last_build_total 退回读盘上 meta.json
+    ——盘上长表不会被当短表无条件整表重建一次。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    from ipdb._sources import _lmdb
+    base = st.table_base("v4", tmp_path)
+    d = _lmdb.env_dir(base, 1)
+    d.mkdir(parents=True)
+    (d / "meta.json").write_text('{"build_seconds_total": 900.0}')
+    _lmdb.ptr_path(base).write_text("1")
+    assert st._last_build_total("v4") == 900.0
+    assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is None
+    # 对照:盘上没有表(首建)= 短表,不被让路
+    assert st._last_build_total("v6") == 0.0
+    assert st._long_rebuild_reason("v6", now=_BERLIN_NOON) == "short"
+
+
+def test_build_family_now_uses_wall_clock_cap(monkeypatch, tmp_path, caplog):
+    """P3:_build_family_now 的 max_wait_s 走 _wall_clock_cap(R15)。
+    长表视图 + 挂起的桩 + max_wait_s=0.05:帽应为 3 × 900 = 2700,
+    0.3 秒后关停不是 timed_out;若直接用短帽会先按 0.05 秒超时。"""
+    import logging
+    monkeypatch.setitem(st.TUNING, "max_wait_s", 0.05)
+    monkeypatch.setitem(st.TUNING, "poll_s", 0.05)
+    st._views["v4"] = ("1", _long_view())
+    valve = types.SimpleNamespace(try_acquire=lambda: True,
+                                  on_finish=lambda: None)
+
+    class _Mgr:
+        def notify_valve_changed(self):
+            pass
+
+    procs = []
+    stop_ev = threading.Event()
+    result = []
+
+    def _spawn(family, root):
+        procs.append(family)
+        return _FakeProc(hang=True)
+
+    with caplog.at_level(logging.INFO, logger=st.logger.name):
+        th = threading.Thread(target=lambda: result.append(
+            st._build_family_now("v4", tmp_path, stop_ev, _spawn=_spawn,
+                                 _valve=valve, manager=_Mgr())), daemon=True)
+        th.start()
+        _wait(lambda: len(procs) == 1, what="build started")
+        time.sleep(0.3)
+        stop_ev.set()
+        th.join(timeout=10)
+    assert result == [False]
+    timed_out = [r for r in caplog.records if "timed out" in r.getMessage()]
+    assert timed_out == []
+    with st._pending_lock:
+        assert "__retry__:v4" in st._pending
+
+
+def test_timer_night_release_resets_deferred_log(caplog, monkeypatch, tmp_path):
+    """P3:夜间放行走 _long_deferred.discard 后,下一次窗外让路要再记
+    一条 deferred info(此前 discard 分支没有测试走到)。"""
+    import logging
+    _small_tuning(monkeypatch)
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(st, "ensure_stale_blooms", lambda family, root: {})
+    procs = []
+    monkeypatch.setattr(st, "SPAWN_BUILD", _recorder(procs))
+    for family in st._FAMILIES:
+        st._views[family] = ("1", _long_view())
+
+    def _deferred_count():
+        return sum(1 for r in caplog.records
+                   if "deferred" in r.getMessage() and "v4" in r.getMessage())
+
+    with caplog.at_level(logging.INFO, logger=st.logger.name):
+        _night_window(monkeypatch, inside=False)
+        st.on_task_terminal({"state": "done", "source": "alpha"})
+        _wait(lambda: _deferred_count() >= 1, what="first deferred log")
+        assert len(procs) == 0
+        # 夜间放行:两族真建(discard 分支走到)
+        _night_window(monkeypatch, inside=True)
+        st.on_task_terminal({"state": "done", "source": "beta"})
+        _wait(lambda: len(procs) >= 2, what="both families built")
+        # 再窗外让路:第二条 deferred info 要出现
+        _night_window(monkeypatch, inside=False)
+        st.on_task_terminal({"state": "done", "source": "gamma"})
+        _wait(lambda: _deferred_count() >= 2, what="second deferred log")
+        assert _deferred_count() == 2
