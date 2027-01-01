@@ -2549,14 +2549,23 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
 def scan_view(family: str) -> "SegTable | None":
     """扫描接线的取视图(#2193 a3):开关关 / 无表 → None;load 抛错按族
     降级(_note_degrade,warning 每族每进程一次)返回 None。与 query_skip_names
-    的取视图同一套守卫;视图由进程缓存(_views)整场持有,扫描期中途换表
+    的取视图同一套守卫,含降级门(OCR-2336-1 六跑:探针命中是第一个
+    「视图仍在缓存、members() 又不抛错」的降级原因,已降级族把缓存视图
+    交给扫描器会让扫描按空成员集静默变少 → 返 None 全问,宁多问);
+    视图由进程缓存(_views)整场持有,扫描期中途换表
     不换视图(裁决 1:无终态钩子、无周期对账)。开关由调用方(UnitScanner
     .__init__)先判,get_view 第一行也判,这里不再重复。"""
     try:
-        return get_view(family)
+        view = get_view(family)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         _note_degrade(family, e)
         return None
+    if view is None:
+        return None
+    with _degrade_lock:
+        if family in _degraded:   # 降级门(与 query_skip_names 同款)
+            return None
+    return view
 
 
 def view_epoch_of(view: "SegTable", name: str) -> "str | None":
