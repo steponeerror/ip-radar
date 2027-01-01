@@ -419,6 +419,26 @@ describe("queryIpsStream (row protocol v2)", () => {
     expect(out.error_code).toBe("internal");
   });
 
+  // #2243:整条流总时长帽到点,服务端发 done-error(code=total_deadline)
+  // 收尾——读侧透传,读法与 U1 同路;done 键集不变,StreamEvent 不动。
+  it("#2243:done code total_deadline → outcome.error_code 透传", async () => {
+    const ndjson = [
+      `{"type":"start","total":2}`,
+      `{"type":"row","idx":0,"result":{"ip":"8.8.8.8"}}`,
+      `{"type":"done","invalid_lines":0,"ipv6_unsupported":0,"error":"stream exceeded total time cap","code":"total_deadline"}`,
+    ].join("\n");
+    const reader = (async function* () {
+      yield new TextEncoder().encode(ndjson + "\n");
+    })();
+    fetchMock().mockResolvedValue({
+      ok: true,
+      body: { getReader: () => ({ read: () => reader.next() }) },
+    });
+
+    const out = await queryIpsStream(["8.8.8.8"], () => {});
+    expect(out.error_code).toBe("total_deadline");
+  });
+
   it("clean EOF without done → error 'stream ended before done'", async () => {
     // 代理截断/进程被杀的干净关闭: start+row 已到但 done 永不到来
     const ndjson = [
