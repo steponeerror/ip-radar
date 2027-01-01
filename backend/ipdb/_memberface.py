@@ -23,9 +23,6 @@ PAGE_SEGS = 1024  # 轴页大小,与 _segtable 的 _SPARSE_EVERY 同口径
 PRES_BYTES = PAGE_SEGS // 8  # 128 B 存在位图
 WORDS = PRES_BYTES // 8  # 每页 16 个 u64 字
 
-_FACE_FILES = ("strec.bin", "rows.bin", "rows.off", "blk.off")
-
-
 def _leb128(x: int) -> bytes:
     if x < 0:
         raise ValueError("LEB128 差分编码要求升序行,遇到负值")

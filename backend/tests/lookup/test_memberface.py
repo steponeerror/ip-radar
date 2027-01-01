@@ -4,7 +4,6 @@
 不在单测里跑)。布局出处:design-members-compress.md §3 表 F。
 """
 import numpy as np
-import pytest
 
 from ipdb._memberface import PAGE_SEGS, PRES_BYTES, verify, write_member_face
 
