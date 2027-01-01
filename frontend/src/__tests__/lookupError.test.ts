@@ -135,6 +135,15 @@ describe("outcomeToBanner (流式 done.error 映射)", () => {
     ).toEqual({ key: "lookup.error.stream_truncated" });
   });
 
+  it("#2243 done.code=total_deadline → 专门句键,信封串不上屏", () => {
+    expect(
+      outcomeToBanner(
+        { error: "stream exceeded total time cap", error_code: "total_deadline" },
+        "lookup.queryFailed",
+      ),
+    ).toEqual({ key: "lookup.error.total_deadline" });
+  });
+
   it("backend done.error(internal)→ fallback 键 + 错误串次要行", () => {
     expect(outcomeToBanner({ error: "boom", error_code: "internal" }, "lookup.queryFailed")).toEqual({
       key: "lookup.queryFailed",
@@ -162,6 +171,20 @@ describe("lookup.error.invalid_key locale 句子(#678 F1b)", () => {
 });
 
 // #1372:公开页单查 403 与批量提示的定稿句(决定记录「文案定稿」④⑤)——
+// #2243:整条流总时长帽的两份 locale 句子钉死(不复用 lookup.error.timeout
+// ——那描述的是前端 30s/120s 守卫;parity.test 只比键集,不比句子内容)
+describe("lookup.error.total_deadline locale 句子(#2243)", () => {
+  const readLocale = (name: string): Record<string, string> =>
+    JSON.parse(readFileSync(join(import.meta.dirname, "../i18n/locales", name), "utf8"));
+
+  it("en/zh 句子与任务书逐字一致", () => {
+    expect(readLocale("en.json")["lookup.error.total_deadline"])
+      .toBe("The query exceeded the total time cap (10 minutes) and was terminated early — try a smaller batch");
+    expect(readLocale("zh-CN.json")["lookup.error.total_deadline"])
+      .toBe("查询超过总时长上限（10 分钟），服务端已提前收尾，请缩小批量后重试");
+  });
+});
+
 // 照 invalid_key 先例直接读 locale 逐字钉住,改词典即红。
 describe("#1372 locale 句子(定稿④⑤ + 通用退路)", () => {
   const readLocale = (name: string): Record<string, string> =>
