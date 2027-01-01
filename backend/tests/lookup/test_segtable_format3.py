@@ -302,3 +302,51 @@ def test_warm_format2_list_unchanged(tmp_path, monkeypatch):
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
     assert got == {"starts.u32", "sparse.idx", "enrich.u8", "sbloom.bin"}
+
+
+def test_zero_byte_face_files_dense_family_load(tmp_path):
+    """全密集族(n_tseg = 0)的格式 3 表能加载(OCR-2334-1 / review-T38-r1
+    P1-A):rows.bin 0 字节是合法文件,rows_len 按 0 校验;strec.bin 同况
+    0 字节走 allow_empty(P3-E,与格式 2 的 test_zero_byte_member_files_load
+    可加载语义对齐)。夹具同款:全密集格式 2 目录套转码。"""
+    names = ["a_src", "b_src"]
+    ivs = [("a_src", 100, 200), ("b_src", 150, 300)]
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, names, names, ivs)  # 全部密集
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "rows.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta3, d)
+    try:
+        assert t.row_pages_read() == 0  # 加载不碰成员面
+        assert t.members(180) == ["a_src", "b_src"]
+        assert t.members(120) == ["a_src"]
+        assert t.members(400) == []
+    finally:
+        t.close()
+
+
+def test_zero_byte_strec_loads(tmp_path):
+    """nseg = 0 时 strec.bin 0 字节(re review-T38-r1 P3-E):走
+    allow_empty,与格式 2 的 0 字节可加载语义对齐,不炸 mmap。"""
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, ["a_src"], ["a_src"], [])
+    assert meta["nseg"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "strec.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta3, d)
+    try:
+        assert t.members(12345) == []
+    finally:
+        t.close()
+
+
+def test_sparse_every_mismatch_rejected(tmp_path):
+    """sparse_every 闸(review-T38-r1 P2-A;任务书「合并顺序与归属」④):
+    meta.sparse_every != 成员面页宽 1024 → ValueError 点名 sparse_every,
+    不静默错位读位图。"""
+    _t2, _t3, _meta3, d3 = _seg_pair(tmp_path)
+    meta = _meta_of(d3)
+    meta["sparse_every"] = 2048
+    with pytest.raises(ValueError, match="sparse_every"):
+        st.SegTable("v4", meta, d3)
