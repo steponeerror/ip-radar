@@ -1866,11 +1866,12 @@ def _blocks_of_env(env, width: int, *, max_records: int,
     _set_reader4/_set_reader6 已开的那把,py-lmdb 3.0.0 禁同进程再
     lmdb.open 同一环境(事实包 §1)。v6(width=16)块号 80 位超 uint64
     键域:逐块经 _fold_block 折进 64 位再灌(修一审 P0);折叠不保序,
-    跨块展开走 Python range 逐块折(块区间已被 max_blocks 封顶,≤ 2^20)。"""
+    跨块展开走 Python range 逐块折(块区间已被 max_blocks 封顶,≤ 2^20);
+    建读两侧同走 _fold_block ⇒ 换折叠函数两侧一起变(钉子
+    test_build_and_read_share_fold_function)。"""
     import numpy as np
 
     shift = 8 if width == 4 else 48
-    mask64 = (1 << 64) - 1
     chunks: list = []
     total = 0
     records = 0
@@ -1889,14 +1890,13 @@ def _blocks_of_env(env, width: int, *, max_records: int,
                 total += b1 - b0 + 1
                 if total > max_blocks:
                     return None
-                if b1 <= mask64:
+                if b1 <= _MASK64:
                     chunks.append(np.arange(b0, b1 + 1, dtype=np.uint64))
                 else:
-                    # 80 位块号:逐块折叠成 uint64(区间长已被上面
-                    # max_blocks 拦住,Python 循环代价有界)
+                    # 80 位块号:逐块经 _fold_block 折叠成 uint64(区间长已被上面
+                    # max_blocks 拦住,Python 循环代价有界;与读侧同一函数)
                     chunks.append(np.fromiter(
-                        ((b & mask64) ^ (b >> 64)
-                         for b in range(b0, b1 + 1)),
+                        (_fold_block(b) for b in range(b0, b1 + 1)),
                         dtype=np.uint64, count=(b1 - b0 + 1)))
     except Exception:
         logger.exception("segtable: stale bloom block scan failed")
@@ -2212,12 +2212,17 @@ def query_skip_names(addr) -> "frozenset[str] | None":
     with _stale_lock:
         # r2 修:按 (族, 源名) 查集合;仍只做成员判断,零额外 IO。
         # T20:过期源先问布隆(_bloom_says_absent 锁内查,说「不在」
-        # 才并入可跳集;说「在」/记录失效照直问,宁少算)。
-        return frozenset(
-            n for n in view.names
-            if n not in member
-            and ((family, n) not in _stale
-                 or _bloom_says_absent(family, n, block)))
+        # 才并入可跳集;说「在」/记录失效照直问,宁少算)。布隆一侧
+        # 兜异常(二审 P3):视为「在」照直问,异常不上抛炸整次查询
+        # (Registry.collect 无 try,同一审 P0 的上抛路径)。
+        def _absent(n: str) -> bool:
+            try:
+                return ((family, n) not in _stale
+                        or _bloom_says_absent(family, n, block))
+            except Exception:
+                logger.exception("segtable %s: bloom consult raised for %s", family, n)
+                return False
+        return frozenset(n for n in view.names if n not in member and _absent(n))
 
 
 def _get_valve():

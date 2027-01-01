@@ -344,7 +344,7 @@ def test_v6_bloom_built_and_lookup_does_not_raise(seg_env, monkeypatch):
     空布隆,普通全球单播地址 lookup 在 query_skip_names 抛 ValueError。
     断言:布隆非空、覆盖块在 / 未覆盖块不在、普通 v6 地址 lookup 不抛、
     覆盖块内地址 on == off 逐字节相同。
-    记录用 /64(/128):块号 = 地址 >> 48(80 位),/48 记录跨 2^32 个块
+    记录用 /64(/128):块号 = 地址 >> 48(80 位),/16 记录跨 2^32 个块
     超 stale_bloom_max_blocks 会被宁少算拒建,/64 跨 2^16 块在预算内。
     次序:先建 v6 表(表里只有 /64 纪元),再刷源加 /128 新纪元
     ——表落后于源,对账才把源留在过期集(与 v4 各测试同一前提)。"""
@@ -392,6 +392,44 @@ def test_v6_bloom_built_and_lookup_does_not_raise(seg_env, monkeypatch):
     on_results = [_seg_snapshot(*_registry.lookup_with_input(ip))
                   for ip in ips]
     assert off_results == on_results
+
+
+def test_build_and_read_share_fold_function(seg_env):
+    """P2 钉子(二审 2027-01-01):建侧与读侧必须同一折叠函数。把
+    _fold_block 整体换成另一合法折叠(uint64 截断)后,建灌的键与问的
+    键应一起跟着变——旧实现建侧是内联手抄的 XOR 折叠、只读侧走
+    _fold_block,换函数后覆盖块的键错位,布隆也说「不在」(会误跳)。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    inst = by_name["blocklist_de"]
+    _rebuild_source_records_v6(inst, V6_RECORDS["blocklist_de"])
+    for s in insts:
+        s._set_reader6(None, False)
+    try:
+        st.build_family("v6", root, sources=st.collect_sources("v6"))
+    finally:
+        for s in insts:
+            s.load()
+    _rebuild_source_records_v6(
+        inst, V6_RECORDS["blocklist_de"]
+        + [("2a00:1450:4001:0813::200e/128", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    st._views.clear()
+    # 两侧共用的折叠函数在建之前整体换成截断(uint64 键域内的另一合法折叠)
+    # ——建灌的键与问的键都应跟着变;旧实现建侧是内联手抄的 XOR 折叠,
+    # 不受换函数影响,覆盖块的键错位,布隆也说「不在」(会误跳)。
+    # 直接重绑不用 monkeypatch(#557 私名 patch 基线只能降)。
+    orig_fold = st._fold_block
+    st._fold_block = lambda b: b & ((1 << 64) - 1)
+    try:
+        assert st.ensure_stale_blooms("v6", root)["built"] == ["blocklist_de"]
+        covered = st._block_of(
+            int(ipaddress.ip_address("2a00:1450:4001:0813::200e")), "v6")
+        # 建读同一函数 ⇒ 换函数后覆盖块键仍在布隆里 ⇒ 说「在」照直问
+        # (回 True = 说「不在」= 建灌的键与问的键错位,两侧折叠不一致)
+        assert st._bloom_says_absent("v6", "blocklist_de", covered) is False
+    finally:
+        st._fold_block = orig_fold
 
 
 def test_build_refuses_when_reader_swaps_mid_scan(seg_env, monkeypatch):
