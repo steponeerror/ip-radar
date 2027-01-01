@@ -335,7 +335,8 @@ def test_load_dispatches_format3(tmp_path, monkeypatch):
 
 def test_warm_format3_list(tmp_path, monkeypatch):
     """_warm.segtable_files 认格式 3:清单 = T39 登记处常量(一审
-    P1-A:不各写一份;登记处含 sbloom 就跟着保温)。"""
+    P1-A:不各写一份;登记处不含 sbloom,T39 一审 P2-A 取代旧的
+    Q3(a) 暂留保温口径)。"""
     from ipdb import _paths
     from ipdb import _warm
     from ipdb import _segtable
@@ -347,7 +348,8 @@ def test_warm_format3_list(tmp_path, monkeypatch):
     d3 = tmp_path / "segtable.v4.1"
     _write_format2_dir(d3, _NAMES, _DENSE, _INTERVALS)
     _to_format3_inplace(d3)
-    # sbloom 在目录里(登记处含它);清单跟登记处常量走
+    # sbloom 在目录里(过渡期暂留,T41 删)但不进清单(登记处已不含它,
+    # T39 一审 P2-A);清单跟登记处常量走
     assert (d3 / "sbloom.bin").exists()
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
@@ -413,3 +415,102 @@ def test_multipage_format3_matches_format2(tmp_path):
     finally:
         t2.close()
         t3.close()
+def test_zero_byte_face_files_dense_family_load(tmp_path):
+    """全密集族(n_tseg = 0)的格式 3 表能加载(review-T38-r1 P1-A
+    P1-A):rows.bin 0 字节是合法文件,rows_len 按 0 校验;strec.bin 同况
+    0 字节走 allow_empty(P3-E,与格式 2 的 test_zero_byte_member_files_load
+    可加载语义对齐)。夹具同款:全密集格式 2 目录套转码。"""
+    names = ["a_src", "b_src"]
+    ivs = [("a_src", 100, 200), ("b_src", 150, 300)]
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, names, names, ivs)  # 全部密集
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "rows.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta3, d)
+    try:
+        assert t.members(180) == ["a_src", "b_src"]
+        assert t.members(120) == ["a_src"]
+        assert t.members(400) == []
+        # 三次查询后:P3-B(review-T38-r2)——全密集段也走成员面
+        # (每查 row_pages +1,docstring「命中或未命中都 +1」),
+        # 但永不碰成员表页
+        assert t.row_pages_read() == 3
+        assert t.member_pages_read() == 0
+    finally:
+        t.close()
+
+
+def test_dense_only_format3_load_and_no_rebuild(tmp_path, monkeypatch):
+    """全密集源表(全部源都在 DENSE_SOURCE_NAMES,n_tseg = 0)的格式 3
+    读侧(review-T40-r1 P2-C / OCR-2336-1,T38 归属):write_member_face
+    在 n = 0 时写 rows.bin 0 字节、rows.off 4 字节,load() 要成功、
+    needs_rebuild 为 False、members() 回密集源集合——不得在 _rows is None
+    上抛 TypeError(降级违约)。加载期防线见 r1 P1-A 的 rows_len 折 0。"""
+    from ipdb import _paths
+    from ipdb._sources import _lmdb
+
+    names = ["a_src", "b_src"]
+    ivs = [("a_src", 100, 200), ("b_src", 150, 300)]
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, names, names, ivs)  # 全部密集
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "rows.bin").stat().st_size == 0
+    assert (d / "rows.off").stat().st_size == 4
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(st, "segtable_enabled", lambda: True)
+    monkeypatch.setattr(st, "table_base", lambda fam, root: tmp_path / "base")
+    monkeypatch.setattr(_lmdb, "read_ptr", lambda base: 7)
+    monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: d)
+    t = st.load("v4", tmp_path)
+    assert t is not None and t.format == 3
+    try:
+        assert st.needs_rebuild("v4", tmp_path) is False
+        assert t.members(180) == ["a_src", "b_src"]
+        assert t.members(120) == ["a_src"]
+        assert t.members(400) == []
+    finally:
+        t.close()
+
+
+def test_zero_byte_enrich_u8_rejected(tmp_path):
+    """enrich.u8 恰 0 字节且 nb_dense > 0、nseg > 0(review-T38-r2 P2-A):
+    allow_empty 折成 0 后仍要过同一条长度自检,加载期拒载(不挪到
+    查询路径打栈日志)。nseg = 0 的合法 0 字节另见
+    test_zero_byte_strec_loads / test_zero_byte_face_files_dense_family_load。"""
+    for format3 in (False, True):
+        d = tmp_path / ("f3" if format3 else "f2")
+        meta = _write_format2_dir(d, _NAMES, _DENSE, _INTERVALS)
+        assert meta["nseg"] > 0 and len(_DENSE) > 0
+        if format3:
+            meta = _to_format3_inplace(d)
+        (d / "enrich.u8").write_bytes(b"")
+        with pytest.raises(ValueError, match="enrich"):
+            st.SegTable("v4", meta, d)
+
+
+def test_zero_byte_strec_loads(tmp_path):
+    """nseg = 0 时 strec.bin 0 字节(re review-T38-r1 P3-E):走
+    allow_empty,与格式 2 的 0 字节可加载语义对齐,不炸 mmap。"""
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, ["a_src"], ["a_src"], [])
+    assert meta["nseg"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "strec.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta3, d)
+    try:
+        assert t.members(12345) == []
+    finally:
+        t.close()
+
+
+def test_sparse_every_mismatch_rejected(tmp_path):
+    """sparse_every 闸(review-T38-r1 P2-A;任务书「合并顺序与归属」④):
+    meta.sparse_every != 成员面页宽 1024 → ValueError 点名 sparse_every,
+    不静默错位读位图。"""
+    _t2, _t3, _meta3, d3 = _seg_pair(tmp_path)
+    meta = _meta_of(d3)
+    meta["sparse_every"] = 2048
+    with pytest.raises(ValueError, match="sparse_every"):
+        st.SegTable("v4", meta, d3)

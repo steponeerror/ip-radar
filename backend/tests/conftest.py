@@ -531,7 +531,37 @@ def dns_default_singletons_hygiene():
     _reset_dns_default_singletons()
 
 
-_BACKGROUND_STOP_WAIT_S = 10.0
+_BACKGROUND_STOP_WAIT_BASE_S = 10.0
+# 封顶:#2328——放大只解决「慢」,不掩盖「卡死」;封顶让真卡死仍然
+# 在有界时间内报错(线程是 daemon,进程退出时被丢弃,不另杀)。
+_BACKGROUND_STOP_WAIT_CAP_S = 60.0
+
+
+def _background_stop_wait_s():
+    """#2328:停线程等待预算,按登记表里带等待动作的条数放大。
+
+    依据:diag-2244-teardown.md——总时限是整池预算,`stop_all_and_wait`
+    按「剩余墙钟 ÷ 还没等的条数」均分(均分规则本身不改,所有者
+    2026-12-25 裁决 Q18);测试留下一个 5 秒不可中断的等待动作在飞时,
+    update-manager 的 _join 分到的份额不够,#2244/#2246 同族
+    teardown 红。新口径(主会话裁决 2027-01-02):总时限 = 10 秒 ×
+    调用那一刻登记表里带等待动作的条数,封顶 60 秒;与 worker 数、
+    核数无关——CI 用 `-n auto`,worker 数恒等于核数,按 worker 数
+    放大的公式在 CI 是空操作。每条等待者封顶前至少拿到 10 秒;
+    真卡死由封顶保证仍在有界时间内报错。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    waiters = _background.wait_count()
+    return min(_BACKGROUND_STOP_WAIT_CAP_S,
+               _BACKGROUND_STOP_WAIT_BASE_S * waiters)
+
+
+def _teardown_stop_background():
+    """停全部后台件并按预算等,回(没等完的名单, 实际等待预算)。
+    拆出来是为了守卫单测可以直接喂一个永不停的假线程钉超时路径。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    wait_s = _background_stop_wait_s()
+    unfinished = _background.stop_all_and_wait(wait_s)
+    return unfinished, wait_s
 
 
 @pytest.fixture(autouse=True)
@@ -547,11 +577,11 @@ def background_threads_teardown():
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
     before = set(_background.names())
     yield
-    unfinished = _background.stop_all_and_wait(_BACKGROUND_STOP_WAIT_S)
+    unfinished, wait_s = _teardown_stop_background()
     for name in set(_background.names()) - before:
         _background.unregister(name)
     assert not unfinished, (
-        f"后台线程没在 {_BACKGROUND_STOP_WAIT_S:g} 秒内停下: {sorted(unfinished)}")
+        f"后台线程没在 {wait_s:g} 秒内停下: {sorted(unfinished)}")
 
 
 @pytest.fixture

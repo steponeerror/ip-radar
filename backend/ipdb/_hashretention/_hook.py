@@ -437,6 +437,132 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
     return None
 
 
+# ── 盘忙让路(#2327,裁决 rulings-2027-01-02-0126 Q1;facts-archive-
+# codelake.md §3 候选 1)────────────────────────────────────────
+# 归档挪出重建名额后,播种车道与重建车道在盘上正面相遇:重建在写时
+# 归档每行一次统计表 4K 冷读(facts §2 实测:apply 期宿主 sda %util
+# 95.6%、系统 %iowait 52.8%),双方一起掉速。所以开一轮归档前先看:
+# 重建在途(父进程任务表有非终态任务)或短窗 iowait 高于阈值 → 等
+# busy_poll_s 重看。归档已在跑时重建进来不抢沿用现有让渡锁
+# yield_lock(_index.py,#2170),本组函数只管「开轮前」这一个方向。
+TUNING = {"iowait_threshold": 0.25,
+          "iowait_window_s": 1.0,
+          "busy_poll_s": 5.0}
+# 阈值依据:慢盘宿主重建/归档期实测 %iowait ~50%+(facts §5),空闲
+# 基线 <5%,0.25 取中留余量;窗口 1 秒 = /proc/stat 两次采样的最小
+# 可用粒度;轮询 5 秒与调度扫描节奏同量级,探针本身便宜。TUNING 是
+# 公开测试缝(照 _segtable.TUNING 口径:测试 setattr,生产只读)。
+# 口径(review-2327-r1 P2-A 最小裁):iowait 半边按小核宿主标定——
+# 比值 = 全 CPU iowait jiffies / 总 jiffies,单线程等盘的上限 ≈ 1/nCPU
+# (生产 2 核实测 52.8% 可达;≥5 核宿主即使盘忙也基本不触发),多核
+# 宿主主要靠「重建在途」信号让路。按 cpu_count 归一进候选清单,等
+# 所有者裁,本票不改阈值关系。
+LAST_QUIET_AT = 0.0        # 上次「盘闲」判定的 monotonic 时刻(wait_disk_quiet 用;
+                            # 公开名,测试直接复位,#557 私名 patch 基线只许降)
+
+
+def _iowait_sample(path="/proc/stat"):
+    """读 path 的 cpu 行,回 (总 jiffies, iowait jiffies);非 Linux
+    / 读坏回 None(探针 best-effort,拿不到读数 = 不让路)。
+    列序(review-2327-r1 P0-A):user nice system idle iowait irq softirq
+    steal — iowait 是第 5 列(vals[4]);分母只取前 8 列,guest /
+    guest_nice 已含在 user 里,算进总和会重复计(review P3-1)。"""
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                if line.startswith(b"cpu "):
+                    vals = [int(v) for v in line.split()[1:]]
+                    return (sum(vals[0:8]), vals[4])    # 第 5 列 = iowait
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def _rebuild_in_flight() -> bool:
+    """父进程任务表里有非终态任务(state 不在 TASK_STATES_TERMINAL:
+    排队 / 运营轮 running / 下载 / 重建都算)→ 盘上有人在写。终态词表
+    只认 ipdb._task_state 的单一来源(#2335 一审 P1-D,不手抄元组)。
+    盲区(#2335 一审 P2-D):段表 / 键表整表重建直接抢建表阀门、不进
+    任务表,这个信号看不见它们——那类盘忙只靠 iowait 半边兜(且按
+    P2-A 口径仅小核宿主有效);阀门缝并入忙信号进候选清单。
+    导入失败(归档子进程里没有任务表)回 False(fail-open,探针绝不
+    挡播种;留一行 DEBUG 可证伪)。"""
+    try:
+        from ipdb import _registry
+        snap = _registry.manager.snapshot()
+    except Exception:            # noqa: BLE001 — 探针绝不挡播种
+        _log.debug("_rebuild_in_flight: snapshot unavailable, fail-open",
+                   exc_info=True)
+        return False
+    from ipdb._task_state import TASK_STATES_TERMINAL
+    for t in snap.get("tasks", []):
+        st = t.get("state")
+        if st is not None and st not in TASK_STATES_TERMINAL:
+            return True
+    return False
+
+
+def _disk_busy(*, probe=None, rebuild_in_flight=None) -> bool:
+    """重建在途,或 iowait_window_s 短窗里 iowait 占比高于阈值 → 盘忙。
+    probe / rebuild_in_flight:测试缝(缺省 None = 真探针/真任务表)。
+    盲区(P2-D):段表 / 键表整表重建不进任务表,重建在途信号看不见,
+    只剩 iowait 半边兜(仅小核宿主有效,见 TUNING 注释)。"""
+    rif = rebuild_in_flight if rebuild_in_flight is not None \
+        else _rebuild_in_flight
+    prb = probe if probe is not None else _iowait_sample
+    if rif():
+        return True
+    window = TUNING["iowait_window_s"]
+    a = prb()
+    if a is None or window <= 0:
+        return False
+    time.sleep(window)
+    b = prb()
+    if b is None:
+        return False
+    dtot, dio = b[0] - a[0], b[1] - a[1]
+    return dtot > 0 and dio / dtot > TUNING["iowait_threshold"]
+
+
+def wait_disk_quiet(stop_event=None, *, probe=None,
+                    rebuild_in_flight=None) -> None:
+    """盘忙就让路(#2327):每 busy_poll_s 重看,直到盘闲或 stop 置位。
+    只在播种开轮前调;无截止时间是有意设计——重建跑多久归档等多久
+    (补播名单下次扫描会重算,宁少算;P3 记录,最大让路时长进候选
+    清单)。距上一次「盘闲」判定不到 busy_poll_s 时直接回(判定还
+    新鲜,免得小源名单逐源重付 iowait 窗口)。probe /
+    rebuild_in_flight 是只给测试用的参数缝(#557:缺省 None =
+    生产行为不变,用真探针/真任务表)。"""
+    global LAST_QUIET_AT
+    rif = rebuild_in_flight if rebuild_in_flight is not None \
+        else _rebuild_in_flight
+    prb = probe if probe is not None else _iowait_sample
+    if time.monotonic() - LAST_QUIET_AT < TUNING["busy_poll_s"]:
+        return
+    waited_from = time.monotonic()
+    n_polls = 0
+    while True:
+        if stop_event is not None and stop_event.is_set():
+            # stop 出口不盖「盘闲」章(#2335 一审 P1-B):换了手的新线程
+            # 不能拿旧线程的判定短路掉开轮前的盘检。
+            return
+        if not _disk_busy(probe=prb, rebuild_in_flight=rif):
+            break
+        if n_polls == 0:
+            busy_reason = ("rebuild in flight" if rif()
+                           else "iowait window above threshold")
+            _log.info("seed lane yielding: %s; re-check every %.0fs",
+                      busy_reason, TUNING["busy_poll_s"])
+        time.sleep(TUNING["busy_poll_s"])
+        n_polls += 1
+    # 让路起点 / 恢复各一行 INFO(#2335 一审 P2-B):运营看到「留档落后」
+    # 要能分清是在让路还是卡死(先例 #1992 / #2163 大源归档零日志)。
+    LAST_QUIET_AT = time.monotonic()   # 因盘闲退出才盖「盘闲」章
+    if n_polls:
+        _log.info("seed lane resumed after %.1fs (%d re-checks)",
+                  time.monotonic() - waited_from, n_polls)
+
+
 def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
                             stop_event=None, runner=None) -> list[str]:
     """启动播种(设计稿 §9.2 用例 15,#1989 改判):对启用且声明 has_keys、
@@ -495,6 +621,11 @@ def seed_unarchived_sources(sources=None, *, root=None, now_fn=None,
     for s in todo:
         if stop_event is not None and stop_event.is_set():
             break
+        # #2327 盘忙让路:每个源开轮前看一眼(名单小源先,探针便宜);
+        # 忙时逐 poll 重看直到盘闲。已在跑的轮让不让由 yield_lock 管。
+        wait_disk_quiet(stop_event)
+        if stop_event is not None and stop_event.is_set():
+            break    # 让路期间收到 stop:别再开轮(#2327,等完重看再干)
         rep = runner(
             s, root=target_root,
             round_at=(now_fn() if now_fn is not None else None))

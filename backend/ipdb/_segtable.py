@@ -664,6 +664,24 @@ def _check_toff_u32(n_members: int) -> None:
             f" (4294967295)")
 
 
+def _write_face3_and_fsync(out: Path, nseg: int, fsync_names: tuple[str, ...]) -> dict:
+    """v4 / v6 共用的 face 格式 3 写入 + 逐件 fsync(review-T38-r1 P3-F
+    抽取;成员三件布局同族无关,fsync 名单取各登记处)。fsync 落在
+    meta.json 之前(「数据 fsync → meta → ptr」断电口径)。"""
+    import numpy as _np
+
+    from ipdb import _memberface
+    face = _memberface.write_member_face(
+        _np.fromfile(out / "tseg.u32", dtype="<u4"),
+        _np.fromfile(out / "toff.u32", dtype="<u4"),
+        _np.fromfile(out / "members.u16", dtype="<u2"),
+        nseg, out)
+    for n in fsync_names:
+        with open(out / n, "rb") as f:
+            os.fsync(f.fileno())
+    return face
+
+
 def _build_format2(family: str, target: Path, specs: list[SourceSpec],
                    tmp_dir: Path,
                    n_buckets_bits: int = BUCKET_BITS_DEFAULT,
@@ -897,17 +915,7 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     # 落在 meta.json 之前(「数据 fsync → meta → ptr」断电口径)。
     face: dict = {}
     if face_format == 3:
-        import numpy as _np
-
-        from ipdb import _memberface
-        face = _memberface.write_member_face(
-            _np.fromfile(out / "tseg.u32", dtype="<u4"),
-            _np.fromfile(out / "toff.u32", dtype="<u4"),
-            _np.fromfile(out / "members.u16", dtype="<u2"),
-            nseg, out)
-        for n in _FORMAT3_FILES:
-            with open(out / n, "rb") as f:
-                os.fsync(f.fileno())
+        face = _write_face3_and_fsync(out, nseg, _FORMAT3_FILES)
     dense_set = set(dense_idx)
     meta = {
         "format": face_format,
@@ -1205,17 +1213,7 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     # 法见 _build_format2 内同段注释;fsync 名单用登记处 _FORMAT3_FILES_V6)
     face: dict = {}
     if face_format == 3:
-        import numpy as _np
-
-        from ipdb import _memberface
-        face = _memberface.write_member_face(
-            _np.fromfile(out / "tseg.u32", dtype="<u4"),
-            _np.fromfile(out / "toff.u32", dtype="<u4"),
-            _np.fromfile(out / "members.u16", dtype="<u2"),
-            nseg, out)
-        for n in _FORMAT3_FILES_V6:
-            with open(out / n, "rb") as f:
-                os.fsync(f.fileno())
+        face = _write_face3_and_fsync(out, nseg, _FORMAT3_FILES_V6)
     dense_set = set(dense_idx)
     meta = {
         "format": face_format,
@@ -1466,7 +1464,6 @@ class SegTable:
         同样涨,涨的是映射文件页,靠 drop_pages 归还(取舍见模块 docstring)。
         """
         import numpy as np
-        from ipdb import _bloom
 
         self.nb_dense: int = int(self.meta["nb_dense"])
         self.dense_names: list[str] = list(self.meta.get("dense_names", []))
@@ -1520,18 +1517,25 @@ class SegTable:
                     f"starts count mismatch: hi={len(self._starts_hi)}"
                     f" lo={len(self._starts_lo)} != nseg {self.nseg}"
                 )
-        # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
-        self._enrich = self._mm("enrich.u8") if self.nb_dense else None
-        if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
+        # nb_dense == 0 时 enrich.u8 不存在,置 None;nseg == 0(nseg *
+        # nb_dense = 0)时它是合法的 0 字节文件,mmap 不了,置 None
+        # (review-T38-r1 P3-E 对齐)。allow_empty 放行的「恰 0 字节」
+        # 也要过同一条长度自检(review-T38-r2 P2-A:nb_dense > 0 且
+        # nseg > 0 而 enrich.u8 为 0 字节是半写产物,不能挪到查询路径)
+        self._enrich = self._mm("enrich.u8", allow_empty=True) if self.nb_dense else None
+        enrich_size = 0 if self._enrich is None else self._enrich.size()
+        if self.nb_dense and enrich_size != self.nseg * self.nb_dense:
             raise ValueError(
-                f"enrich size mismatch: {self._enrich.size()}"
+                f"enrich size mismatch: {enrich_size}"
                 f" != nseg {self.nseg} * nb_dense {self.nb_dense}"
             )
         # sparse.idx 读侧按族分派:v4 每项 8 B(起点 u32 + 段号 u32),
         # 拆两个 Python 列表预算好,查询只做 bisect;v6 每项 24 B,键是
         # (hi, lo) 二元组,尾项是段号 = nseg 的哨兵(v4 无哨兵)
         if family == "v4":
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype="<u4")
+            # nseg = 0 时 sparse.idx 是合法 0 字节文件(n_expect = 0;
+            # review-T38-r1 P3-E 对齐:与 members / strec 同语义)
+            sparse = self._arr("sparse.idx", "<u4")
             n_expect = (self.nseg + self._every - 1) // self._every
             if len(sparse) % 2 or len(sparse) // 2 != n_expect:
                 raise ValueError(
@@ -1541,7 +1545,7 @@ class SegTable:
             self._sparse_starts = sparse[0::2].tolist()
             self._sparse_segnos = sparse[1::2].tolist()
         else:
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype=_dt_sparse_v6())
+            sparse = self._arr("sparse.idx", _dt_sparse_v6())
             n_expect = (self.nseg + self._every - 1) // self._every
             if len(sparse) != n_expect + 1 or int(sparse[-1]["seg"]) != self.nseg:
                 raise ValueError(
@@ -1622,13 +1626,20 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
                 f"segtable: sparse_every {self._every} != member-face page"
                 f" {_memberface.PAGE_SEGS}")
         # 成员面四件(T37 写入器的布局;读法见 _member_ids_at3)
-        self._strec = self._mm("strec.bin")
+        # strec.bin 0 字节合法(全密集族没有任何稀疏段,与格式 2 的
+        # members.u16 / tseg.u32 同语义):mmap 不了 0 字节文件,给空
+        # bytes,位图判读 int.from_bytes(b"") == 0 天然全未命中
+        strec_m = self._mm("strec.bin", allow_empty=True)
+        self._strec = b"" if strec_m is None else strec_m
         self._rows = self._mm("rows.bin", allow_empty=True)
+        # rows.bin 0 字节合法(全密集族 n_tseg = 0,行字典空;review-T38-r1 P1-A):
+        # 校验与错误消息都用 rows_len,不直接 len(None)
+        rows_len = 0 if self._rows is None else len(self._rows)
         self._rows_off = np.frombuffer(self._mm("rows.off"), dtype="<u4")
         self._blk_off = np.frombuffer(self._mm("blk.off"), dtype="<u4")
-        if len(self._rows_off) < 1 or int(self._rows_off[-1]) != len(self._rows):
+        if len(self._rows_off) < 1 or int(self._rows_off[-1]) != rows_len:
             raise ValueError(
-                f"segtable: rows.bin size {len(self._rows)}"
+                f"segtable: rows.bin size {rows_len}"
                 f" != rows.off tail "
                 f"{int(self._rows_off[-1]) if len(self._rows_off) else 'none'}")
         n_pages = (self.nseg + _memberface.PAGE_SEGS - 1) // _memberface.PAGE_SEGS
@@ -1767,9 +1778,10 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
                 if row[pos >> 3] >> (pos & 7) & 1:
                     out.add(did)
         self._row_pages += 1
-        page, loc = idx >> 10, idx & (_memberface.PAGE_SEGS - 1)
+        page, loc = divmod(idx, _memberface.PAGE_SEGS)
         a = int(self._blk_off[page])
-        # 存在位图整页 128 B 当一个大端序整数判:j = 整页里 loc 之前的
+        # 存在位图整页 128 B 当一个小端序整数判(写侧 pres 为 <u8 字、
+        # verify 同口径 bitorder="little"):j = 整页里 loc 之前的
         # 1 计数(不是当前 u64 字内的——记录是页全局按段号升序,首版只
         # 数本字内的前缀,位图跨字时行号错位、静默答错别的行,#2221 T38
         # 自测 v6 小表 66/130 两段踩实;T37 verify 页内 unpackbits 同口径)
@@ -1903,6 +1915,9 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
     if epoch is None:
         return True
     meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+    # 字面比 != FORMAT(T40 起 FORMAT = 3):格式 2 旧表读侧虽还认
+    # (_FORMATS_READ),但要排一次重建升级到格式 3;不比 not in
+    # _FORMATS_READ,那样写格式 2 表永远不会被判要升级
     return int(meta.get("format", 1)) != FORMAT
 
 
