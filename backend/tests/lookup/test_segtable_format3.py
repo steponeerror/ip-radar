@@ -305,7 +305,7 @@ def test_warm_format2_list_unchanged(tmp_path, monkeypatch):
 
 
 def test_zero_byte_face_files_dense_family_load(tmp_path):
-    """全密集族(n_tseg = 0)的格式 3 表能加载(OCR-2334-1 / review-T38-r1
+    """全密集族(n_tseg = 0)的格式 3 表能加载(review-T38-r1 P1-A
     P1-A):rows.bin 0 字节是合法文件,rows_len 按 0 校验;strec.bin 同况
     0 字节走 allow_empty(P3-E,与格式 2 的 test_zero_byte_member_files_load
     可加载语义对齐)。夹具同款:全密集格式 2 目录套转码。"""
@@ -318,12 +318,32 @@ def test_zero_byte_face_files_dense_family_load(tmp_path):
     assert (d / "rows.bin").stat().st_size == 0
     t = st.SegTable("v4", meta3, d)
     try:
-        assert t.row_pages_read() == 0  # 加载不碰成员面
         assert t.members(180) == ["a_src", "b_src"]
         assert t.members(120) == ["a_src"]
         assert t.members(400) == []
+        # 三次查询后:P3-B(review-T38-r2)——全密集段也走成员面
+        # (每查 row_pages +1,docstring「命中或未命中都 +1」),
+        # 但永不碰成员表页
+        assert t.row_pages_read() == 3
+        assert t.member_pages_read() == 0
     finally:
         t.close()
+
+
+def test_zero_byte_enrich_u8_rejected(tmp_path):
+    """enrich.u8 恰 0 字节且 nb_dense > 0、nseg > 0(review-T38-r2 P2-A):
+    allow_empty 折成 0 后仍要过同一条长度自检,加载期拒载(不挪到
+    查询路径打栈日志)。nseg = 0 的合法 0 字节另见
+    test_zero_byte_strec_loads / test_zero_byte_face_files_dense_family_load。"""
+    for format3 in (False, True):
+        d = tmp_path / ("f3" if format3 else "f2")
+        meta = _write_format2_dir(d, _NAMES, _DENSE, _INTERVALS)
+        assert meta["nseg"] > 0 and len(_DENSE) > 0
+        if format3:
+            meta = _to_format3_inplace(d)
+        (d / "enrich.u8").write_bytes(b"")
+        with pytest.raises(ValueError, match="enrich"):
+            st.SegTable("v4", meta, d)
 
 
 def test_zero_byte_strec_loads(tmp_path):

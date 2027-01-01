@@ -1510,12 +1510,16 @@ class SegTable:
                     f"starts count mismatch: hi={len(self._starts_hi)}"
                     f" lo={len(self._starts_lo)} != nseg {self.nseg}"
                 )
-        # nb_dense == 0 或 nseg == 0(nseg * nb_dense = 0)时 enrich.u8
-        # 是合法的 0 字节文件,mmap 不了,置 None(review-T38-r1 P3-E 对齐)
+        # nb_dense == 0 时 enrich.u8 不存在,置 None;nseg == 0(nseg *
+        # nb_dense = 0)时它是合法的 0 字节文件,mmap 不了,置 None
+        # (review-T38-r1 P3-E 对齐)。allow_empty 放行的「恰 0 字节」
+        # 也要过同一条长度自检(review-T38-r2 P2-A:nb_dense > 0 且
+        # nseg > 0 而 enrich.u8 为 0 字节是半写产物,不能挪到查询路径)
         self._enrich = self._mm("enrich.u8", allow_empty=True) if self.nb_dense else None
-        if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
+        enrich_size = 0 if self._enrich is None else self._enrich.size()
+        if self.nb_dense and enrich_size != self.nseg * self.nb_dense:
             raise ValueError(
-                f"enrich size mismatch: {self._enrich.size()}"
+                f"enrich size mismatch: {enrich_size}"
                 f" != nseg {self.nseg} * nb_dense {self.nb_dense}"
             )
         # sparse.idx 读侧按族分派:v4 每项 8 B(起点 u32 + 段号 u32),
@@ -1618,7 +1622,7 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
         strec_m = self._mm("strec.bin", allow_empty=True)
         self._strec = b"" if strec_m is None else strec_m
         self._rows = self._mm("rows.bin", allow_empty=True)
-        # rows.bin 0 字节合法(全密集族 n_tseg = 0,行字典空;OCR-2334-1):
+        # rows.bin 0 字节合法(全密集族 n_tseg = 0,行字典空;review-T38-r1 P1-A):
         # 校验与错误消息都用 rows_len,不直接 len(None)
         rows_len = 0 if self._rows is None else len(self._rows)
         self._rows_off = np.frombuffer(self._mm("rows.off"), dtype="<u4")

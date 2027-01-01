@@ -18,11 +18,16 @@
 
 内存预算(实测 base67 7,609,473 段 / 13,798,987 成员,dev/2221-T38-bench/
 bench_write_face.py → bench_face_write.json,每相独立子进程取 VmHWM):
-- 输入三件 ≈ 312 MB(基线);指纹相 ≈ +89 MB(输出 16 B/段 + 单块成员临时);
-- 分组相 ≈ +692 MB(np.unique 结构化键 + inverse/rep 全表一次,峰值大头——
+- 分项读数用「相邻相减法」(各相 VmHWM 相减,load 相含 np.fromfile 瞬时峰),
+  只定上界,不是该相的真实占用(review-T38-r2 P3-A);指纹输出理论值
+  16 B/段 ≈ 122 MB(7,609,473 段)。311,832 KB 按二进制 = 304 MiB
+  (千进制写法 312 MB,两者勿混);
+- 输入三件 ≈ 304 MiB(基线);指纹相 ≈ +87 MiB(上界,含单块成员临时);
+- 分组相 ≈ +676 MiB(np.unique 结构化键 + inverse/rep 全表一次,峰值大头——
   分块流式后仍随全表线性涨的是这一项);
-- face 写 ≈ +120 MB(位图 reduceat + 行字典编码缓冲;rows.bin 实测 202,473 B)。
+- face 写 ≈ +117 MiB(位图 reduceat + 行字典编码缓冲;rows.bin 实测 202,473 B)。
 全程峰值 ≈ 1.21 GB(写入器 + verify 合计的旧读数 1,469,124 KB,T37 门 2)。
+该读数是子进程实测,可用;分项相减只当上界读,分组相是大头这个结论成立。
 """
 from __future__ import annotations
 
