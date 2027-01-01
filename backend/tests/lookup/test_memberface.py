@@ -6,6 +6,7 @@
 import numpy as np
 import pytest
 
+import ipdb._memberface as mf
 from ipdb._memberface import PAGE_SEGS, PRES_BYTES, verify, write_member_face
 
 
@@ -175,13 +176,14 @@ def test_leb128_multibyte(tmp_path):
 
 
 def test_verify_detects_offset_corruption(tmp_path):
-    """P2-A:rows.off 末项损坏 / rows.bin 尾部多字节不能静默。
+    """P2-A:rows.off 末项损坏 / rows.bin、strec.bin 尾部多字节不能静默。
     文件长度契约(末项 = 文件长度)必须计 mismatch。"""
     tseg, toff, mem = [4], [0, 2], [3, 9]
     _write(tseg, toff, mem, PAGE_SEGS, tmp_path)
-    # 手工改成损坏态:rows.bin 追加 1 字节,rows.off 末项同步改成新长度之外还差 1
+    # 手工改成损坏态:rows.bin 追加 1 字节,rows.off 末项原样写回(不变)
     (tmp_path / "rows.bin").write_bytes(_read(tmp_path, "rows.bin") + b"\xff")
     roff = np.frombuffer(_read(tmp_path, "rows.off"), "<u4").copy()
+    roff0 = _read(tmp_path, "rows.off")
     # 长度契约破坏:末项(2)≠ 文件长度(3)
     roff.tofile(tmp_path / "rows.off")
     assert verify(
@@ -192,6 +194,22 @@ def test_verify_detects_offset_corruption(tmp_path):
     roff.tofile(tmp_path / "rows.off")
     with pytest.raises(ValueError):
         verify(tmp_path, np.array(tseg, "<u4"), np.array(toff, "<u4"), np.array(mem, "<u2"))
+    # strec.bin 尾部多字节:blk.off 末项 ≠ 文件长度也必须计 mismatch(rows.off 复原)
+    (tmp_path / "rows.bin").write_bytes(_read(tmp_path, "rows.bin")[:-1])
+    (tmp_path / "rows.off").write_bytes(roff0)
+    (tmp_path / "strec.bin").write_bytes(_read(tmp_path, "strec.bin") + b"\xff")
+    assert verify(
+        tmp_path, np.array(tseg, "<u4"), np.array(toff, "<u4"), np.array(mem, "<u2")
+    )["mismatch"] >= 1
+
+
+def test_fingerprint_collision_raises(tmp_path, monkeypatch):
+    """r2 P2-B(选法 1):指纹真撞车(不同内容同键)必须响亮 raise,不退路。
+    真基底的多项式撞车构造不出来,把基底缩到 1(哈希 = 成员求和)造真撞车:
+    [1,1] 与 [2,0] 同宽同哈希不同内容 → 精确比对不过 → ValueError。"""
+    monkeypatch.setattr(mf, "HASH_BASES", (np.uint64(1), np.uint64(1)))
+    with pytest.raises(ValueError, match="指纹撞车"):
+        _write([0, 1], [0, 2, 4], [1, 1, 2, 0], PAGE_SEGS, tmp_path)
 
 
 def test_no_membered_segments(tmp_path):
