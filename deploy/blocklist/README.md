@@ -78,6 +78,7 @@
 |---|---|---|
 | `IPRADAR_DATA_VOLUME` | `ip-lookup-tool_ipradar-data` | compose 数据卷名;`check_freshness.py --status` 缺省也经它取挂载点 |
 | `IP_RADAR_ALERT_URLS` | (无) | apprise 告警 URL,写宿主机 `/etc/ipradar-blocklist-alert.env` |
+| `IP_RADAR_SCAN_PACE_S` | 0 | 全量扫描让路步调(秒),每个源读完停一下;机械盘建议 2;写在 exporter compose 的 environment |
 
 ## 脚本来源
 
