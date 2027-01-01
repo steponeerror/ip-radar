@@ -1,4 +1,4 @@
-"""成员面格式 3「成员面」写入器 + 转码 + 自检(#2221 T37,设计票 #2322)。
+"""成员面「成员面」写入器 + 自检(#2221 T37,设计票 #2322;T41 删转码子命令)。
 
 格式 F(设计出处:docs/reports/2026-12-29-scale-1000/design-members-compress.md §3;
 原型读数同文附录 A.3):
@@ -9,7 +9,7 @@
 - ``blk.off``:u32 × (页数 + 1),每页块起点,末项 = 文件长度。
 
 页号口径 = ``segno >> 10``,与 _segtable.py 的 ``_SPARSE_EVERY_DEFAULT = 1024`` 轴页一致。
-本模块只被测试与开发子命令调用,生产读侧(T38 接线前)不经过这里。
+本模块只被测试、建表写侧(_segtable._build_v4/_build_v6)与开发子命令调用。
 """
 from __future__ import annotations
 
@@ -293,23 +293,6 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
     }
 
 
-def transcode(src_dir: Path, out_dir: Path) -> dict:
-    """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。
-
-    内存预算 = 写入器 + verify 两者之和:写入器约 100 B/成员(实测
-    base67 峰值 1,469,124 KB,出处 work-log-2221-T37.md 门 2),verify 合计约
-    50 B/成员(r2 P2-A);当前上限 ≈ 2.5 GB。分块流式是 T38 的票。
-    """
-    src_dir, out_dir = Path(src_dir), Path(out_dir)
-    tseg = np.fromfile(src_dir / "tseg.u32", dtype="<u4")
-    toff = np.fromfile(src_dir / "toff.u32", dtype="<u4")
-    members = np.fromfile(src_dir / "members.u16", dtype="<u2")
-    nseg = int(json.loads((src_dir / "meta.json").read_text())["nseg"])
-    out = write_member_face(tseg, toff, members, nseg, out_dir)
-    out["verify"] = verify(out_dir, tseg, toff, members)
-    return out
-
-
 if __name__ == "__main__":
     try:  # 子命令读整表,自加与门同口径的地址空间帽(评审 P3-F)
         import resource
@@ -318,15 +301,12 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     except (ImportError, OSError):
         pass
-    if len(sys.argv) >= 4 and sys.argv[1] == "transcode":
-        print(json.dumps(transcode(Path(sys.argv[2]), Path(sys.argv[3])), ensure_ascii=False))
-    elif len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
+    if len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
         tseg = np.fromfile(Path(sys.argv[4]) / "tseg.u32", dtype="<u4")
         toff = np.fromfile(Path(sys.argv[4]) / "toff.u32", dtype="<u4")
         members = np.fromfile(Path(sys.argv[4]) / "members.u16", dtype="<u2")
         print(json.dumps(verify(Path(sys.argv[2]), tseg, toff, members), ensure_ascii=False))
     else:
-        print("usage: python -m ipdb._memberface transcode <src> <dst>\n"
-              "       python -m ipdb._memberface verify <face_dir> --against <format2 dir>",
+        print("usage: python -m ipdb._memberface verify <face_dir> --against <members_dir>",
               file=sys.stderr)
         sys.exit(2)
