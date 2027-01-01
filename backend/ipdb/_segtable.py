@@ -1456,7 +1456,6 @@ class SegTable:
         同样涨,涨的是映射文件页,靠 drop_pages 归还(取舍见模块 docstring)。
         """
         import numpy as np
-        from ipdb import _bloom
 
         self.nb_dense: int = int(self.meta["nb_dense"])
         self.dense_names: list[str] = list(self.meta.get("dense_names", []))
@@ -1770,7 +1769,8 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
         self._row_pages += 1
         page, loc = divmod(idx, _memberface.PAGE_SEGS)
         a = int(self._blk_off[page])
-        # 存在位图整页 128 B 当一个大端序整数判:j = 整页里 loc 之前的
+        # 存在位图整页 128 B 当一个小端序整数判(写侧 pres 为 <u8 字、
+        # verify 同口径 bitorder="little"):j = 整页里 loc 之前的
         # 1 计数(不是当前 u64 字内的——记录是页全局按段号升序,首版只
         # 数本字内的前缀,位图跨字时行号错位、静默答错别的行,#2221 T38
         # 自测 v6 小表 66/130 两段踩实;T37 verify 页内 unpackbits 同口径)
