@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- **让路实测量具 `scripts/bench_query_yield.py`:空载 / 保温 / 扫描 / 重建 / 三件同跑五臂,逐轮查询 p50 / p95 与 MemAvailable(#2221,父票 #2195)**:只量不改;开发机读数见 `docs/reports/2026-12-29-scale-1000/work-log-2221-T33.md`。
+- **让路实测量具 `scripts/bench_query_yield.py`:空载 / 保温 / 扫描 / 重建 / 三件同跑五臂,逐轮查询 p50 / p95 与 MemAvailable(#2221,父票 #2195)**:只量不改;修量具停轮判据(WIP 遗留的 `if False and` 让空载判据失效,定向门紧循环吃 GB 级内存);开发机读数见 `docs/reports/2026-12-29-scale-1000/work-log-2221-T33.md`。
 - "Query-yield bench `scripts/bench_query_yield.py`: idle / warm / scan / rebuild / all-together arms, per-round query p50 / p95 with MemAvailable (#2221, parent #2195)": measures only, changes nothing; dev-machine readings in `docs/reports/2026-12-29-scale-1000/work-log-2221-T33.md`.
 
 - **盘账本接运营轮探测器,只报(#2221,父票 #2195)**:调度器每次扫描尾跑 `run_disk_detector`,数据目录已分配字节对 60 GB 线 ≥ 80% 开 medium 待办条目、≥ 100% 开 high,证据带类别表、临时残留清单、所在文件系统三数与量取耗时;账本量不全(complete=false)时线下打 warning 不开条目、过线条目标注「占用是下界,缺口 N 项」;过线时 impact 写「已超 X GiB」不写负余量;原因组新增 `capacity`(所有者裁 R18:入闭集词表,rulings-2027-01-01-2307),不进自动关集;页面暂无关法,关走 review_item ignore 接口,页面出口待裁;不删任何东西。既有磁盘将满 webhook 告警(`check_disk_free`)不动。评审小修(PR #2321):盘账本条目(disk_usage)没有可停用的源——运营页只隐藏停用键与其后果行(页面上观察键保留,是这类条目唯一的人裁出口)、`decide` 的 disable 退 422(不再 500),过线 impact 也带「缺口 N 项,下界」标注,越线推送文案不再低报成「到预警档」,warning 与 evidence 带缺口路径前几条。新增 15 条测试(后端 14 + 前端 1,含运营页隐藏停用键的前端测试),扩展 1 条既有接线断言。

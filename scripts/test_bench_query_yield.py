@@ -50,6 +50,9 @@ def test_probe_rounds_stops_when_activity_done():
     rounds, truncated = qy._probe_rounds(
         reg, ips, activity_done=lambda: next(flags),
         max_min=60, round_gap_s=0, mem=lambda: 1234)
+    # 有界断言(防回归:停轮判据一旦失效,这里是 max_min=60 的紧循环,
+    # rounds 无限堆、吃 GB 级内存 —— 2027-01-02 五次派发四次 OOM 的根因)
+    assert len(rounds) < 10
     assert len(rounds) == 2
     assert reg.calls == 2 * len(ips)
     assert truncated is False
