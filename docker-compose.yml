@@ -41,7 +41,7 @@ services:
     environment:
       IP_RADAR_SEGTABLE: "1"   # 段表读面(#2188):collect 先问段表只问成员源;值恰好 "1" 才开,其余值 = 逐源直问(回退;表没建时等价于关)
       #   # IP_RADAR_KEYTABLE: "0"   # 键表读面(T27 起有效):lookup_key_with_input 先过键布隆,未命中不逐源探;缺省关,"1" 才开,删 keytable.keys.* 目录即回逐源路径
-      #   # IP_RADAR_SEGTABLE_BUILD: "0"   # 段表写侧建表(T16 写侧):开了才建表(schedule_upgrade_rebuild 与终态钩子都受门控,读侧不受影响);缺省关——上线前先拿 2 核限核的建表时长(开发机实测 1086 s,撞 max_wait_s=1800 s 预算线),口径由所有者裁,见 task-T16 §追加门
+      #   # IP_RADAR_SEGTABLE_BUILD: "0"   # 段表写侧建表(T16 写侧):开了才排建表(schedule_upgrade_rebuild 与终态钩子都受门控);缺省关——上线前先拿 2 核限核的建表时长(开发机与 T19 build 并行实测 1086 s,占 max_wait_s=1800 s 的 60%;生产 2 核/机械盘未量,可能越线),口径由所有者裁,见 task-T16 §追加门;开关只挡建表登记,源刷新的陈旧标记(mark_source_stale)照记不受它控
       #   # IPRADAR_LOOKUP_THREADS: "16"   # 查询并行线程数,仅上面的总开关开启时生效;缺省 16
       #   # IP_RADAR_OPS_CATALOG_TIMEOUT_S: "120"   # 运营模型目录 dump 超时帽(秒;缺省 30、夹 [30,120];慢盘机冷缓存窗口 dump 超 30s 时调大;改动随容器重建生效)
       #   # IP_RADAR_WARM_INTERVAL_H: "2"   # 保温定期整读间隔(小时,可小数;缺省 2 小时;写错/非正回默认;仅 IP_RADAR_DISK_CACHE_TIER=1 时生效)

@@ -572,9 +572,6 @@ def test_bad_bucket_record_rejected(tmp_path):
     with pytest.raises(ValueError, match="outside bucket"):
         st._build_format2("v4", target, specs, tmp_dir)
 
-    with pytest.raises(ValueError, match="outside bucket"):
-        st._build_format2("v4", target, specs, tmp_dir)
-
 
 def test_missing_written_bucket_rejected(tmp_path):
     """第 1 遍写过的桶文件第 2 遍缺失 → ValueError(review-T16-writer-r1

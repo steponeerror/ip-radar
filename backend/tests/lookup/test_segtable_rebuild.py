@@ -617,7 +617,9 @@ def test_upgrade_rebuild_skips_current_format(v4_root):
 
 def test_upgrade_rebuild_build_switch_off(monkeypatch, tmp_path):
     """写侧建表开关关(review-T16-writer-r1 P1-2):needs_rebuild 为真
-    也不排(回 False、不登记、不起计时);终态钩子同样整个不做事。"""
+    也不排(回 False、不登记、不起计时);终态钩子(r2 修,review-T16-writer-r2
+    P0)只被读面总门 IP_RADAR_SEGTABLE 管——SEGTABLE 开 + BUILD 关时过期
+    标记照记(裁决 1a 是读侧守卫,不依赖写侧开关),只是不排建表。"""
     base = st.table_base("v4", tmp_path)
     d = tmp_path / "segtable.v4.1"
     d.mkdir()
@@ -632,13 +634,16 @@ def test_upgrade_rebuild_build_switch_off(monkeypatch, tmp_path):
     with st._pending_lock:
         assert not st._pending
     assert st._timer_thread is None
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     with st._stale_lock:
         st._stale.clear()
     st.on_task_terminal({"source": "alpha", "state": "done"})
+    with st._stale_lock:
+        assert ("v4", "alpha") in st._stale
+        assert ("v6", "alpha") in st._stale
     with st._pending_lock:
         assert not st._pending
-    with st._stale_lock:
-        assert not st._stale
+    assert st._timer_thread is None
 
 
 def test_upgrade_rebuild_second_call_false(monkeypatch, tmp_path):

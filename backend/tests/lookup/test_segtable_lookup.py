@@ -108,8 +108,8 @@ def _build_table(root, insts):
 @pytest.fixture
 def seg_env(tmp_path, monkeypatch):
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
-    # 写侧建表开关(review-T16-writer-r1 P1-2):钩子里 mark_source_stale
-    # 在建表门之后,测试要用终态钩子就得把门一起打开
+    # 写侧建表开关(review-T16-writer-r1 P1-2;r2 修:过期标记在建表门之前,
+    # 不受此开关控制;这里开它是因为钩子测试还要走登记建表的路)
     monkeypatch.setenv("IP_RADAR_SEGTABLE_BUILD", "1")
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     proto = {}

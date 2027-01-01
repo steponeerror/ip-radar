@@ -358,7 +358,8 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
             en_pts.append(_v6_struct(e1h, e1l))
         return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
     # v4 合并内联(review-T16-writer-r1 P1-1 删了 _segtable._merge_v4_starts;
-    # 逻辑与其原实现逐行一致):全部起点 ∪ (终点+1,回绕成 0 的丢弃) →
+    # 逻辑与其原实现逐值等价——u64 加一再转回 u32,2^32−1 同样回绕,
+    # 返回 ndarray 而非 list,与原逐行写法已有出入):全部起点 ∪ (终点+1,回绕成 0 的丢弃) →
     # 排序去重 → 段起点数
     en1 = (np.concatenate([s.en for s in base]).astype(np.uint64) + 1).astype(np.uint32)
     en1 = en1[en1 != 0]   # 终点 = 2^32−1 时回绕成 0,丢弃

@@ -52,10 +52,15 @@ from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
 # 写侧建表开关(review-T16-writer-r1 P1-2,主会话裁):值 = "1" 才允许
-# schedule_upgrade_rebuild / on_task_terminal 排建表,缺省关。读侧不受
-# 影响(表不存在 = 开关关,T24 R3 口径)。缺省关的理由:开发机建一次
-# v4 要 1086 s,越过 _build_family_now 的 max_wait_s = 1800 s 预算线,
-# 生产(2 核 / 机械盘)时长未量——上线前先拿限核读数再由所有者裁开。
+# schedule_upgrade_rebuild / on_task_terminal 排建表,缺省关。它只控制
+# 「排建表」;终态钩子的 mark_source_stale 在建表门之前,不受它控制
+# (r2 修 review-T16-writer-r2 P0:过期集是读侧守卫裁决 1a)。读侧不受
+# 影响(表不存在 = 开关关,T24 R3 口径);但已有格式 1 表的部署开关关
+# 后表不再随源刷新重建,跳过收益随源刷新衰减到零(结果仍对:刷新过的
+# 源进过期集直问)。缺省关的理由:开发机(与 T19 build 并行)建一次
+# v4 实测 1086 s,占 _build_family_now 的 max_wait_s = 1800 s 的 60%;
+# 生产(2 核 / 机械盘)时长未量,可能越线——上线前先拿限核读数再由
+# 所有者裁开。
 BUILD_ENV_VAR = "IP_RADAR_SEGTABLE_BUILD"
 
 _FAMILIES = ("v4", "v6")
@@ -1841,23 +1846,30 @@ def on_task_terminal(task: dict) -> None:
     """终态钩子(吃 Task.to_dict() 快照,形状同 _warm.on_task_terminal):
     源任务 done 只登记进待刷新集合并起/顺延去抖计时(评审 F1:钩子不取
     阀门、不起子进程;阀门在计时线程到点建表时等)。failed / cancelled /
-    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;开关关时
-    整个不做事(钩子根本不注册,这里再判一道防直调);写侧建表开关
-    IP_RADAR_SEGTABLE_BUILD 缺省关(review-T16-writer-r1 P1-2),关时
-    同样整个不做事。异常不出钩子
+    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;读面总门
+    IP_RADAR_SEGTABLE 关时整个不做事(钩子根本不注册,这里再判一道防直
+    调);写侧建表开关 IP_RADAR_SEGTABLE_BUILD 缺省关(review-T16-writer-r1
+    P1-2)只挡「登记建表」——mark_source_stale 在建表门**之前**(r2 修,
+    review-T16-writer-r2 P0:过期集是读侧守卫裁决 1a,不依赖写侧开关,
+    否则生产 SEGTABLE=1 + BUILD 缺省关时刷新过的源不进过期集,主进程
+    单凭旧表把它跳过)。异常不出钩子
     (终态钩子契约:单钩异常被 _settle 隔离,这里自己的错自己吞)。进程
     重启计时全丢(集合与计时都在内存):重启前完成、未建进表的源要等
     下一次终态重新计时,可接受(见模块头注释)。"""
     try:
-        if not segtable_enabled() or not segtable_build_enabled():
-            # 开关关:读面钩子不做事;写侧建表开关缺省关(review-T16-writer-r1
-            # P1-2):登记了也建不出表,整个不做事。这里再判一道防直调。
+        if not segtable_enabled():
+            # 读面总门关:读面钩子不做事。这里再判一道防直调。
             return
         source = task.get("source")
         if task.get("state") != "done" or not source:
             return
         from ipdb._task_state import OPS_ROUND_SOURCE
         if source == OPS_ROUND_SOURCE:
+            return
+        mark_source_stale(source)   # a2 裁决 1a:终态入集,建表窗口直问(r2 修:在建表门之前)
+        if not segtable_build_enabled():
+            # 写侧建表开关缺省关(review-T16-writer-r1 P1-2):登记了也建
+            # 不出表,过期标记已记,不排建表。
             return
         now = time.monotonic()
         global _pending_since, _debounce_deadline
@@ -1866,7 +1878,6 @@ def on_task_terminal(task: dict) -> None:
                 _pending_since = now
             _debounce_deadline = now + TUNING["debounce_s"]
             _pending.add(source)
-            mark_source_stale(source)   # a2 裁决 1a:终态入集,建表窗口直问
             _ensure_timer_locked()
         _timer_wake.set()
     except Exception:
