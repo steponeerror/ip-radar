@@ -118,7 +118,7 @@ class SourceRecords:
     v4 只用 st/en(u32);v6 另带 st_lo/en_lo(u64),st/en 装起点/终点的
     高 64 位(hi)——字段名沿用 v4 的以复用下游管道,hi/lo 对由调用方成对
     使用。闭终点原值(2^128−1 不拆,拆回绕归 build_table,与生产
-    _v6_pos_and_ranges 的 F1 同口径)。
+    _v6_pos_and_ranges 的 F1 同口径;该函数已随 #2308 删除,见 T17 工作日志)。
     """
 
     name: str
@@ -252,7 +252,8 @@ def replicate(
                     )
 
 
-# v6 structured dtype(hi, lo 各 <u8,16 字节;与 _segtable._merge_v6_starts 同款)
+# v6 structured dtype(hi, lo 各 <u8,16 字节;同 T17 前生产
+# _segtable._merge_v6_starts 的旧款,该函数已随格式 1 写侧删除)
 _V6_DT = np.dtype([("hi", "<u8"), ("lo", "<u8")])
 _MASK64 = (1 << 64) - 1
 
@@ -307,8 +308,9 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
     自检才有效;task-T13 §2 口径)。"""
     if width_bits == 128:
         # 自检的参照必须与生产路径不同源:_merge_axis_base 走
-        # _segtable._merge_v6_starts,这里用同收点、不同去重的独立算法
-        # (lexsort + 相邻比较),两数相等才有信息量(T13 评审 r1
+        # _v6_merge_base_starts(structured 排序去重,原
+        # _segtable._merge_v6_starts 同款、已随格式 1 删除),这里用同收
+        # 点、不同去重的独立算法(lexsort + 相邻比较),两数相等才有信息量(T13 评审 r1
         # P2-2:两边同式 = 同义反复,自检失效)。内存口径登记(OCR 2292
         # 第二轮评论 2):v6 自检全量物化,每点 ≈ 60–70 B(含 structured
         # 拷贝 + lexsort 副本)× 总轴点数,随副本数线性放大——与 v4 位图法
@@ -318,7 +320,7 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
             pts.append(_v6_struct(s.st, s.st_lo))
             eh, el = s.en, s.en_lo
             wrap = (eh == np.uint64(_MASK64)) & (el == np.uint64(_MASK64))
-            # F1(生产 _v6_pos_and_ranges 同口径):终点 = 2^128−1 的记录
+            # F1(生产已删的 _v6_pos_and_ranges 同口径,#2308 删,见 T17 工作日志):终点 = 2^128−1 的记录
             # 保留起点(已在 pts 里)、涂到轴尾闭区间,轴上不造 2^128−1
             # 合成点;en1 只收未回绕的(+1 后不回绕)
             e1h, e1l = _v6_en1(eh[~wrap], el[~wrap])
@@ -348,9 +350,25 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
     return sum(int(tbl[bitmap[i:i + step]].sum()) for i in range(0, len(bitmap), step))
 
 
-def _merge_axis_base(base: list[SourceRecords]) -> int:
-    from ipdb import _segtable
+def _v6_merge_base_starts(st_pts: list, en_pts: list) -> int:
+    """基源段起点数:起点 ∪ 非回绕终点+1,structured 排序去重计数。
 
+    与生产 _segtable 已删的 _merge_v6_starts 同款(T17 把格式 1 写侧拆
+    了,调用方就地内联);入参 = 逐源 structured array 列表,en1 已是终
+    点+1 且回绕已由调用方拆走。与 count_axis_points(128) 的 lexsort +
+    相邻比较不同源,自检(T13 评审 r1 P2-2)才有效。"""
+    ev = np.empty(
+        sum(len(a) for a in st_pts) + sum(len(a) for a in en_pts), dtype=_V6_DT)
+    off = 0
+    for a in st_pts + en_pts:
+        ev[off: off + len(a)] = a
+        off += len(a)
+    ev.sort()
+    keep = np.concatenate(([True], ev[1:] != ev[:-1]))
+    return int(keep.sum())
+
+
+def _merge_axis_base(base: list[SourceRecords]) -> int:
     if base and base[0].st_lo is not None:  # v6:128 位 structured 去重(F1 回绕同上)
         st_pts: list = []
         en_pts: list = []
@@ -359,7 +377,7 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
             wrap = (s.en == np.uint64(_MASK64)) & (s.en_lo == np.uint64(_MASK64))
             e1h, e1l = _v6_en1(s.en[~wrap], s.en_lo[~wrap])
             en_pts.append(_v6_struct(e1h, e1l))
-        return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
+        return _v6_merge_base_starts(st_pts, en_pts)
     # v4 合并内联(review-T16-writer-r1 P1-1 删了 _segtable._merge_v4_starts;
     # 逻辑与其原实现逐值等价——u64 加一再转回 u32,2^32−1 同样回绕,
     # 返回 ndarray 而非 list,与原逐行写法已有出入):全部起点 ∪ (终点+1,回绕成 0 的丢弃) →
@@ -1144,7 +1162,8 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
     with open(out / "sparse.idx", "rb") as f_sparse:
         # write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;docstring
-        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync)
+        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync,
+        # #2308 已删,见 T17 工作日志)
         os.fsync(f_sparse.fileno())
     if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
         raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")
