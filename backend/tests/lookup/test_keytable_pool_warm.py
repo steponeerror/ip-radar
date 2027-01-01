@@ -104,8 +104,10 @@ def test_keytable_files(monkeypatch, tmp_path, caplog):
     assert _warm.keytable_files() == []
     monkeypatch.setenv("IP_RADAR_KEYTABLE", "1")
     assert _warm.keytable_files() == []          # ptr 缺
-    _stage_keytable(tmp_path, 3, _KEYTABLE_FILES)
+    _stage_keytable(tmp_path, 3, _KEYTABLE_FILES + ("keys.bin",))
     files = _warm.keytable_files()
+    # keys.bin 在纪元目录里真实存在,但按需 mmap、不进保温清单——混进
+    # 清单的变异在此红(任务书 §4.4 变异自查 ②)。
     assert [p.name for p in files] == list(_KEYTABLE_FILES)
     assert all(p.exists() for p in files)
     (tmp_path / "keytable.keys.3" / "ebloom.bin").unlink()
