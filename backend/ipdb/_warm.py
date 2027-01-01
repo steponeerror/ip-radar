@@ -202,6 +202,13 @@ def segtable_files() -> list:
                                "sbloom.bin"),
                         "v6": ("starts.hi.u64", "starts.lo.u64", "sparse.idx",
                                "enrich.u8", "sbloom.bin")}
+    # 格式 3(T38):清单直接从 T39 登记处常量取(一审 P1-A:别各写
+    # 一份),登记处清单变(如去 sbloom)保温跟着变。格式 3 目录里暂留
+    # 的成员四件不在登记处清单,不保温。
+    _FILE_NAMES_FMT3 = {
+        "v4": _segtable._FORMAT3_FILES,
+        "v6": _segtable._FORMAT3_FILES_V6,
+    }
     for fam in _segtable._FAMILIES:
         base = _segtable.table_base(fam, root)
         epoch = _lmdb.read_ptr(base)
@@ -216,7 +223,13 @@ def segtable_files() -> list:
             fmt = int(meta.get("format", 1)) if isinstance(meta, dict) else 1
         except (OSError, ValueError, TypeError):
             fmt = 1
-        for n in (_FILE_NAMES_FMT2 if fmt >= 2 else _FILE_NAMES_FMT1).get(fam, ()):
+        if fmt >= 3:
+            names = _FILE_NAMES_FMT3.get(fam, ())
+        elif fmt == 2:
+            names = _FILE_NAMES_FMT2.get(fam, ())
+        else:
+            names = _FILE_NAMES_FMT1.get(fam, ())
+        for n in names:
             p = d / n
             try:
                 p.stat()
