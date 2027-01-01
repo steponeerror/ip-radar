@@ -1630,14 +1630,16 @@ class Registry:
                             retention_pairs.append((source.name, ev, sv))
                 continue
             self.ingest(inp, source, raw)
-        if defer_retention and (hash_skipped or deferred_empty) \
-                and not retention_broken:
+        # (review-T27-r2 P1-2:此处 retention_broken 恒为初值 False——
+        # defer_retention 为真时循环内挂点走不到,置位点在本块内)
+        if defer_retention and (hash_skipped or deferred_empty):
             # T27 留档补调(design-scale-1000 §4.2 ③):被跳过的哈希源不
             # 进循环内 `if not raw` 挂点,全部被跳时 lookup_all 一次都不
             # 会调、retention 块会消失。D3 免调口径:covered 且布隆说「不
             # 在」= 留档也没有,不调是对的——建表后新归档的哈希视为已
-            # 覆盖、不核留档头锚(宽松口径,归档窗口归 H5;根目录
-            # rulings-2026-12-31-1502.md 第 3 条,主会话 review-T27-r1
+            # 覆盖、不核留档头锚(宽松口径,归档窗口归 H5;docs/reports
+            # /2026-12-29-scale-1000/rulings-2026-12-31-1502.md 第 3 条,
+            # 主会话 review-T27-r1
             # P1-1 的头锚要求据此撤销)。循环内问空但没被跳的源也在这
             # 里按源序一起拼(P2-1:两臂逐字节相同);get_view 失败按
             # 降级处理(view = None → 补调),异常语义 / 告警去重与循

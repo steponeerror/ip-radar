@@ -1587,8 +1587,8 @@ def bloom_miss(key_info) -> bool | None:
     补调消费(D3,design-hashret-keytable):``retention_covered`` 且
     布隆说「不在」= 留档也没有,Registry 免补调;布隆只多报,多报 =
     补调多开一次 reader,不丢证据。不核留档头锚——建表后新归档的哈希
-    视为已覆盖,宽松口径见根目录 rulings-2026-12-31-1502.md 第 3 条
-    (归档窗口归 H5)。"""
+    视为已覆盖,宽松口径见 docs/reports/2026-12-29-scale-1000/
+    rulings-2026-12-31-1502.md 第 3 条(归档窗口归 H5)。"""
     if not keytable_enabled() or key_info is None:
         return None
     try:

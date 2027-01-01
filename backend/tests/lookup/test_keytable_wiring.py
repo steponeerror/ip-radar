@@ -7,8 +7,10 @@
   照旧各走一次 query_key(R11 甲:sources() 不替代 read_rows);
 - 哈希键全部源被跳时留档补调让 retention 块存活;部分跳(一跳一问)
   两臂也逐字节相同(拼行统一推迟到循环后按源序;D3 免调保留:covered
-  且布隆说「不在」= 留档也没有,宽松口径见根目录 rulings-2026-12-31-
-  1502.md 第 3 条,归档窗口归 H5)。
+  且布隆说「不在」= 留档也没有,免调正向路径钉在
+  test_hash_retention_block_survives_full_skip 第二半;宽松口径见
+  docs/reports/2026-12-29-scale-1000/rulings-2026-12-31-1502.md
+  第 3 条,归档窗口归 H5)。
 
 夹具照 tests/core/test_lookup_key.py 的 _KeySrc 写法;skip_sources 是
 _keytable 模块级公开名,monkeypatch 桩即可,不进私名基线。
@@ -20,6 +22,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from types import SimpleNamespace
 
 from ipdb import _hashretention, _keytable as kt
 from ipdb._registry import Registry
@@ -202,6 +206,27 @@ def test_hash_retention_block_survives_full_skip(
     assert json.loads(off).get("retention") == {"sources": ["h1", "h2"]}
     assert on == off
 
+    # 第二半(任务书 §4.4 测试 5 原句,review-T27-r2 P1-1 恢复):视图
+    # 在、covered 且布隆说「不在」→ 免调成立,lookup_all 不再补调,
+    # 结果无 retention 键,与关臂(留档查无此键)逐字节相同。真身的
+    # get_view / bloom_miss 覆盖在 test_keytable_read.py,这里打桩。
+    monkeypatch.setenv(ENV_VAR, "1")
+    monkeypatch.setattr(kt, "get_view",
+                        lambda: SimpleNamespace(retention_covered=True))
+    monkeypatch.setattr(kt, "bloom_miss", lambda ki: True)
+    on_reg, h1, h2 = _hash_registry(tmp_path)
+    on = _result(on_reg, HASH_KEY)
+    assert h1.queries == 0 and h2.queries == 0
+    assert hash_env["lookup_all"] == 2   # 仍为前两查的数:免调,这一查没再补
+    assert "retention" not in json.loads(on)
+    monkeypatch.delenv(ENV_VAR)
+    monkeypatch.setattr(_hashretention, "lookup_all", lambda root, key: [])
+    off_reg, off_h1, off_h2 = _hash_registry(tmp_path, {})
+    off = _result(off_reg, HASH_KEY)
+    assert off_h1.queries == 1 and off_h2.queries == 1
+    assert "retention" not in json.loads(off)
+    assert on == off
+
 
 def _mixed_hash_registry(tmp_path):
     """h1 问空(吃留档)、h2 有现役行的部分跳场景;两臂各建一份。"""
@@ -233,7 +258,6 @@ def test_hash_retention_partial_skip_both_empty(
         tmp_path, monkeypatch, hash_env):
     """部分跳且未跳源也问空(h1 跳、h2 问空):两源留档行都按源序拼
     (h1 在前,与关臂循环内交错顺序一致;P2-1 变异 ④ 钉死)。"""
-    rows = {HASH_KEY: [dict(EVIDENCE)]}
     monkeypatch.setenv(ENV_VAR, "1")
     monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv"})
     on_reg, h1, h2 = _hash_registry(tmp_path, {})   # h1 被跳;h2 问空
