@@ -44,9 +44,8 @@ from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPTS))
-_BACKEND = _SCRIPTS.parent / "backend"
-sys.path.insert(0, str(_BACKEND))
 _REPO = _SCRIPTS.parent  # 仓根:子进程脚本路径按量具自己的位置解析(parents[1] 会指到 .worktrees,2027-01-02 五臂 rc=2 判例)
+sys.path.insert(0, str(_REPO / "backend"))
 
 import bench_query_speed as bqs  # noqa: E402  (复用抽样 / 计时 / 分位数 / 内存读数)
 import bench_equiv as be  # noqa: E402  (复用 _git_head / _epochs_fingerprint)
@@ -92,10 +91,12 @@ def _round_stats(samples_ns: list[int]) -> dict:
 
 def _probe_rounds(registry, ips: list[str], *, activity_done,
                   max_min: float = 60.0, round_gap_s: float = 0.5,
-                  mem=None) -> tuple[list[dict], bool]:
+                  mem=None, min_rounds: int = 0) -> tuple[list[dict], bool]:
     """轮循环:每轮 bqs._timed_lookups → _round_stats,加 t_s(臂开始起的
-    秒)与 mem_avail_mb;activity_done() 为真就停;超过 max_min 停并标
-    truncated。mem 可注入(测试替身),缺省 bqs._mem_available_mb。"""
+    秒)与 mem_avail_mb;activity_done() 为真且已满 min_rounds 就停(不满
+    就继续探到 min_rounds——保温臂在 base 规模一轮只活 0.92 秒,轮间隔
+    0.5 秒下结构上到不了 3 轮,任务书「每臂至少 3 轮」);超过 max_min 停
+    并标 truncated。mem 可注入(测试替身),缺省 bqs._mem_available_mb。"""
     mem = mem or bqs._mem_available_mb
     t0 = time.monotonic()
     deadline = t0 + max_min * 60.0
@@ -103,7 +104,7 @@ def _probe_rounds(registry, ips: list[str], *, activity_done,
     i = 0
     while True:
         # 活动判据每轮恰问一次(轮前):活动已完成就不开新一轮。
-        if activity_done():
+        if activity_done() and len(rounds) >= min_rounds:
             return rounds, False
         ns = bqs._timed_lookups(registry, ips)
         entry = {"i": i, "t_s": round(time.monotonic() - t0, 3),
@@ -244,7 +245,7 @@ class CompositeActivity:
 
 
 def scan_argv(data: str, spill: str | None, asof: float | None,
-              limit: int | None, pace: float) -> list[str]:
+              limit: int | None) -> list[str]:
     """扫描臂子进程命令行(脚本路径按量具自己的位置解析,不依赖 cwd)。"""
     argv = [sys.executable, str(_REPO / "backend" / "scripts" / "bench_scan.py"),
             "--data-dir", str(data)]
@@ -284,6 +285,23 @@ def _rebuild_family(value: str | None) -> str:
     raise SystemExit(f"--rebuild 不认识的值 {value}(可选 segtable-v4 / segtable-v6)")
 
 
+def _scan_activity(data: Path, spill: str | None, asof,
+                   scan_pace: float, scan_limit: int | None,
+                   base_env: dict) -> SubprocessActivity:
+    """扫描臂构造(scan 臂与 all 臂同源,不各抄一份)。"""
+    return SubprocessActivity(
+        scan_argv(str(data), spill, asof, scan_limit),
+        env=scan_env(scan_pace, base_env), cwd=str(_REPO / "backend"))
+
+
+def _rebuild_activity(data: Path, rebuild_family: str | None,
+                      base_env: dict) -> SubprocessActivity:
+    """重建臂构造(rebuild 臂与 all 臂同源,不各抄一份)。"""
+    argv, env = rebuild_argv(str(data), family=rebuild_family or "v4",
+                             base_env=base_env)
+    return SubprocessActivity(argv, env=env, cwd=str(_REPO / "backend"))
+
+
 def _build_activity(arm: str, *, data: Path, spill: str | None, asof,
                     scan_pace: float, scan_limit: int | None,
                     rebuild_family: str | None, base_env: dict):
@@ -292,28 +310,39 @@ def _build_activity(arm: str, *, data: Path, spill: str | None, asof,
     if arm == "warm":
         return WarmActivity()
     if arm == "scan":
-        return SubprocessActivity(
-            scan_argv(str(data), spill, asof, scan_limit, scan_pace),
-            env=scan_env(scan_pace, base_env), cwd=str(_BACKEND))
+        return _scan_activity(data, spill, asof, scan_pace, scan_limit,
+                              base_env)
     if arm == "rebuild":
-        argv, env = rebuild_argv(str(data), family=rebuild_family or "v4",
-                                 base_env=base_env)
-        return SubprocessActivity(argv, env=env, cwd=str(_BACKEND))
+        return _rebuild_activity(data, rebuild_family, base_env)
     if arm == "all":
         return CompositeActivity({
             "warm": WarmActivity(),
-            "scan": SubprocessActivity(
-                scan_argv(str(data), spill, asof, scan_limit, scan_pace),
-                env=scan_env(scan_pace, base_env), cwd=str(_BACKEND)),
-            "rebuild": (lambda a, e: SubprocessActivity(
-                a, env=e, cwd=str(_BACKEND)))(
-                *rebuild_argv(str(data), family=rebuild_family or "v4",
-                              base_env=base_env)),
+            "scan": _scan_activity(data, spill, asof, scan_pace, scan_limit,
+                                   base_env),
+            "rebuild": _rebuild_activity(data, rebuild_family, base_env),
         })
     raise SystemExit(f"未知臂 {arm}(可选:{','.join(ARM_ORDER)})")
 
 
 # ── 守卫 ───────────────────────────────────────────────────────────
+
+
+def _main_repo_root() -> "Path | None":
+    """主检出仓根(git rev-parse --git-common-dir 的上一级;工作树里它指
+    回主检出,主检出里指向自己)。git 不可用或不在仓里返回 None,守卫退回
+    只比 _REPO 自己那份。"""
+    try:
+        r = subprocess.run(["git", "rev-parse", "--git-common-dir"],
+                           cwd=str(_SCRIPTS), capture_output=True, text=True,
+                           timeout=10)
+    except Exception:
+        return None
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    p = Path(r.stdout.strip())
+    if not p.is_absolute():
+        p = _SCRIPTS / p
+    return p.resolve().parent
 
 
 def _refuse(data, out) -> None:
@@ -323,6 +352,10 @@ def _refuse(data, out) -> None:
     if d == (_REPO / "backend" / "data").resolve():
         raise SystemExit("--data 指向仓内 backend/data:重建臂会写段表 ptr,"
                          "主检出数据目录一个字节不碰")
+    main_data = _main_repo_root()
+    if main_data is not None and d == main_data / "backend" / "data":
+        raise SystemExit("--data 指向主检出的 backend/data:量具跑在工作树里"
+                         "时 _REPO 只护得住自己那份,主检出同样拒绝")
     o = Path(out).resolve()
     if o == d or d in o.parents:
         raise SystemExit("--out 在 --data 里面:跑数会写数据目录,拒绝")
@@ -338,6 +371,12 @@ def _activity_cell(arm_doc: dict) -> str:
     if "returncode" in act:
         rc = act.get("returncode")
         return f"rc={rc}"
+    # all 臂是嵌套字典:先看子臂退码,不能拿顶层 started 当 ok(OCR-2332-2)。
+    subs = [v for v in act.values() if isinstance(v, dict)]
+    if act and subs and all(isinstance(v, dict) for v in act.values()):
+        bad = [v.get("returncode") for v in subs
+               if v.get("returncode") not in (0, None)]
+        return f"rc={bad[0]}" if bad else "ok"
     if act:
         return "ok" if act.get("started", True) else "未起"
     return "—"
@@ -345,14 +384,15 @@ def _activity_cell(arm_doc: dict) -> str:
 
 def _summary_md(arm_docs: list[dict]) -> str:
     """汇总表列固定;空载臂取后 3 轮的中位(头几轮是首触,不代表热态),
-    其余臂取全部轮;「p95 最差轮」= 各轮 p95 的最大值——两列都报。"""
+    其余臂取全部轮;同一行各列取同一组轮(OCR-2332-3),「p95 最差轮」=
+    同组各轮 p95 的最大值——两列都报。"""
     lines = [SUMMARY_HEADER, "|" + "---|" * 9]
     for doc in arm_docs:
         rounds = doc["rounds"]
         use = rounds[-3:] if doc["arm"] == "idle" and len(rounds) > 3 else rounds
         p50s = [r["p50_ms"] for r in use]
         p95s = [r["p95_ms"] for r in use]
-        maxs = [r["max_ms"] for r in rounds]
+        maxs = [r["max_ms"] for r in use]
         mems = [r["mem_avail_mb"] for r in rounds if r["mem_avail_mb"] is not None]
         lines.append(
             "| {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
@@ -370,9 +410,21 @@ def _summary_md(arm_docs: list[dict]) -> str:
 # ── run ────────────────────────────────────────────────────────────
 
 
-def _inherited_ipradar_env() -> dict:
+def _ipradar_env_snapshot() -> dict:
+    """运行时快照的 IP_RADAR_* 环境(含 _load_registry 自设的
+    IP_RADAR_DATA_DIR,名字里不写「继承」——快照里也有自设键)。"""
     return {k: v for k, v in os.environ.items()
             if k.startswith("IP_RADAR_") and k != "IP_RADAR_DISK_CACHE_TIER"}
+
+
+def _read_segtable_ptr(data) -> "str | None":
+    """读 <data>/segtable.v4.ptr 的当前指向(重建臂推进的纪元在这里);
+    文件不在返回 None(记缺失,不猜)。"""
+    p = Path(data) / "segtable.v4.ptr"
+    try:
+        return p.read_text().strip()
+    except OSError:
+        return None
 
 
 def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
@@ -397,6 +449,12 @@ def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
     any_truncated = False
     bad_rc = False
     arm_names = [a for a in arms.split(",") if a]
+    # 臂名先验:轮到才在 _build_activity 里 SystemExit 会白跑前几臂且不落
+    # run.json / summary.md(OCR-2332-5)。
+    for a in arm_names:
+        if a not in ARM_ORDER:
+            raise SystemExit(f"未知臂 {a}(可选:{','.join(ARM_ORDER)})")
+    ptr_before = _read_segtable_ptr(data)
     for arm in arm_names:
         activity = _build_activity(
             arm, data=Path(data), spill=spill, asof=asof,
@@ -415,11 +473,17 @@ def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
                 return done_count["n"] > max(1, idle_rounds)
             return activity.done()
 
-        rounds, truncated = _probe_rounds(
-            registry, ips,
-            activity_done=_activity_done,
-            max_min=max_min, round_gap_s=round_gap_s)
-        activity.stop()
+        # 保温臂补探到 3 轮:base 规模一轮只活 0.92 秒,轮间隔 0.5 秒下
+        # 结构上到不了任务书「每臂至少 3 轮」(评审 P2-C/K)。
+        min_rounds = 3 if arm == "warm" else 0
+        try:
+            rounds, truncated = _probe_rounds(
+                registry, ips,
+                activity_done=_activity_done,
+                max_min=max_min, round_gap_s=round_gap_s,
+                min_rounds=min_rounds)
+        finally:
+            activity.stop()
         report = activity.report()
         doc = {"arm": arm, "started_at": started,
                "wall_s": round(time.monotonic() - t0, 3),
@@ -438,6 +502,7 @@ def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
                     bad_rc = True
 
     epochs_after, epochs_md5_after = be._epochs_fingerprint(registry)
+    ptr_after = _read_segtable_ptr(data)
     run_doc = {
         "schema": SCHEMA, "kind": "yield-run",
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -449,10 +514,12 @@ def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
         "max_min": max_min, "scan_pace": scan_pace,
         "scan_limit": scan_limit, "rebuild": rebuild,
         "arms": arm_names,
-        "ip_radar_env": _inherited_ipradar_env(),
+        "ip_radar_env": _ipradar_env_snapshot(),
         "python": sys.version.split()[0],
         "epochs_before": epochs_before, "epochs_md5_before": epochs_md5_before,
         "epochs_after": epochs_after, "epochs_md5_after": epochs_md5_after,
+        # 段表纪元推进只写 ptr,_epochs_fingerprint 只走各源 LMDB(P2-D):
+        "segtable_v4_ptr_before": ptr_before, "segtable_v4_ptr_after": ptr_after,
         "truncated_any": any_truncated,
     }
     (out / "run.json").write_text(
@@ -481,8 +548,8 @@ def main(argv=None) -> int:
     r.add_argument("--scan-pace", type=float, default=2.0)
     r.add_argument("--scan-limit", type=int, default=None)
     r.add_argument("--rebuild", default="segtable-v4",
-                   help="重建臂族(缺省 segtable-v4;传空串 = 不跑重建臂时"
-                        "无意义)")
+                   help="重建臂族(可选 segtable-v4 / segtable-v6,缺省 "
+                        "segtable-v4)")
     r.add_argument("--asof", type=float, default=None)
     r.add_argument("--spill", default=None, help="扫描臂 spill 目录")
     a = ap.parse_args(argv)
