@@ -24,7 +24,7 @@
 原型 scripts/proto_merged.py 的 MergedTable 移植)与原型同款引入 numpy:段轴页
 与稀疏索引用 ndarray 切片视图。理由有记录支撑(work-log-2221-T11.md 隔离实验:
 memoryview.cast 与 np.frombuffer 两版 RSS 同样涨)——涨的是随机访问经预读带进的
-映射文件页,不是对象泄漏,靠 drop_pages 的 madvise 归还;ndarray 切片只引页本身。
+映射文件页,不是对象泄漏,靠 drop_pages 的 madvise 归还。
 读侧引入 numpy 偏离了本模块原「加载路径 stdlib-only」的纪律,2027-01-01 主会话
 裁定与原型同款保留,所有者可推翻(任务书 task-T16.md §4.1 有裁决行)。
 """
@@ -446,7 +446,7 @@ def peak_rss_mb() -> float:
 
 
 # ---------------------------------------------------------------------------
-# 加载 + 成员查询(stdlib-only)
+# 加载 + 成员查询(格式 1 stdlib-only;格式 2 用 ndarray,见模块 docstring)
 # ---------------------------------------------------------------------------
 
 
@@ -531,26 +531,24 @@ class SegTable:
         # 不写死(OCR-2277-1:改写侧常量时读侧静默定位到错页)
         self._every = int(self.meta.get("sparse_every", _SPARSE_EVERY_DEFAULT))
 
-        def _mm(name: str) -> mmap.mmap:
-            f = open(dir_ / name, "rb")
-            m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-            f.close()
-            self._mmaps.append(m)
-            return m
-
-        def _arr(name: str, dtype: str):
-            # 0 字节文件合法(全密集源时 members.u16 / tseg.u32 为空;
-            # OCR-2290-2):mmap 不了 0 字节文件,先 stat 再给空 ndarray
+        def _mm(name: str, allow_empty: bool = False):
+            # allow_empty:0 字节文件合法(全密集源时 members.u16 /
+            # tseg.u32 为空;OCR-2290-2):mmap 不了 0 字节文件,回 None
+            # 由调用方给空 ndarray;非空路径注册进 _mmaps 统一关
             f = open(dir_ / name, "rb")
             try:
-                if f.seek(0, 2) == 0:
-                    f.close()
-                    return np.frombuffer(b"", dtype=dtype)
-                f.seek(0)
+                if allow_empty and f.seek(0, 2) == 0:
+                    return None
                 m = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
             finally:
                 f.close()
             self._mmaps.append(m)
+            return m
+
+        def _arr(name: str, dtype: str):
+            m = _mm(name, allow_empty=True)
+            if m is None:
+                return np.frombuffer(b"", dtype=dtype)
             return np.frombuffer(m, dtype=dtype)
 
         self._starts = _arr("starts.u32", "<u4")
@@ -562,6 +560,13 @@ class SegTable:
             )
         # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
         self._enrich = _mm("enrich.u8") if self.nb_dense else None
+        # 长度自检同款(review-2290-r2 P2-1):截短的富化位图会在查询路径
+        # 上 IndexError,防线要立在加载时
+        if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
+            raise ValueError(
+                f"enrich size mismatch: {self._enrich.size()}"
+                f" != nseg {self.nseg} * nb_dense {self.nb_dense}"
+            )
         self._members = _arr("members.u16", "<u2")
         if len(self._members) != int(self.meta["n_members"]):
             raise ValueError(
@@ -583,6 +588,15 @@ class SegTable:
         # sparse.idx 每项 8 字节(起点 u32 + 段号 u32);拆成两个 Python 列表
         # 预算好,查询只做 bisect
         sparse = np.frombuffer(_mm("sparse.idx"), dtype="<u4")
+        # 长度自检同款(review-2290-r2 P2-1):项数 = ceil(nseg / every)
+        # (写侧 write_sparse_idx),奇数项或项数不符会让 _locate 静默
+        # 定位到更早的页 → members 静默答错,加载时就拒
+        n_expect = (self.nseg + self._every - 1) // self._every
+        if len(sparse) % 2 or len(sparse) // 2 != n_expect:
+            raise ValueError(
+                f"sparse.idx entries mismatch: {len(sparse) // 2}"
+                f" != ceil(nseg {self.nseg} / every {self._every}) = {n_expect}"
+            )
         self._sparse_starts = sparse[0::2].tolist()
         self._sparse_segnos = sparse[1::2].tolist()
 
@@ -744,6 +758,8 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
 
     升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
     照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
+    接线随写侧 PR(本票无调用方;写侧未换格式前接上等于每次启动
+    白建一次格式 1 → 格式 1 的重建)。
     """
     from ipdb import _paths
     from ipdb._sources import _lmdb

@@ -348,7 +348,7 @@ def test_close_still_branch_and_retry(big_table):
     """close 的 still 分支(P2-1 钉子):持一个 ndarray 视图跨过 close()
     (np.frombuffer 持 mmap 的 buffer export,视图活着 mmap.close 抛
     BufferError)→ 该映射进 still、_close_needed 为 True;放掉视图再
-    close 一次关净(可重试)。del v 之后无视图时一次关净。"""
+    close 一次关净(可重试)。"""
     t, _ivs = big_table
     view = t._starts[0:4]  # ndarray 切片,base 链回 starts.u32 的 mmap
     t.close()
@@ -379,21 +379,27 @@ def test_bloom_false_positive_never_adds_wrong_members(big_table):
         t._bloom = real_bloom
 
 
-def test_format2_length_mismatch_rejected(tmp_path):
-    """四个数据文件任一长度与 meta 对不上 → ValueError(P2-3,半写产物
-    防静默漏源):starts / tseg / toff / members 各一条。"""
-    def load_with_truncated(fname: str, cut: int):
-        d = tmp_path / f"segtable.v4.{fname}"
-        _write_format2_dir(d, NAMES, DENSE, _big_intervals())
-        raw = (d / fname).read_bytes()
-        (d / fname).write_bytes(raw[:-cut])
-        with pytest.raises(ValueError):
-            st.SegTable("v4", json.loads((d / "meta.json").read_text()), d)
-
-    load_with_truncated("starts.u32", 4)   # < nseg
-    load_with_truncated("tseg.u32", 4)     # < n_tseg
-    load_with_truncated("toff.u32", 4)     # != n_tseg + 1
-    load_with_truncated("members.u16", 2)  # < n_members
+@pytest.mark.parametrize(
+    "fname,cut",
+    [
+        ("starts.u32", 4),    # < nseg
+        ("tseg.u32", 4),      # < n_tseg
+        ("toff.u32", 4),      # != n_tseg + 1
+        ("members.u16", 2),   # < n_members
+        ("enrich.u8", 1),     # != nseg * nb_dense
+        ("sparse.idx", 4),    # 奇数 u32 项
+    ],
+)
+def test_format2_length_mismatch_rejected(tmp_path, fname, cut):
+    """六个数据文件任一长度与 meta 对不上 → ValueError(P2-3 + r2 P2-1,
+    半写产物防静默漏源):starts / tseg / toff / members / enrich /
+    sparse.idx 各一例,参数化让失败直接点名哪个文件。"""
+    d = tmp_path / f"segtable.v4.{fname}"
+    _write_format2_dir(d, NAMES, DENSE, _big_intervals())
+    raw = (d / fname).read_bytes()
+    (d / fname).write_bytes(raw[:-cut])
+    with pytest.raises(ValueError, match=fname.split(".")[0]):
+        st.SegTable("v4", json.loads((d / "meta.json").read_text()), d)
 
 
 def test_zero_byte_member_files_load(tmp_path):
