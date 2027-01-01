@@ -124,8 +124,11 @@ def _plan_repair(data: bytes):
             "refusing")
     new_data = (data[:last[1]] + _deflate(content[:p])
                 + data[last[2]:last[3]])
-    if gzip_read_all(new_data) != content[:p]:
-        raise ValueError("rebuilt file does not strictly round-trip; refusing")
+    # 只严格读重建后的末成员:前置成员原样保留,整文件读会把多成员内容
+    # 串起来对不上末成员前缀(OCR-2349-1;RawWriter 跨轮以 "ab" 追加,
+    # 多成员是常态,末成员 start 偏移在重建里不动)
+    if gzip_read_all(new_data[last[0]:]) != content[:p]:
+        raise ValueError("rebuilt member does not strictly round-trip; refusing")
     return (len(ms) - 1, p, len(content) - p, new_data)
 
 

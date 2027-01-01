@@ -83,6 +83,21 @@ def test_repair_synthetic_matches_clean_write(tmp_path):
     assert Path(summary["before"]).read_bytes() == _poison(c, b)
 
 
+def test_repair_multi_member_poisoned_tail(tmp_path):
+    """OCR-2349-1:前置成员干净 + 末成员毒化(RawWriter 跨轮 "ab" 追加的
+    常态)→ 只重建末成员,前置成员字节原样保留,整文件严格读通过。"""
+    c1 = _lines(120)
+    c2 = _lines(300) + _lines(7, seed=9)
+    poison_tail = _member(c1) + _poison(c2, _lines(7, seed=9))
+    p = tmp_path / "raw.jsonl.gz"
+    p.write_bytes(poison_tail)
+    code, summary = fx.repair_file(p)
+    assert code == 0 and summary["members"] == 2
+    clean = _member(c1) + _member(c2)
+    assert p.read_bytes() == clean           # 与干净写逐字节一致
+    gzip.decompress(p.read_bytes())          # 整文件严格读(两个成员)
+
+
 def test_clean_file_nothing_to_do(tmp_path):
     p = tmp_path / "raw.jsonl.gz"
     p.write_bytes(_member(_lines(10)))
