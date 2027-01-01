@@ -1719,10 +1719,19 @@ _SHUTDOWN_STEP_S = 0.1
 # 计时参数 / 建表桩 / 阀门一律 setattr 到这几个公开名;生产路径只读,
 # 模块加载后不再写,零额外开销)。max_dense = 密集位图位宽上限(格式 2,
 # R8 裁:超限整体回退全稀疏;16 与 R1「≤ 10 个」名单同量级留余量)。
+# 过期源布隆三上限(§8 R13;TUNING 在下面引用,须先定义):
+_STALE_BLOOM_MAX_BLOCKS = 1 << 20
+_STALE_BLOOM_BUDGET_BYTES = 32 << 20
+_STALE_BLOOM_MAX_RECORDS = 500_000   # 单源读键上限(§8 R13:实测纯 Python
+# 游标 ~6µs/键,3 秒 ≈ 50 万;2027-01-01 主检出真数据 96.2 万键 5.9s、
+# 49.6 万键 3.0s 回填。TUNING 可覆盖)
 TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "max_wait_s": _REBUILD_MAX_WAIT_S,
           "poll_s": _POLL_S,
-          "max_dense": 16}
+          "max_dense": 16,
+          "stale_bloom_max_blocks": _STALE_BLOOM_MAX_BLOCKS,
+          "stale_bloom_max_records": _STALE_BLOOM_MAX_RECORDS,
+          "stale_bloom_budget_bytes": _STALE_BLOOM_BUDGET_BYTES}
 
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
@@ -1802,15 +1811,13 @@ _stale: set[tuple[str, str]] = set()
 # 过期源布隆(#2221 T20,设计 §3.3/§5.4):出集前的降级读——计时线程建,
 # query_skip_names 先问布隆(说「不在」才跳,说「在」照直问,宁少算);
 # 读方换环境即作废(reconcile_view 追平即释放)。记录 = (源, 建时读方
-# 环境, Bloom);有效判据 = 环境 is 源当前读方环境(R12)。上限三把
-# 键都可经 TUNING 覆盖(bench/运营轮用;测试整换 TUNING 字典,所以
-# 读法一律 .get 带模块常量兜底)。2^20 块是布隆键域硬顶,先数块再灌,
-# 不整库展开进内存。
-_STALE_BLOOM_MAX_BLOCKS = 1 << 20
-_STALE_BLOOM_BUDGET_BYTES = 32 << 20
-_STALE_BLOOM_MAX_RECORDS = 500_000   # 单源读键上限(§8 R13:实测纯 Python
-# 游标 ~6µs/键,3 秒 ≈ 50 万;2027-01-01 主检出真数据 96.2 万键 5.9s、
-# 49.6 万键 3.0s 回填。TUNING 可覆盖)
+# 环境, Bloom);有效判据 = 环境 is 源当前读方环境(R12);建侧入表用
+# build_stale_bloom 实际扫的那把环境(OCR-2320-2:建完重读槽是
+# TOCTOU,换源窗口里会拿 A 的布隆配 B 的环境,新块被静默漏查)。
+# 上限三把键都可经 TUNING 覆盖(bench/运营轮用;测试整换 TUNING 字典,
+# 所以读法一律 .get 带模块常量兜底)。2^20 块是布隆键域硬顶,先数块
+# 再灌,不整库展开进内存;v6 /48 块号是 80 位,超 uint64 键域,经
+# _fold_block 折进 64 位(布隆是概率结构,折叠只增假阳不生假阴)。
 _stale_blooms: dict[tuple[str, str], tuple] = {}
 
 
@@ -1819,7 +1826,7 @@ def _interval_of(key, value, width: int):
     规则与 ``_read_records`` 逐条同型(两代键格式都认,纪律 1):
     新格式 len == width+1,起点 = 前 width 字节大端、终点按前缀长展开;
     旧格式 len == width,终点 = ``_lmdb._end_int(值)``,解析失败跳。
-    T20 用它把源库展开成 /8(v4)或 /48(v6)块号;表建侧仍走
+    T20 用它把源库展开成 /24(v4)或 /48(v6)块号;表建侧仍走
     ``_read_records``,这里只服务布隆建侧,不改表建路径。"""
     if len(key) == width + 1:
         start = int.from_bytes(key[:width], "big")
@@ -1836,9 +1843,19 @@ def _interval_of(key, value, width: int):
 
 
 def _block_of(addr_int: int, family: str) -> int:
-    """地址整数 → 布隆键:v4 /8 块 = ip >> 8;v6 /48 块 = addr >> 48。
-    块粒度 = 设计 §3.3(布隆键域 uint64,经 _MASK64 判域)。"""
+    """地址整数 → 块号:v4 /24 块 = ip >> 8;v6 /48 块 = addr >> 48
+    (80 位)。块粒度 = 设计 §3.3;布隆键域 uint64,入布隆前经
+    _fold_block 折进 64 位(见其注释)。"""
     return addr_int >> (8 if family == "v4" else 48)
+
+
+def _fold_block(block: int) -> int:
+    """80 位 v6 /48 块号 → 布隆 uint64 键:``(block & _MASK64) ^ (block >> 64)``。
+    折叠只发生在「加进布隆」与「问布隆」两处,两侧同一函数 ⇒ 覆盖块必同键
+    (布隆无假阴);不同块折撞概率 n/2^64 量级,只多假阳(说「在」照直问,
+    宁少算方向安全)。修 2027-01-01 一审 P0:宽度传 6 使所有 v6 源建成
+    空布隆、普通 v6 地址问布隆越 uint64 键域抛 ValueError。"""
+    return (block & _MASK64) ^ (block >> 64)
 
 
 def _blocks_of_env(env, width: int, *, max_records: int,
@@ -1847,7 +1864,9 @@ def _blocks_of_env(env, width: int, *, max_records: int,
     记录数 > max_records、累计块数 > max_blocks(整段空间不先展开,
     先按区间数块,宁少算)。经 ``env.begin()`` 游标读——环境是源
     _set_reader4/_set_reader6 已开的那把,py-lmdb 3.0.0 禁同进程再
-    lmdb.open 同一环境(事实包 §1)。"""
+    lmdb.open 同一环境(事实包 §1)。v6(width=16)块号 80 位超 uint64
+    键域:逐块经 _fold_block 折进 64 位再灌(修一审 P0);折叠不保序,
+    跨块展开走 Python range 逐块折(块区间已被 max_blocks 封顶,≤ 2^20)。"""
     import numpy as np
 
     shift = 8 if width == 4 else 48
@@ -1865,12 +1884,20 @@ def _blocks_of_env(env, width: int, *, max_records: int,
                 if records > max_records:
                     return None
                 b0, b1 = iv[0] >> shift, iv[1] >> shift
-                if b1 > mask64 or b1 - b0 + 1 > max_blocks:
+                if b1 - b0 + 1 > max_blocks:
                     return None
                 total += b1 - b0 + 1
                 if total > max_blocks:
                     return None
-                chunks.append(np.arange(b0, b1 + 1, dtype=np.uint64))
+                if b1 <= mask64:
+                    chunks.append(np.arange(b0, b1 + 1, dtype=np.uint64))
+                else:
+                    # 80 位块号:逐块折叠成 uint64(区间长已被上面
+                    # max_blocks 拦住,Python 循环代价有界)
+                    chunks.append(np.fromiter(
+                        ((b & mask64) ^ (b >> 64)
+                         for b in range(b0, b1 + 1)),
+                        dtype=np.uint64, count=(b1 - b0 + 1)))
     except Exception:
         logger.exception("segtable: stale bloom block scan failed")
         return None
@@ -1893,7 +1920,10 @@ def build_stale_bloom(family: str, name: str):
     源不在注册表、无 LMDB 库、读方环境没开、读方开的纪元 ≠ ptr、
     记录数 / 块数超上限。读经源已开的读方环境;Bloom 与表建侧同一
     把(_bloom_add_many 批量灌,bits_per_key=10、k=5 同 _write_seg_bloom)。
-    建成打 info 一条(块数 / 字节 / 耗时,运营轮对账用)。"""
+    建成打 info 一条(块数 / 字节 / 耗时,运营轮对账用)。
+    返回 ``(env, bloom)`` = 实际扫的那把读方环境 + 布隆(OCR-2320-2:
+    入表环境不许建完重读槽拿,否则换源窗口里 A 的布隆配 B 的环境、
+    新块被静默漏查);扫后复核读方环境与 ptr 未变,变了回 None。"""
     from ipdb import _registry
     from ipdb._sources import _lmdb
 
@@ -1917,7 +1947,7 @@ def build_stale_bloom(family: str, name: str):
                              _STALE_BLOOM_MAX_RECORDS)
     if env.stat()["entries"] > max_records:
         return None   # 粗筛:entries 含非数据键,exact 数在 _blocks_of_env
-    blocks = _blocks_of_env(env, 4 if family == "v4" else 6,
+    blocks = _blocks_of_env(env, 4 if family == "v4" else 16,
                             max_records=max_records,
                             max_blocks=TUNING.get("stale_bloom_max_blocks",
                                                   _STALE_BLOOM_MAX_BLOCKS))
@@ -1927,18 +1957,30 @@ def build_stale_bloom(family: str, name: str):
     step = 1 << 20
     for off in range(0, len(blocks), step):
         _bloom_add_many(bloom, blocks[off:off + step])
+    # OCR-2320-2 扫后复核:扫描窗口内读方换了环境或 ptr 前进了 →
+    # 这把布隆对不上当前读方,不建(宁少算)。
+    if _reader_env_of(src, family) is not env:
+        return None
+    if _lmdb.read_ptr(Path(base)) != cur:
+        return None
     logger.info(
         "segtable %s: stale bloom built for %s blocks=%d "
         "bytes=%d read=%.0fms", family, name, len(blocks),
         len(bloom.bits), (time.monotonic() - t0) * 1000.0)
-    return bloom
+    return (env, bloom)
+
+
+def _bloom_bytes_locked(family: str | None = None) -> int:
+    """_stale_blooms 位字节合计;调用方必须已持 ``_stale_lock``(不可重入,
+    stale_bloom_bytes / status 各自锁外进入)。"""
+    return sum(len(rec[2].bits) for (f, _n), rec in _stale_blooms.items()
+               if family is None or f == family)
 
 
 def stale_bloom_bytes(family: str | None = None) -> int:
     """过期源布隆占用的位字节数(status 只读数;budget 判据同式)。"""
     with _stale_lock:
-        return sum(len(rec[2].bits) for (f, _n), rec in _stale_blooms.items()
-                   if family is None or f == family)
+        return _bloom_bytes_locked(family)
 
 
 def ensure_stale_blooms(family: str, root: Path | None = None) -> dict:
@@ -1967,28 +2009,32 @@ def ensure_stale_blooms(family: str, root: Path | None = None) -> dict:
         except Exception:
             logger.exception("segtable %s: find_source(%s) failed", family,
                              name)
+        valid = False
         if src is not None:
-            rec = _stale_blooms.get((family, name))
-            if (rec is not None and rec[0] is src
-                    and _reader_env_of(src, family) is rec[1]):
-                continue   # 已建且读方没换,不重建
+            # OCR-2320-3:记录读在锁内(拿快照判有效);失效记录先释放,
+            # 重建再被拒也不占预算(P3)。
+            with _stale_lock:
+                rec = _stale_blooms.get((family, name))
+                valid = (rec is not None and rec[0] is src
+                         and _reader_env_of(src, family) is rec[1])
+                if rec is not None and not valid:
+                    _stale_blooms.pop((family, name), None)
+        if valid:
+            continue   # 已建且读方没换,不重建
         if stale_bloom_bytes() >= TUNING.get("stale_bloom_budget_bytes",
                                              _STALE_BLOOM_BUDGET_BYTES):
             skipped[name] = "budget"
             continue
         try:
-            bloom = build_stale_bloom(family, name)
+            built_pair = build_stale_bloom(family, name)
         except Exception:
             logger.warning("segtable %s: stale bloom build failed for %s",
                            family, name, exc_info=True)
-            bloom = None
-        if bloom is None:
+            built_pair = None
+        if built_pair is None:
             skipped[name] = "build_refused"
             continue
-        env = _reader_env_of(src, family) if src is not None else None
-        if env is None:
-            skipped[name] = "build_refused"
-            continue
+        env, bloom = built_pair   # 实际扫的那把(OCR-2320-2)
         with _stale_lock:
             _stale_blooms[(family, name)] = (src, env, bloom)
         built.append(name)
@@ -1998,12 +2044,16 @@ def ensure_stale_blooms(family: str, root: Path | None = None) -> dict:
 
 def _bloom_says_absent(family: str, name: str, block: int) -> bool:
     """布隆说该块不在(才可跳);记录缺失 / 读方已换环境(环境 is
-    判据,R12)→ False = 照直问。锁内调用,零额外 IO。"""
+    判据,R12)→ False = 照直问。锁内调用,零额外 IO。
+    问键经 _fold_block 折进 uint64 键域(修一审 P0 / OCR-2320-1:
+    v6 /48 块号 80 位,直问 Bloom.__contains__ 越界抛 ValueError;
+    与建侧同一折叠 ⇒ 覆盖块必同键,无假阴)。"""
     rec = _stale_blooms.get((family, name))
     if rec is None:
         return False
     src, env, bloom = rec
-    return (_reader_env_of(src, family) is env and block not in bloom)
+    return (_reader_env_of(src, family) is env
+            and _fold_block(block) not in bloom)
 
 # 按族降级状态(裁决 2):load 抛错退回全源直问,warning 每族每进程一次、
 # 恢复 info 一次;只读计数供运营轮与 bench 读(本票不进 /api/db-status)。
@@ -2405,7 +2455,7 @@ def _timer_loop(stop_ev: threading.Event,
                     logger.exception("segtable %s: build attempt error", family)
                 # T20(设计 §2 第 4 条):建表后仍过期的源建布隆;建表
                 # 成功时对账已把追平的出集,这里只处理仍过期的,两态都
-                # 幂等。不拋:布隆失败不影响建表主链路。
+                # 幂等。不抛:布隆失败不影响建表主链路。
                 try:
                     ensure_stale_blooms(family, root)
                 except Exception:
@@ -2690,15 +2740,15 @@ if __name__ == "__main__":
 
 def status(root: Path | None = None) -> dict:
     """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
-    [族], "degrade_count": {族: n}, "stale": n}``;不抛(ptr 缺 → None,
-    同 ``ptrs`` 精神)。"""
+    [族], "degrade_count": {族: n}, "stale": n, "stale_bloom_n": n,
+    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。"""
     with _degrade_lock:
         degraded = sorted(_degraded)
         counts = dict(_degrade_counts)
     with _stale_lock:
         stale_n = len(_stale)
         bloom_n = len(_stale_blooms)
-        bloom_bytes = sum(len(rec[2].bits) for rec in _stale_blooms.values())
+        bloom_bytes = _bloom_bytes_locked()
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
             "degraded": degraded, "degrade_count": counts, "stale": stale_n,
             "stale_bloom_n": bloom_n, "stale_bloom_bytes": bloom_bytes}

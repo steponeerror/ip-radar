@@ -15,6 +15,7 @@ from pathlib import Path
 
 import lmdb
 
+from ipdb import _registry
 from ipdb import _segtable as st
 from ipdb._bloom import Bloom
 from ipdb._sources import _lmdb
@@ -25,6 +26,7 @@ from tests.lookup.test_segtable_lookup import (
     _query_spy,
     _rebuild_source_records,
     _run_arm,
+    _seg_snapshot,
     seg_env,
 )
 
@@ -85,7 +87,8 @@ def test_interval_of_matches_read_records(tmp_path):
 
 
 def test_block_of():
-    """v4 /24 块 = ip >> 8;v6 /48 块 = 高 48 位((hi<<16)|(lo>>48))。"""
+    """v4 /24 块 = ip >> 8;v6 /48 块 = 高 80 位(addr >> 48,
+    超 uint64 键域的部分入布隆前经 _fold_block 折叠)。"""
     assert _block_of_ip("5.6.7.8") == 0x050607
     assert _block_of_ip("5.6.7.0") == 0x050607
     assert _block_of_ip("5.6.8.0") == 0x050608
@@ -105,8 +108,9 @@ def test_build_stale_bloom_via_reader(seg_env):
         by_name["blocklist_de"],
         V4_RECORDS["blocklist_de"] + [("5.6.7.0/24", BLOCKLIST_568_RECORDS)])
     st.on_task_terminal({"source": "blocklist_de", "state": "done"})
-    bloom = st.build_stale_bloom("v4", "blocklist_de")
+    env, bloom = st.build_stale_bloom("v4", "blocklist_de")
     assert isinstance(bloom, Bloom)
+    assert env is st._reader_env_of(by_name["blocklist_de"], "v4")
     assert _block_of_ip("5.6.7.8") in bloom
     assert _block_of_ip("200.1.2.3") not in bloom
 
@@ -207,9 +211,9 @@ def test_query_skip_names_consults_bloom(seg_env):
     assert calls == []                       # 布隆说「不在」→ 跳
     # 逐字节门(复用 test_byte_identical_on_vs_off 的比法)
     from tests.lookup.test_segtable_lookup import _500_ips
-    monkeyseg_off = [_run_arm("off", ip) for ip in _500_ips()]
+    off_results = [_run_arm("off", ip) for ip in _500_ips()]
     on = [_run_arm("on", ip) for ip in _500_ips()]
-    assert monkeyseg_off == on
+    assert off_results == on
 
 
 def _registry_lookup(ip):
@@ -307,3 +311,158 @@ def test_status_has_bloom_counts(seg_env):
     s = st.status()
     assert s["stale_bloom_n"] == 1
     assert s["stale_bloom_bytes"] == st.stale_bloom_bytes() > 0
+
+
+# ------------------------------------------------------------ v6(P0 钉子)---
+
+
+def _new_cidr6(net: str):
+    n = ipaddress.ip_network(net)
+    start = int(n.network_address)
+    return (start.to_bytes(16, "big") + bytes([n.prefixlen]),
+            f'["{int(n.broadcast_address)}",{{}}]'.encode())
+
+
+def _rebuild_source_records_v6(inst, records):
+    """单源 v6 侧重建到新纪元并换上读方(同 _rebuild_source_records 的
+    v6 版,rebuild_lmdb ip_version=6)。"""
+    _lmdb.rebuild_lmdb(records, inst._lmdb6_base,
+                       lambda e, d: e.close(), ip_version=6)
+    inst.load()
+
+
+V6_RECORDS = {
+    "blocklist_de": [
+        ("2a00:1450:4001::/64", BLOCKLIST_568_RECORDS),
+    ],
+}
+
+
+def test_v6_bloom_built_and_lookup_does_not_raise(seg_env, monkeypatch):
+    """P0 钉子(一审 2027-01-01):v6 源真建布隆——/48 块号 80 位经
+    _fold_block 折进 uint64 键域。旧 bug:建侧宽度传 6,所有 v6 源建成
+    空布隆,普通全球单播地址 lookup 在 query_skip_names 抛 ValueError。
+    断言:布隆非空、覆盖块在 / 未覆盖块不在、普通 v6 地址 lookup 不抛、
+    覆盖块内地址 on == off 逐字节相同。
+    记录用 /64(/128):块号 = 地址 >> 48(80 位),/48 记录跨 2^32 个块
+    超 stale_bloom_max_blocks 会被宁少算拒建,/64 跨 2^16 块在预算内。
+    次序:先建 v6 表(表里只有 /64 纪元),再刷源加 /128 新纪元
+    ——表落后于源,对账才把源留在过期集(与 v4 各测试同一前提)。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    inst = by_name["blocklist_de"]
+    _rebuild_source_records_v6(inst, V6_RECORDS["blocklist_de"])
+    # 建 v6 段表(收读方句柄再建,同 _build_table 口径;夹具只建了 v4)
+    for s in insts:
+        s._set_reader6(None, False)
+    try:
+        st.build_family("v6", root, sources=st.collect_sources("v6"))
+    finally:
+        for s in insts:
+            s.load()
+    # 源 v6 侧再刷一纪元,新增 /128 记录:表(epoch 1)落后于源(epoch 2)
+    _rebuild_source_records_v6(
+        inst, V6_RECORDS["blocklist_de"]
+        + [("2a00:1450:4001:0813::200e/128", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    st._views.clear()
+    out = st.ensure_stale_blooms("v6", root)
+    assert out["built"] == ["blocklist_de"], out
+    with st._stale_lock:
+        bloom = st._stale_blooms[("v6", "blocklist_de")][2]
+    assert len(bloom.bits) > 1   # 非空(旧 bug 建出 1 字节全零布隆)
+    covered = st._block_of(
+        int(ipaddress.ip_address("2a00:1450:4001:0813::200e")), "v6")
+    assert st._fold_block(covered) in bloom
+    outside = st._block_of(int(ipaddress.ip_address("2001:db8::1")), "v6")
+    assert st._fold_block(outside) not in bloom
+    # 普通 v6 地址 lookup 不抛(旧 bug 在这里 ValueError)
+    res, inp, _groups = _registry.lookup_with_input(
+        "2a00:1450:4001:0813::200e")
+    assert any(o.source == "blocklist_de" for o in inp.observations)
+    # 覆盖块内地址 on == off 逐字节(含块内非记录地址与块外地址)
+    ips = ["2a00:1450:4001:0813::200e", "2a00:1450:4001:9999::1",
+           "2a00:1450:4001::1", "2a00:1450:4002::1", "2400:cb00::1"]
+    monkeypatch.delenv("IP_RADAR_SEGTABLE")
+    st._views.clear()
+    off_results = [_seg_snapshot(*_registry.lookup_with_input(ip))
+                   for ip in ips]
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    st._views.clear()   # 两臂同进程,清掉关臂留下的缓存视图
+    on_results = [_seg_snapshot(*_registry.lookup_with_input(ip))
+                  for ip in ips]
+    assert off_results == on_results
+
+
+def test_build_refuses_when_reader_swaps_mid_scan(seg_env, monkeypatch):
+    """OCR-2320-2 钉子(TOCTOU):扫描中途读方换环境 → build_stale_bloom
+    回 None、不入表(旧实现入表环境是建完重读的槽,A 的布隆配 B 的
+    环境,B 新增块被静默漏查)。注入点用公开的 Bloom.sized(扫完后、
+    复核前触发换环境;不走 _blocks_of_env 私名 patch,#557 基线只能降)。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.0/24", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    real_sized = Bloom.sized
+
+    def sized_then_swap(n, bpk, k):
+        # 扫描完成后、复核前源刷新一次(读方环境换新、ptr 前进)
+        _rebuild_source_records(
+            by_name["blocklist_de"],
+            V4_RECORDS["blocklist_de"]
+            + [("5.6.8.0/24", BLOCKLIST_568_RECORDS)])
+        return real_sized(n, bpk, k)
+
+    monkeypatch.setattr(st.Bloom, "sized", sized_then_swap)
+    out = st.ensure_stale_blooms("v4", root)
+    assert out["built"] == []
+    assert out["skipped"].get("blocklist_de") == "build_refused"
+    assert st._bloom_says_absent("v4", "blocklist_de",
+                                 _block_of_ip("5.6.7.8")) is False
+
+
+def test_bloom_false_positive_direct_ask(seg_env):
+    """假阳性钉子(确定性):布隆位图灌成全 1 → 未覆盖块也说「在」
+    → 照直问(False = 不跳,宁少算)。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.0/24", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    assert st.ensure_stale_blooms("v4", root)["built"] == ["blocklist_de"]
+    fake = Bloom.sized(1, 10.0, 5)
+    for i in range(len(fake.bits)):
+        fake.bits[i] = 0xFF
+    src = by_name["blocklist_de"]
+    with st._stale_lock:
+        st._stale_blooms[("v4", "blocklist_de")] = (
+            src, st._reader_env_of(src, "v4"), fake)
+    assert st._bloom_says_absent("v4", "blocklist_de",
+                                 _block_of_ip("200.1.2.3")) is False
+
+
+def test_reconcile_pops_bloom_for_names_not_in_view(seg_env):
+    """reconcile_view 的残留释放分支:名字已不在视图里的布隆记录
+    (换表缩编)对账时一并释放。"""
+    root, insts = seg_env
+    by_name = {s.name: s for s in insts}
+    _rebuild_source_records(
+        by_name["blocklist_de"],
+        V4_RECORDS["blocklist_de"] + [("5.6.7.0/24", BLOCKLIST_568_RECORDS)])
+    st.on_task_terminal({"source": "blocklist_de", "state": "done"})
+    assert st.ensure_stale_blooms("v4", root)["built"] == ["blocklist_de"]
+    assert st.stale_bloom_bytes() > 0
+    from types import SimpleNamespace
+    from ipdb._sources import _lmdb as src_lmdb
+    kept = [n for n in ("abuseipdb", "danmeuk_tor")]
+    fake = SimpleNamespace(
+        family="v4", names=kept,
+        meta={"epochs": [str(src_lmdb.read_ptr(
+            Path(by_name[n]._lmdb_base))) for n in kept]})
+    st.reconcile_view(fake)
+    assert st.stale_bloom_bytes() == 0
+    with st._stale_lock:
+        assert ("v4", "blocklist_de") not in st._stale_blooms
