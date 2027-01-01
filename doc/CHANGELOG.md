@@ -3,6 +3,9 @@
 本项目的所有重要变更记录于此。自 v1.0.0 起按版本分节，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## Unreleased
+- **合并表缺省格式 3**:新表建成格式 3;格式 2 旧表照常可读,启动后自动排一次重建升级(写侧开关 IP_RADAR_SEGTABLE_BUILD=1 时仅 v4 族;生产升级走命令行重建);查询结果逐字节不变(#2221,父票「提速 100 倍」#2195)。
+- "Segtable default format 3": new tables are built as format 3; existing format-2 tables stay readable and get one scheduled rebuild on startup (only the v4 family, and only when the write-side flag IP_RADAR_SEGTABLE_BUILD=1 is set; production upgrades go through a CLI rebuild); query results are byte-for-byte unchanged (#2221, parent "100x speedup" #2195).
+
 
 - **让路实测量具 `scripts/bench_query_yield.py`:空载 / 保温 / 扫描 / 重建 / 三件同跑五臂,逐轮查询 p50 / p95 与 MemAvailable(#2221,父票 #2195)**:只量不改;修量具停轮判据(WIP 遗留的 `if False and` 让空载判据失效,定向门紧循环吃 GB 级内存);开发机读数见 `docs/reports/2026-12-29-scale-1000/work-log-2221-T33.md`。
 - "Query-yield bench `scripts/bench_query_yield.py`: idle / warm / scan / rebuild / all-together arms, per-round query p50 / p95 with MemAvailable (#2221, parent #2195)": measures only, changes nothing; fixes the bench's stop criterion (a WIP-leftover `if False and` had disabled the idle-arm stop check, spinning the targeted gate into a tight loop eating GBs of memory); dev-machine readings in `docs/reports/2026-12-29-scale-1000/work-log-2221-T33.md`.

@@ -511,7 +511,7 @@ def test_build_family_writes_transition_file_set(tmp_path):
     格式 3 表,目录 = 格式 2 全部七件(成员三件 + sbloom 暂留,T41 删)
     + 成员面四件 + meta.json;meta 带 format/dense_names/nseg/
     content_digest,桶临时目录不残留,nseg = 起点 ∪(终点+1)。
-    T41 合入后的第一次重建收回恰好 8 数据文件 + meta.json。"""
+    T41 合入后的第一次重建收回恰好 7 数据文件 + meta.json。"""
     root = tmp_path / "seg"
     target, meta = _build_small_table(root)
     assert meta["format"] == 3
