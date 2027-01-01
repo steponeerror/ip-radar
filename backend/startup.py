@@ -206,6 +206,10 @@ def _ensure_segtable(*, _reset_flag: bool = False) -> None:
         return
     from ipdb._registry import manager
     manager.register_terminal_hook(_segtable.on_task_terminal)
+    # 格式 2 升级重建(#2221 §4.2):注册钩子后按 needs_rebuild 排一次
+    # (schedule_upgrade_rebuild 内部自查格式、异常自吞,不拖累启动)。
+    # 只排 v4:v6 的格式 2 写侧归 T17,现在接上等于每次启动白建一次格式 1。
+    _segtable.schedule_upgrade_rebuild("v4")
     _segtable_installed = True
 
 

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import io
+import json
 import ipaddress
 import subprocess
 import sys
@@ -578,3 +579,34 @@ def test_startup_wiring(monkeypatch):
         if st_mod.on_task_terminal in manager._terminal_hooks:
             manager._terminal_hooks.remove(st_mod.on_task_terminal)
         startup._ensure_segtable(_reset_flag=True)
+
+
+# ---------------------------------------------------------------- 格式升级重建(#2221 PR-B)----
+
+
+def test_upgrade_rebuild_scheduled_for_format1(monkeypatch, tmp_path):
+    """needs_rebuild 接线(#2221 §4.2):格式 1 表 → schedule_upgrade_rebuild
+    登记该族并起去抖计时,返回 True;不碰 mark_source_stale(没有源要降级)。"""
+    base = st.table_base("v4", tmp_path)
+    d = tmp_path / "segtable.v4.1"
+    d.mkdir()
+    (d / "starts.u32").write_bytes(b"\0\0\0\0")
+    (d / "bitmap.u8").write_bytes(b"\x01")
+    (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
+    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
+    assert st.needs_rebuild("v4", tmp_path) is True
+    assert st.schedule_upgrade_rebuild("v4", tmp_path) is True
+    with st._pending_lock:
+        assert "v4" in st._pending
+        assert st._pending_since is not None
+    assert st._timer_thread is not None and st._timer_thread.is_alive()
+
+
+def test_upgrade_rebuild_skips_current_format(v4_root):
+    """格式 2 表 → needs_rebuild False,schedule_upgrade_rebuild False,
+    不登记、不起计时(启动不白建)。"""
+    assert st.needs_rebuild("v4", v4_root) is False
+    assert st.schedule_upgrade_rebuild("v4", v4_root) is False
+    with st._pending_lock:
+        assert not st._pending
+    assert st._timer_thread is None

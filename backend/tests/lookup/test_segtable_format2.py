@@ -419,3 +419,181 @@ def test_zero_byte_member_files_load(tmp_path):
         assert t.members(400) == []
     finally:
         t.close()
+
+
+# ---------------------------------------------------------------- 写侧(#2221 PR-B)
+
+_BUILT_NAMES = (
+    "dbip_city",      # 密集
+    "firehol",
+    "rir_org",        # 密集
+    "spamhaus_drop",
+    "thespeedx",
+)
+_BUILT_DENSE = ("dbip_city", "rir_org")
+# 都按 CIDR 对齐(起点 = 2^k 边界、大小为 2 的幂),键走新格式 start+前缀长;
+# spamhaus_drop 的块贴着 2^24 桶边界,专踩跨桶裁边
+_BUILT_BLOCKS = {
+    "dbip_city": [(0, 2**20 - 1), (2**31, 2**32 - 1)],
+    "firehol": [(2**20, 2**21 - 1), (5 * 2**28, 5 * 2**28 + 2**28 - 1)],
+    "rir_org": [(2**16, 2**17 - 1), (2**28 + 2**20, 2**28 + 2**20 + 2**20 - 1)],
+    "spamhaus_drop": [(2**24 - 2**12, 2**24 - 1), (2**30, 2**30 + 2**16 - 1)],
+    "thespeedx": [(2**24, 2**24 + 2**12 - 1)],
+}
+_BUILT_META_FIELDS = (
+    "disjoint", "category", "is_threat", "is_private",
+)
+
+
+def _make_specs(root: Path) -> list:
+    """5 源的 SourceSpec 快照(测试注入用,与 _BUILT_* 同口径)。"""
+    from ipdb._segtable import SourceSpec
+
+    return [
+        SourceSpec(name=n, epoch_dir=root / f"{n}.lmdb.1", epoch_label="1",
+                   disjoint=False, category=None, is_threat=True, is_private=False)
+        for n in _BUILT_NAMES
+    ]
+
+
+def _build_small_table(root: Path) -> tuple[Path, dict]:
+    """5 源(2 密集)小表:手造源 LMDB → build_family,回 (目标目录, meta)。"""
+    for name, blocks in _BUILT_BLOCKS.items():
+        d = root / f"{name}.lmdb.1"
+        d.mkdir(parents=True)
+        env = lmdb.open(str(d), map_size=1 << 20, subdir=True)
+        with env.begin(write=True) as txn:
+            for s, e in blocks:
+                plen = 32 - ((e - s + 1).bit_length() - 1)
+                txn.put(s.to_bytes(4, "big") + bytes([plen]), b"")
+        env.close()
+    specs = _make_specs(root)
+    meta = st.build_family("v4", root, sources=specs)
+    epoch = int(_lmdb.read_ptr(st.table_base("v4", root)))
+    return st.table_base("v4", root).parent / f"segtable.v4.{epoch}", meta
+
+
+def _expected_axis():
+    """预期段轴(原型 build_table 口径):每条记录按桶界裁片,轴点 =
+    片起点 ∪ 片终点+1(非桶界且 < 2^32)∪「记录真终在桶尾而下一桶没有
+    片以该点开头」的补点。补点规则与 build_family 的 pending 一致。"""
+    span = 1 << (32 - st.BUCKET_BITS_DEFAULT)
+    mask = span - 1
+    pieces = []
+    for blocks in _BUILT_BLOCKS.values():
+        for s, e in blocks:
+            b0, b1 = s >> 24, e >> 24
+            for b in range(b0, b1 + 1):
+                pieces.append((max(s, b << 24), min(e, (b << 24) + mask)))
+    pts = {pst for pst, _ in pieces}
+    piece_starts = {pst for pst, _ in pieces}
+    for pst, pen in pieces:
+        nxt = pen + 1
+        if nxt >= 2**32:
+            continue
+        if nxt & mask == 0:
+            # 桶尾伪边界:仅当下一桶没有任何片以该点开头才补
+            if nxt not in piece_starts:
+                pts.add(nxt)
+        else:
+            pts.add(nxt)
+    return sorted(pts)
+
+
+def test_build_family_writes_seven_files(tmp_path):
+    """写侧(#2221 §4.2):build_family 出恰好七文件 + meta.json,
+    meta 带 format/dense_names/nseg/content_digest,桶临时目录不残留,
+    nseg = 起点 ∪(终点+1)。"""
+    root = tmp_path / "seg"
+    target, meta = _build_small_table(root)
+    assert meta["format"] == 2
+    assert meta["dense_names"] == list(_BUILT_DENSE)
+    assert meta["sparse_names"] == ["firehol", "spamhaus_drop", "thespeedx"]
+    assert meta["n_dense"] == 2 and meta["bucket_bits"] == 8
+    axis = _expected_axis()
+    assert meta["nseg"] == len(axis)
+    assert meta["n_members"] > 0 and meta["n_tseg"] > 0
+    assert meta["bloom"]["bits_per_key"] == 10.0 and meta["bloom"]["k"] == 5
+    assert meta["sparse_every"] == 1024
+    names = sorted(p.name for p in target.iterdir())
+    assert names == sorted((*st._FORMAT2_FILES, "meta.json"))
+    assert meta["content_digest"] == st._seg_content_digest(target, st._FORMAT2_FILES)
+    for f in st._FORMAT2_FILES:
+        assert (target / f).stat().st_size > 0
+    assert not (root / "segtable.v4.buckets-tmp").exists()
+
+
+def test_build_family_matches_brute_force(tmp_path):
+    """写侧对拍:同小表上段表 members 与逐源区间暴力真值在段轴边界 ±1
+    与随机地址上零差异(等价 equiv 子命令的封闭样,同一对拍口径)。"""
+    root = tmp_path / "seg"
+    target, meta = _build_small_table(root)
+    t = st.SegTable("v4", meta, target)
+    axis = _expected_axis()
+    rng = random.Random(2216)
+    probes = set()
+    for a in axis:
+        probes.update({a - 1, a, a + 1})
+    while len(probes) < 5000:
+        probes.add(rng.getrandbits(32))
+    flat = [(n, s, e) for n, blks in _BUILT_BLOCKS.items() for s, e in blks]
+    diffs = 0
+    try:
+        for a in sorted(probes):
+            addr = a & 0xFFFFFFFF
+            got = set(t.members(addr))
+            want = {n for n, s, e in flat if s <= addr <= e}
+            if got != want:
+                diffs += 1
+                if diffs <= 5:
+                    print(f"diff at {addr=:x}: {got=} {want=}")
+    finally:
+        t.close()
+    assert diffs == 0
+
+
+def test_bad_bucket_record_rejected(tmp_path):
+    """桶内记录桶号对不上 → ValueError(原型 build_table 的桶归属校验)。"""
+    from ipdb._segtable import SourceSpec
+
+    root = tmp_path / "seg"
+    target, _meta = _build_small_table(root)
+    specs = [SourceSpec(name="dbip_city", epoch_dir=root / "dbip_city.lmdb.1",
+                        epoch_label="1", disjoint=False, category=None,
+                        is_threat=True, is_private=False)]
+    # 直接调第 2 遍,喂一个内容被改坏的桶文件
+    tmp_dir = root / "segtable.v4.buckets-tmp"
+    tmp_dir.mkdir()
+    bfile = tmp_dir / "buckets" / "b0000.u32"
+    st._write_buckets(specs, tmp_dir)
+    corrupt = bytearray(bfile.read_bytes())
+    corrupt[3] = 0xFF  # 首条起点最高字节改 0xFF(小端)→ 派到桶 255 → 归属校验炸
+    bfile.write_bytes(corrupt)
+    with pytest.raises(ValueError, match="outside bucket"):
+        st._build_format2("v4", target, specs, tmp_dir)
+
+
+def test_pass2_failure_keeps_old_table(tmp_path, monkeypatch):
+    """第 2 遍中途炸(经公开名 st.Bloom 注入)→ 旧 ptr 不动、旧表能读、
+    桶临时目录已删(两段提交不损旧证据)。"""
+    root = tmp_path / "seg"
+    target, old_meta = _build_small_table(root)
+    ptr = _lmdb.ptr_path(st.table_base("v4", root))
+    ptr_before = ptr.read_bytes()
+
+    class _Boom:
+        @staticmethod
+        def sized(*a, **k):
+            raise RuntimeError("inject pass-2 failure")
+
+    monkeypatch.setattr(st, "Bloom", _Boom)
+    monkeypatch.setattr(st, "collect_sources", lambda *a, **k: _make_specs(root))
+    with pytest.raises(RuntimeError, match="inject"):
+        st.build_family("v4", root)
+    assert ptr.read_bytes() == ptr_before
+    t = st.SegTable("v4", old_meta, target)
+    try:
+        assert set(t.members(5)) == {"dbip_city"}
+    finally:
+        t.close()
+    assert not (root / "segtable.v4.buckets-tmp").exists()
