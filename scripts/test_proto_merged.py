@@ -1864,7 +1864,9 @@ def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
 def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
     # 分 512 MiB 位图再越界 IndexError(OCR-2292-2 同款回归);钉住 rc=0
-    # 且轴点数按 128 位口径(与 coverage<1 时 base 重数一致)。
+    # 且轴点数按 128 位口径。种子缺省 2221,结果确定:coverage 0.5
+    # 子集后 axis_synth=90(coverage 1.0 时为 100),写成确切值,免得
+    # 「传了 width 但 coverage 没生效」的变异体靠 <= 100 存活。
     hi = 0x20 << 56
     small_base = [_src_v6("a", [(hi, i * 10, hi, i * 10 + 5)
                                 for i in range(50)])]
@@ -1881,6 +1883,6 @@ def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     axis_synth = int(next(l for l in out.splitlines()
                           if "axis_points_synth=" in l).split("axis_points_synth=")[1].split()[0])
     # 128 位口径能算出轴点数(32 位位图会在 bitwise_or.at 越界 / 位图错位);
-    # 基源 50 条 → 100 点,coverage 0.5 子集后轴点只会少
+    # 基源 50 条 → 100 点,coverage 0.5 子集后确定收敛到 90 点
     assert axis_base == 100
-    assert axis_synth <= axis_base
+    assert axis_synth == 90
