@@ -2346,6 +2346,7 @@ _degrade_counts: dict[str, int] = {}
 _fullskip_streak: dict[str, int] = {}
 _fullskip_streak_max: dict[str, int] = {}
 _fullskip_info_done: set[str] = set()
+_fullskip_probe_inflight: set[str] = set()   # 已有线程在探针(OCR-2336-2 三跑:达阈值不 N 探)
 
 
 def mark_source_stale(name: str) -> None:
@@ -2454,6 +2455,21 @@ def _note_fullskip_clear(family: str) -> None:
         _fullskip_streak.pop(family, None)
 
 
+def _try_begin_fullskip_probe(family: str) -> bool:
+    """探针在飞标记:占到了才探(OCR-2336-2 三跑)——并发下阈值跨越
+    一次只发一个探针,其余请求照旧全跳,不各自同步直问一遍。"""
+    with _degrade_lock:
+        if family in _fullskip_probe_inflight:
+            return False
+        _fullskip_probe_inflight.add(family)
+        return True
+
+
+def _end_fullskip_probe(family: str) -> None:
+    with _degrade_lock:
+        _fullskip_probe_inflight.discard(family)
+
+
 def _note_fullskip_legit(family: str) -> None:
     """探针无命中 = 合法无覆盖:INFO 每进程每族一次、连续计数清零,
     不改行为(#2337 r2 裁决 ②)。"""
@@ -2481,7 +2497,9 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
     = 证据不足,按无命中继续(宁少算,不降级)。探针源集再与本次请求
     的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
     名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
-    说没有」,证据同样成立且不越界。"""
+    说没有」,证据同样成立且不越界。askable 为空(表内源全 stale 或
+    全被名单排除)= 零证据,不清零、不消耗每族一次的 INFO(OCR-2336-1
+    三跑:「无证据即无话」——零直问不许被记成「直问无命中」)。"""
     hits = False
     try:
         from ipdb import _registry
@@ -2491,6 +2509,11 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                        if (family, n) not in _stale and n in enabled
                        and (allowed_sources is None
                             or n in allowed_sources)]
+        if not askable:
+            # 零证据:与「单源抛错 = 证据不足」同口径——不清零、不消耗
+            # 每族一次的 INFO(计数已由 _note_fullskip 记上,下次达阈值
+            # 再探;探针零 IO,重复探无成本)。OCR-2336-1 三跑
+            return skip
         for name in askable:
             try:
                 if enabled[name].query(str(addr)):
@@ -2607,7 +2630,12 @@ def query_skip_names(addr, allowed_sources: "frozenset[str] | None" = None) -> "
         # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
         # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
         if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
-            return _fullskip_probe(family, view, addr, skip, allowed_sources)
+            if not _try_begin_fullskip_probe(family):
+                return skip   # 已有线程在探:本条照旧全跳(OCR-2336-2 三跑)
+            try:
+                return _fullskip_probe(family, view, addr, skip, allowed_sources)
+            finally:
+                _end_fullskip_probe(family)
         return skip
     _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
     return skip

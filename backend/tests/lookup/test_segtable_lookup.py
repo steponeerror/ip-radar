@@ -150,6 +150,7 @@ def _reset_segtable_state():
     st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
     st._fullskip_streak_max.clear()
     st._fullskip_info_done.clear()
+    st._fullskip_probe_inflight.clear()
 
 
 def _run_arm(arm, ip):
@@ -559,3 +560,35 @@ def test_reconcile_before_publish_bad_meta_never_cached(seg_env):
     calls2 = _query_spy(insts)
     _registry.lookup_with_input("8.8.8.8")
     assert sorted(calls2) == sorted(SOURCES)
+
+
+def test_fullskip_probe_no_askable_keeps_streak(seg_env, caplog, monkeypatch):
+    """OCR-2336-1 三跑:askable 空(表内源全 stale / 全被名单排除)=
+    零证据——探针零直问,不清零、不消耗每族一次的 INFO,不降级;
+    计数继续记(下次达阈值再探,探针零 IO)。"""
+    root, insts = seg_env
+    monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
+    _registry.lookup_with_input("5.6.7.8")
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        for _ in range(4):            # 第 3 条起触发探针,但 askable 全空
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("9.9.9.9",
+                                        allowed_sources=frozenset({"ghost"}))
+            assert calls == []        # 零直问
+        assert not st._degraded and not st._degrade_counts
+        assert st._fullskip_streak == {"v4": 4}   # 未清零、继续记
+        info = [r for r in caplog.records if r.levelno == logging.INFO]
+        assert info == []             # 「直问无命中」的 INFO 不许出现
+
+
+def test_fullskip_probe_inflight_single_probe(monkeypatch):
+    """OCR-2336-2 三跑:在飞标记——占到了才探;占不到的并发请求照旧
+    全跳,不各自再发一轮探针(阈值跨越一次只探一次)。"""
+    assert st._try_begin_fullskip_probe("v4") is True
+    assert st._try_begin_fullskip_probe("v4") is False
+    assert st._try_begin_fullskip_probe("v6") is True
+    st._end_fullskip_probe("v4")
+    assert st._try_begin_fullskip_probe("v4") is True
+    st._end_fullskip_probe("v4")
+    st._end_fullskip_probe("v6")

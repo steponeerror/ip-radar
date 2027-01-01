@@ -343,6 +343,7 @@ def test_query_skip_names_unchanged_semantics(monkeypatch, tmp_path):
         st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态复位
         st._fullskip_streak_max.clear()
         st._fullskip_info_done.clear()
+        st._fullskip_probe_inflight.clear()
 
 
 class _AlwaysTrueBloom:

@@ -50,6 +50,7 @@ def _reset_state():
     st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
     st._fullskip_streak_max.clear()
     st._fullskip_info_done.clear()
+    st._fullskip_probe_inflight.clear()
 
 
 def _build_table(root, insts):
