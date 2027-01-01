@@ -1,0 +1,331 @@
+"""bench_members_cap 的行为钉子测试(#2221 T43,父票 #2195)。
+
+写法照 scripts/test_bench_query_yield.py:按路径加载脚本;假表走
+_open_table 缝,假活动走 activity 缝,假 runner / evict 走 cmd_run_all 的
+同名参数;不碰真数据目录,不起真子进程,不需要 systemd。
+"""
+from __future__ import annotations
+
+import array
+import bisect
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+
+_SCRIPTS = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_file_location(
+    "bench_members_cap", _SCRIPTS / "bench_members_cap.py")
+bcm = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("bench_members_cap", bcm)
+_spec.loader.exec_module(bcm)
+
+
+# ── 夹具:小段轴目录(只有 starts.u32)与全量小夹具目录 ───────────────
+
+
+def _write_starts(table_dir: Path, nseg: int = 100, step: int = 100) -> None:
+    """段 i = [i*step, (i+1)*step),严格递增。"""
+    a = array.array("I", [i * step for i in range(nseg)])
+    with open(table_dir / "starts.u32", "wb") as f:
+        a.tofile(f)
+
+
+def _mk_fixture(table_dir: Path, data: Path) -> None:
+    """run-all 要的文件都在:两份 meta + 两格式的成员面与段轴文件;
+    base 数据目录放两份 ptr。"""
+    table_dir.mkdir(parents=True, exist_ok=True)
+    (table_dir / "meta.json").write_text(
+        json.dumps({"format": 3, "nseg": 100, "n_tseg": 60}))
+    (table_dir / "meta.format2.json").write_text(
+        json.dumps({"format": 2, "nseg": 100, "n_tseg": 60}))
+    for name in bcm.MEMBER_FACE_FILES[3] + bcm.MEMBER_FACE_FILES[2] \
+            + bcm.AXIS_FILES:
+        (table_dir / name).write_bytes(b"")
+    data.mkdir(parents=True, exist_ok=True)
+    for fam in ("v4", "v6"):
+        (data / f"segtable.{fam}.ptr").write_text("segtable.v4.1")
+
+
+# ── 1. 采样:避开尾段、确定可复现、一半取段起点 ─────────────────────
+
+
+def test_sample_avoids_tail_and_is_deterministic(tmp_path):
+    _write_starts(tmp_path, nseg=100, step=100)
+    starts = list(array.array("I", (tmp_path / "starts.u32").read_bytes()))
+    n_membered = 60
+    a1 = bcm.sample_addrs(tmp_path, n_membered, n=1000, seed=7)
+    a2 = bcm.sample_addrs(tmp_path, n_membered, n=1000, seed=7)
+    assert a1 == a2
+    assert len(a1) == 1000
+    start_ok = 0
+    for k, addr in enumerate(a1):
+        i = bisect.bisect_right(starts, addr) - 1
+        assert 0 <= i < n_membered  # 段号 < n_tseg:尾段一个不抽
+        assert starts[i] <= addr < starts[i + 1]
+        if k % 2 == 0:
+            assert addr == starts[i]  # 偶数位恰取段起点
+            start_ok += 1
+    assert start_ok == 500
+
+
+# ── 2. 预核:回空的丢掉,补抽到 N,表要关 ───────────────────────────
+
+
+class _FakeTable:
+    def __init__(self, empty):
+        self.empty = set(empty)
+        self.closed = False
+
+    def members(self, addr):
+        return [] if addr in self.empty else ["a", "b", "c"]
+
+    def close(self):
+        self.closed = True
+
+
+def test_verify_sample_drops_empty_and_tops_up(tmp_path, monkeypatch):
+    fake = _FakeTable(empty=[3])
+    monkeypatch.setattr(bcm, "_open_table", lambda d, fmt: fake)
+    addrs = [1, 2, 3]  # 3 回空
+    kept, dropped = bcm.verify_sample(tmp_path, addrs, n=4,
+                                      resample=lambda k: [5] * k)
+    assert dropped == 1
+    assert kept == [1, 2, 5, 5]  # 回空的丢了,补抽补到 N(补抽的也过预核)
+    assert fake.closed
+
+
+# ── 3. 探针:三格计数、哨兵、平均成员数 ────────────────────────────
+
+
+class _SizeTable:
+    def __init__(self, size_for):
+        self.size_for = dict(size_for)
+        self.pages = 0
+
+    def members(self, addr):
+        self.pages += 1
+        return ["m"] * self.size_for.get(addr, 0)
+
+    def axis_pages_read(self):
+        return self.pages
+
+    def member_pages_read(self):
+        return self.pages
+
+    def row_pages_read(self):
+        return self.pages
+
+
+def test_table_probe_counts_cells_and_empty():
+    tb = _SizeTable({1: 0, 2: 1, 3: 5})
+    probe = bcm.TableProbe(tb, {"10.0.0.1": 1, "10.0.0.2": 2, "10.0.0.3": 3})
+    for ip in ("10.0.0.1", "10.0.0.2", "10.0.0.3"):
+        probe.lookup(ip)
+    snap = probe.snapshot()
+    assert snap["cells"] == {"miss": 1, "few": 1, "many": 1}
+    assert snap["empty_members"] == 1  # 哨兵:回空即计
+    assert snap["members_sum"] == 6
+
+
+# ── 4. run:不在帽下拒跑,且拒在装注册表之前 ────────────────────────
+
+
+def test_run_refuses_without_cap(tmp_path, monkeypatch):
+    monkeypatch.setattr(bcm, "cgroup_dir", lambda: tmp_path)
+    monkeypatch.setattr(bcm, "read_cgroup",
+                        lambda cg: {"memory_max": "max",
+                                    "memory_max_bytes": None,
+                                    "memory_swap_max": None,
+                                    "memory_stat": {}, "memory_events": {}})
+    import bench_query_yield as qy
+    loaded = {"n": 0}
+
+    def _boom(data):
+        loaded["n"] += 1
+        return object()
+
+    monkeypatch.setattr(qy, "_load_registry", _boom)
+    rc = bcm.cmd_run("idle", tmp_path, tmp_path, tmp_path, fmt=3,
+                     cap_mb=1500, n=10)
+    assert rc == 2
+    assert loaded["n"] == 0  # 拒跑在装注册表之前
+    assert not list(tmp_path.glob("*.json"))
+
+
+# ── 5. run-all:清页核对不过跳臂,不起 systemd-run ──────────────────
+
+
+def test_run_all_skips_arm_when_not_evicted(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(bcm, "verify_sample",
+                        lambda *a, **k: ([1, 2, 3], 0))
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.3,
+                                         "fadvise_files": 6})
+    calls = {"n": 0}
+
+    def _runner(argv):
+        calls["n"] += 1
+        return 0, 1.0
+
+    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                         runner=_runner)
+    assert rc == 0
+    doc = json.loads((out / "run-all.json").read_text())
+    assert calls["n"] == 0  # 一臂都没起
+    assert doc["arms"] == []
+    assert doc["skipped"], "12 个臂都要记 skipped"
+    assert all("常驻比" in s["reason"] for s in doc["skipped"])
+    assert any(s["spec"] == "idle-f3-c8192" for s in doc["skipped"])
+
+
+# ── 6. run-all:超预算按固定顺序缩(窗口 180→120 记档)───────────────
+
+
+def test_run_all_shrinks_window_over_budget(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(bcm, "verify_sample",
+                        lambda *a, **k: ([1, 2, 3], 0))
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.0,
+                                         "fadvise_files": 6})
+
+    def _runner(argv):
+        unit = next(a for a in argv if a.startswith("--unit="))
+        name = unit[len("--unit=t43-"):].rsplit("-", 1)[0]
+        wall = 900.0 if name == "rebuild-f3-c1500" else 10.0
+        return 0, wall
+
+    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                         runner=_runner, budget_s=900.0, hard_s=100000.0)
+    assert rc == 0
+    doc = json.loads((out / "run-all.json").read_text())
+    shrunk = {(s["spec"], s["what"]) for s in doc["shrunk"]}
+    # rebuild-f3 跑到 900 秒跨过预算线 → 余下的重建 / 三件臂窗口全缩 120
+    assert ("rebuild-f2-c1500", "window_s->120") in shrunk
+    assert ("all-f3-c1500", "window_s->120") in shrunk
+    assert ("all-f2-c1500", "window_s->120") in shrunk
+    assert doc["stop_reason"] is None  # 缩不是停,硬线才是停
+
+
+# ── 7. run:重建臂窗口截断记「窗口」,不是失败 ───────────────────────
+
+
+class _NeverDoneActivity:
+    def start(self):
+        pass
+
+    def done(self):
+        return False
+
+    def stop(self):
+        pass
+
+    def report(self):
+        return {"rc": None}
+
+
+class _OnePageTable:
+    def members(self, addr):
+        return ["m"]
+
+    def axis_pages_read(self):
+        return 0
+
+    def member_pages_read(self):
+        return 0
+
+    def row_pages_read(self):
+        return 0
+
+
+def test_rebuild_window_is_not_failure(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    out.mkdir()
+    fixture.mkdir()
+    for name in bcm.MEMBER_FACE_FILES[3] + bcm.AXIS_FILES:
+        (fixture / name).write_bytes(b"")
+    a = array.array("I", [0x01020304, 0x05060708, 0x090A0B0C])
+    with open(out / bcm.SAMPLE_FILE, "wb") as f:
+        a.tofile(f)
+    monkeypatch.setattr(bcm, "cgroup_dir", lambda: tmp_path)
+    monkeypatch.setattr(bcm, "read_cgroup",
+                        lambda cg: {"memory_max": "1572864000",
+                                    "memory_max_bytes": 1572864000,
+                                    "memory_current_bytes": 0,
+                                    "memory_peak_bytes": 0,
+                                    "memory_swap_max": "0",
+                                    "memory_stat": {}, "memory_events": {}})
+    rc = bcm.cmd_run("rebuild", fixture, data, out, fmt=3, cap_mb=1500,
+                     n=3, window_s=0.001, round_gap_s=0.0,
+                     registry=object(), tb=_OnePageTable(),
+                     activity=_NeverDoneActivity())
+    assert rc == 0  # 窗口截断不是失败
+    doc = json.loads((out / "rebuild-f3-c1500.json").read_text())
+    assert doc["truncated_by_window"] is True
+    assert "窗口" in bcm._cap_activity_cell(doc)
+    assert len(doc["rounds"]) >= 1  # 窗口臂至少探 1 轮
+    assert doc["empty_members"] == 0
+
+
+# ── 8. summarize:三张表 + verdict 四布尔(带读数)──────────────────
+
+
+def _arm_doc(arm, fmt, cap):
+    return {
+        "schema": bcm.SCHEMA, "kind": "members-cap-arm",
+        "arm": arm, "fmt": fmt, "cap_mb": cap,
+        "rounds": [
+            {"i": 0, "p50_us": 100.0, "p95_us": 200.0,
+             "faults_per_query": 2.0, "mem_avail_mb": 8000,
+             "resident_after_cold": {"resident_ratio": 0.5}},
+            {"i": 1, "p50_us": 12.0, "p95_us": 400.0,
+             "faults_per_query": 0.01, "mem_avail_mb": 7900},
+            {"i": 2, "p50_us": 10.0, "p95_us": 300.0,
+             "faults_per_query": 0.01, "mem_avail_mb": 7800},
+        ],
+        "resident_ratio_after_cold": 0.97,
+        "resident_end": {"resident_ratio": 0.98},
+        "rss_peak_mb": 900.0,
+        "cgroup": {"memory_peak_bytes": 1_000_000_000,
+                   "memory_events": {"max": 1, "oom_kill": 0}},
+        "activity_wall_s": 5.0, "activity": {},
+        "truncated_by_window": False, "truncated": False,
+    }
+
+
+def test_summarize_tables_and_verdict(tmp_path):
+    (tmp_path / "idle-f3-c1500.json").write_text(
+        json.dumps(_arm_doc("idle", 3, 1500)))
+    (tmp_path / "warm-f3-c1500.json").write_text(
+        json.dumps(_arm_doc("warm", 3, 1500)))
+    rc = bcm.cmd_summarize(tmp_path)
+    assert rc == 0
+    md = (tmp_path / "summary.md").read_text()
+    assert md.count("### 表 A") == 1
+    assert md.count("### 表 B") == 1
+    assert "空载臂并排" in md
+    assert md.count("(结论:待填)") == 3  # 每张表下一句,人写
+    v = json.loads((tmp_path / "verdict.json").read_text())
+    idle = v["arms"]["idle-f3-c1500"]
+    assert idle["resident_ratio_after_cold"] == 0.97
+    assert idle["resident_ge_95"] is True
+    assert idle["faults_per_query_median"] == 0.01
+    assert idle["faults_le_0_05"] is True
+    assert idle["p95_us_median"] == 350.0  # 热轮 (400 + 300) / 2,冷轮不计
+    assert idle["p95_le_500us"] is True
+    assert idle["p95_le_150us"] is False  # (b) 线备查
+    assert idle["pass_a"] is True
+    assert v["a_line_all_pass"] is True

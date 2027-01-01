@@ -219,3 +219,30 @@ def test_summary_table_columns():
                           "scan": {"returncode": 0},
                           "rebuild": {"returncode": 0}}
     assert "| ok |" in qy._summary_md([all_ok])
+
+
+# ── 12. extra 每轮回调:计时段外恰调一次,返回值并进 entry(T43)────
+
+
+def test_probe_rounds_extra_once_per_round_outside_timing():
+    reg = _CountingRegistry()
+    n_done = {"n": 0}
+
+    def _done():
+        n_done["n"] += 1
+        return n_done["n"] > 2  # 探 2 轮后停
+
+    seen = []
+
+    def _extra():
+        seen.append(1)
+        return {"x": len(seen)}
+
+    rounds, truncated = qy._probe_rounds(reg, ["a"], activity_done=_done,
+                                         max_min=1.0, round_gap_s=0.0,
+                                         mem=lambda: 1.0, extra=_extra)
+    assert truncated is False
+    assert len(rounds) == 2
+    assert len(seen) == 2  # 每轮恰调一次
+    assert [r["x"] for r in rounds] == [1, 2]  # extra 的返回并进了 entry
+    assert "p50_ms" in rounds[0]  # 原有计时键不丢

@@ -93,13 +93,16 @@ def _round_stats(samples_ns: list[int]) -> dict:
 
 def _probe_rounds(registry, ips: list[str], *, activity_done,
                   max_min: float = 60.0, round_gap_s: float = 0.5,
-                  mem=None, min_rounds: int = 0) -> tuple[list[dict], bool]:
+                  mem=None, min_rounds: int = 0,
+                  extra=None) -> tuple[list[dict], bool]:
     """轮循环:每轮 bqs._timed_lookups → _round_stats,加 t_s(臂开始起的
     秒)与 mem_avail_mb;activity_done() 为真且已满 min_rounds 就停(不满
     就继续探到 min_rounds——保温臂在 base 规模一轮只活 0.92 秒,轮间隔
     0.5 秒下结构上到不了 3 轮,任务书「每臂至少 3 轮」;补探轮在活动结束
     之后计,不代表活动期);超过 max_min 停
-    并标 truncated。mem 可注入(测试替身),缺省 bqs._mem_available_mb。"""
+    并标 truncated。mem 可注入(测试替身),缺省 bqs._mem_available_mb。
+    extra 可注入(bench_members_cap T43 加):每轮计时段结束后恰调一次,
+    返回的字典并进该轮 entry——调用在计时段之外,不影响样本。"""
     mem = mem or bqs._mem_available_mb
     t0 = time.monotonic()
     deadline = t0 + max_min * 60.0
@@ -112,6 +115,8 @@ def _probe_rounds(registry, ips: list[str], *, activity_done,
         ns = bqs._timed_lookups(registry, ips)
         entry = {"i": i, "t_s": round(time.monotonic() - t0, 3),
                  **_round_stats(ns), "mem_avail_mb": mem()}
+        if extra is not None:
+            entry.update(extra())
         rounds.append(entry)
         i += 1
         if time.monotonic() >= deadline:
