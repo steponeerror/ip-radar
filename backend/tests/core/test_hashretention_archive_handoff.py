@@ -74,6 +74,7 @@ def test_rebuild_fallback_archives_when_catchup_off(tmp_path, monkeypatch):
     rebuild_with_keys(src)
     root = tmp_path / "hash-retention"
     meta = read_meta(root)
+    assert "fakekeys" in meta["sources"]
     assert meta["sources"]["fakekeys"]["epoch"] > 0
 
 
@@ -208,9 +209,11 @@ def test_iowait_sample_reads_iowait_column(tmp_path):
     """列号钉子(#2335 一审 P0-A;变异回 vals[5]=irq 必红):
     cpu user nice system idle iowait irq softirq steal …
     分母只取前 8 列 = 100+0+100+700+50+5+45+0 = 1000(guest /
-    guest_nice 已含在 user 里,不重复计,P3-1);iowait = vals[4] = 50。"""
+    guest_nice 已含在 user 里,不重复计,P3-1;第 9 / 10 列写非零(30 /
+    20)钉住分母不含它们——若分母回 sum(vals) 这条照样算错成 1050);
+    iowait = vals[4] = 50。"""
     f = tmp_path / "stat"
-    f.write_bytes(b"cpu  100 0 100 700 50 5 45 0 0 0 0 0\n")
+    f.write_bytes(b"cpu  100 0 100 700 50 5 45 0 30 20 0 0\n")
     assert _hook._iowait_sample(path=str(f)) == (1000, 50)
 
 

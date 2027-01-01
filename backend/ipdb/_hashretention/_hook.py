@@ -454,7 +454,7 @@ TUNING = {"iowait_threshold": 0.25,
 # 公开测试缝(照 _segtable.TUNING 口径:测试 setattr,生产只读)。
 # 口径(review-2327-r1 P2-A 最小裁):iowait 半边按小核宿主标定——
 # 比值 = 全 CPU iowait jiffies / 总 jiffies,单线程等盘的上限 ≈ 1/nCPU
-# (生产 2 核实测 52.8% 可达;≥5 核宿主即使盘忙也永不触发),多核
+# (生产 2 核实测 52.8% 可达;≥5 核宿主即使盘忙也基本不触发),多核
 # 宿主主要靠「重建在途」信号让路。按 cpu_count 归一进候选清单,等
 # 所有者裁,本票不改阈值关系。
 LAST_QUIET_AT = 0.0        # 上次「盘闲」判定的 monotonic 时刻(wait_disk_quiet 用;
@@ -527,13 +527,12 @@ def _disk_busy(*, probe=None, rebuild_in_flight=None) -> bool:
 def wait_disk_quiet(stop_event=None, *, probe=None,
                     rebuild_in_flight=None) -> None:
     """盘忙就让路(#2327):每 busy_poll_s 重看,直到盘闲或 stop 置位。
-    只在播种开轮前调;无截止时间——让路是本票的目的,重建跑多久
-    归档等多久(补播名单下次扫描会重算,宁少算)。距上一次「盘闲」
-    判定不到 busy_poll_s 时直接回(判定还新鲜,免得小源名单逐源
-    重付 iowait 窗口)。probe / rebuild_in_flight 是只给测试用的参数缝
-    (#557:缺省 None = 生产行为不变,用真探针/真任务表)。让路无截止
-    时间是有意设计——重建跑多久归档等多久(P3 记录;最大让路时长进
-    候选清单)。"""
+    只在播种开轮前调;无截止时间是有意设计——重建跑多久归档等多久
+    (补播名单下次扫描会重算,宁少算;P3 记录,最大让路时长进候选
+    清单)。距上一次「盘闲」判定不到 busy_poll_s 时直接回(判定还
+    新鲜,免得小源名单逐源重付 iowait 窗口)。probe /
+    rebuild_in_flight 是只给测试用的参数缝(#557:缺省 None =
+    生产行为不变,用真探针/真任务表)。"""
     global LAST_QUIET_AT
     rif = rebuild_in_flight if rebuild_in_flight is not None \
         else _rebuild_in_flight
@@ -542,7 +541,6 @@ def wait_disk_quiet(stop_event=None, *, probe=None,
         return
     waited_from = time.monotonic()
     n_polls = 0
-    busy_reason = ""
     while True:
         if stop_event is not None and stop_event.is_set():
             # stop 出口不盖「盘闲」章(#2335 一审 P1-B):换了手的新线程
@@ -550,9 +548,9 @@ def wait_disk_quiet(stop_event=None, *, probe=None,
             return
         if not _disk_busy(probe=prb, rebuild_in_flight=rif):
             break
-        busy_reason = ("rebuild in flight" if rif()
-                       else "iowait window above threshold")
         if n_polls == 0:
+            busy_reason = ("rebuild in flight" if rif()
+                           else "iowait window above threshold")
             _log.info("seed lane yielding: %s; re-check every %.0fs",
                       busy_reason, TUNING["busy_poll_s"])
         time.sleep(TUNING["busy_poll_s"])
