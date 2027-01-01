@@ -78,6 +78,18 @@ def interval_hours() -> float:
     return v
 
 
+# 保温轮逐文件让路(#2221 T31,设计稿 §7 第 3 条):读每个文件前看查询在飞
+# 计数(_registry.queries_in_flight(),T30),有查询就等、每文件最多
+# YIELD_MAX_S 秒(等满了照样读,不能把一轮拖死);单轮墙钟帽 ROUND_CAP_S,
+# 过线的文件这一轮不读、留到下一轮(不算失败,与 skipped 分开记)。常数先
+# 做模块常量不进环境变量——T33 读数回来大概率要调,届时再决定要不要暴露
+# (任务书 §8 R2)。
+YIELD_MAX_S = 2.0
+ROUND_CAP_S = 1800.0
+_YIELD_POLL_S = 0.02          # 轮询间隔:等一小会儿再看一眼
+_last_round: dict = {}
+_last_round_lock = threading.Lock()
+
 DEFAULT_STARTUP_WAIT_MAX_S = 180.0
 # 等启动刷新停下时多久看一眼(#1130):1 秒。
 _STARTUP_POLL_S = 1.0
@@ -345,14 +357,35 @@ def _read_file_keep(path: Path) -> int:
     return total
 
 
-def warm_files(paths, threads: int = 16, keep: "set | tuple" = ()):
+def _yield_for_queries() -> float:
+    """本文件读之前让路:查询在飞就 20 ms 轮询等下去,最多 YIELD_MAX_S 秒。
+    返回这次等了多少秒(在飞为 0 直接回 0)。计数读数惰性 import
+    (_registry,本模块顶层不 import 的既定纪律;T30 交来的函数)。"""
+    from ipdb._registry import queries_in_flight
+    waited = 0.0
+    deadline = time.monotonic() + YIELD_MAX_S
+    while queries_in_flight() > 0:
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(_YIELD_POLL_S)
+        waited += _YIELD_POLL_S
+    return waited
+
+
+def warm_files(paths, threads: int = 16, keep: "set | tuple" = (), *,
+               deadline: "float | None" = None, stats: "dict | None" = None):
     """16 线程并行整读(每线程一个文件,按大小从大到小排队)。
 
     返回 (读到的文件数, 字节数, 秒数);单个文件读出错记 warning 跳过。
     顺手打一行 INFO:文件数 / MB / 秒 / 速度。keep 里的路径走
     _read_file_keep(普通读且留页缓存,#2195 N2 扁平件口径),其余照旧
     O_DIRECT+DONTNEED;keep 由调用方每轮算好传入(评审 P2-4:原来经
-    模块级 _KEEP 全局传递,测试替身换入时读不到)。"""
+    模块级 _KEEP 全局传递,测试替身换入时读不到)。
+
+    让路(#2221 T31):run(item) 开头调 _yield_for_queries(),等到就计入
+    yield_files / yield_s;deadline(time.monotonic() 口径)过线后剩下的
+    文件这一轮不读、不计失败,单独记 not_read(任务书 §4:不是失败,
+    下一轮从头读)。stats 给了就往里累加各计数(轮入口据此留轮尾读数)。"""
     keep = set(keep)
     entries = []
     for p in paths:
@@ -366,7 +399,13 @@ def warm_files(paths, threads: int = 16, keep: "set | tuple" = ()):
     entries.sort(key=lambda e: e[1], reverse=True)
 
     def run(item):
+        if deadline is not None and time.monotonic() > deadline:
+            return False               # 过线:这一轮不读(≠ 失败)
         try:
+            waited = _yield_for_queries()
+            if waited > 0:
+                yield_stat[0] += 1
+                yield_stat[1] += waited
             return (_read_file_keep(item[0]) if item[0] in keep
                     else _read_file(item[0]))
         except Exception:
@@ -374,28 +413,50 @@ def warm_files(paths, threads: int = 16, keep: "set | tuple" = ()):
                            item[0], exc_info=True)
             return None
 
+    yield_stat = [0, 0.0]              # [让路的文件数, 让路总秒数](线程闭包可写)
     t0 = time.monotonic()
-    files = nbytes = 0
+    files = nbytes = not_read = 0
     if entries:
         with ThreadPoolExecutor(max_workers=max(1, threads)) as ex:
             for got in ex.map(run, entries):
+                if got is False:
+                    not_read += 1      # 过线未读,与失败分开(任务书 §4)
+                    continue
                 if got is None:
                     continue
                 files += 1
                 nbytes += got
     dt = time.monotonic() - t0
+    skipped = len(paths) - files - not_read   # stat 失败 + 读失败
+    if stats is not None:
+        stats["files"] = stats.get("files", 0) + files
+        stats["nbytes"] = stats.get("nbytes", 0) + nbytes
+        stats["dt"] = stats.get("dt", 0.0) + dt
+        stats["skipped"] = stats.get("skipped", 0) + skipped
+        stats["yield_files"] = stats.get("yield_files", 0) + yield_stat[0]
+        stats["yield_s"] = stats.get("yield_s", 0.0) + yield_stat[1]
+        stats["not_read"] = stats.get("not_read", 0) + not_read
+    if not_read > 0:
+        # 过线未读:每次调用一行 WARNING(不是失败,下一轮从头读,任务书 §4)。
+        logger.warning("ssd-cache warm: deadline passed, %d files not read",
+                       not_read)
     if not entries:
         # 0 个文件不打 INFO(返工评审建议 9):冷启动首轮必空,别刷行。
         return files, nbytes, dt
     mib = nbytes / (1024 * 1024)      # 单位就是 MiB(1024²),按实写
     speed = mib / dt if dt > 0 else 0.0
-    skipped = len(paths) - files      # stat 失败 + 读失败,两者都进了 paths 没进 files
+    fmt = "ssd-cache warm: %d files, %d MiB in %.1f s (%.0f MiB/s)"
+    args = [files, int(mib), dt, speed]
+    if yield_stat[0] > 0:
+        fmt += ", yielded=%d files in %.1f s"
+        args += [yield_stat[0], yield_stat[1]]
     if skipped > 0:
-        logger.info("ssd-cache warm: %d files, %d MiB in %.1f s (%.0f MiB/s), "
-                    "skipped=%d", files, int(mib), dt, speed, skipped)
-    else:
-        logger.info("ssd-cache warm: %d files, %d MiB in %.1f s (%.0f MiB/s)",
-                    files, int(mib), dt, speed)
+        fmt += ", skipped=%d"
+        args.append(skipped)
+    if not_read > 0:
+        fmt += ", not_read=%d"
+        args.append(not_read)
+    logger.info(fmt, *args)
     return files, nbytes, dt
 
 
@@ -429,16 +490,46 @@ def request_round(*, full: bool = False, names=()) -> None:
         _wake.set()
 
 
-def _round_all() -> None:
+def _record_round(acc: dict) -> None:
+    """轮尾读数(#2221 T31):锁内写 _last_round,T33 量具靠 ended_at 变化
+    判断轮结束;capped 为真再打一条 WARNING(帽只属于 API 进程里的轮,
+    建表子进程里的 warm_files 调用不传 deadline、让路空转,任务书 §4)。"""
+    capped = acc.get("not_read", 0) > 0
+    with _last_round_lock:
+        _last_round.clear()
+        _last_round.update(ended_at=time.time(), files=acc.get("files", 0),
+                           nbytes=acc.get("nbytes", 0), dt=acc.get("dt", 0.0),
+                           skipped=acc.get("skipped", 0),
+                           yield_files=acc.get("yield_files", 0),
+                           yield_s=acc.get("yield_s", 0.0),
+                           not_read=acc.get("not_read", 0), capped=capped)
+    if capped:
+        logger.warning("ssd-cache warm: round hit the %.0f s cap, %d files "
+                       "not read this round", ROUND_CAP_S, acc["not_read"])
+
+
+def last_round() -> dict:
+    """上一轮的收尾读数(轮进行中还是上一轮的值);没跑过 → {}。返回副本,
+    调用方改动不影响下一次读数。"""
+    with _last_round_lock:
+        return dict(_last_round)
+
+
+def _round_all(deadline: "float | None" = None) -> None:
     # 留档索引与段表只入整读轮(冷启 + 定期):单源增量轮不带它们,
     # 与设计稿「每 2 小时整读一遍」的口径一致。扁平件(#2195 N2)同入
     # 整读轮,keep 传参留页(评审 P2-4)。
+    if deadline is None:
+        deadline = time.monotonic() + ROUND_CAP_S   # 单轮墙钟帽(§4)
+    acc: dict = {}
     flat = flat_files()
     warm_files(v4_data_files() + retention_index_files() + segtable_files()
-               + keytable_files() + flat, keep=set(flat))
+               + keytable_files() + flat, keep=set(flat),
+               deadline=deadline, stats=acc)
+    _record_round(acc)
 
 
-def _round_names(names) -> None:
+def _round_names(names, deadline: "float | None" = None) -> None:
     from ipdb._registry import enabled_sources
     by_name = {s.name: s for s in enabled_sources()}
     paths = []
@@ -451,7 +542,11 @@ def _round_names(names) -> None:
             paths.extend(flat)
             keep.update(flat)
     if paths:
-        warm_files(paths, keep=keep)
+        if deadline is None:
+            deadline = time.monotonic() + ROUND_CAP_S
+        acc: dict = {}
+        warm_files(paths, keep=keep, deadline=deadline, stats=acc)
+        _record_round(acc)
 
 
 def _drain_pending() -> None:
