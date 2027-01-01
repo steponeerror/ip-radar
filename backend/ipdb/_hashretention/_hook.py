@@ -447,10 +447,13 @@ def _supervise_archive_child(proc, source_name, *, stop_event,
 # yield_lock(_index.py,#2170),本组函数只管「开轮前」这一个方向。
 TUNING = {"iowait_threshold": 0.25,
           "iowait_window_s": 1.0,
-          "busy_poll_s": 5.0}
+          "busy_poll_s": 5.0,
+          "max_wait_s": 6 * 3600.0}
 # 阈值依据:慢盘宿主重建/归档期实测 %iowait ~50%+(facts §5),空闲
 # 基线 <5%,0.25 取中留余量;窗口 1 秒 = /proc/stat 两次采样的最小
-# 可用粒度;轮询 5 秒与调度扫描节奏同量级,探针本身便宜。TUNING 是
+# 可用粒度;轮询 5 秒与调度扫描节奏同量级,探针本身便宜。max_wait_s 6 小时
+# = 让路截止(#2347,#2164 R4(a);#2341 E6:生产最长连续让路 2.8 小时,无截止
+# = 一轮被无限期摸走)。TUNING 是
 # 公开测试缝(照 _segtable.TUNING 口径:测试 setattr,生产只读)。
 # 口径(review-2327-r1 P2-A 最小裁):iowait 半边按小核宿主标定——
 # 比值 = 全 CPU iowait jiffies / 总 jiffies,单线程等盘的上限 ≈ 1/nCPU
@@ -527,9 +530,9 @@ def _disk_busy(*, probe=None, rebuild_in_flight=None) -> bool:
 def wait_disk_quiet(stop_event=None, *, probe=None,
                     rebuild_in_flight=None) -> None:
     """盘忙就让路(#2327):每 busy_poll_s 重看,直到盘闲或 stop 置位。
-    只在播种开轮前调;无截止时间是有意设计——重建跑多久归档等多久
-    (补播名单下次扫描会重算,宁少算;P3 记录,最大让路时长进候选
-    清单)。距上一次「盘闲」判定不到 busy_poll_s 时直接回(判定还
+    只在播种开轮前调。让路有截止 TUNING["max_wait_s"](缺省 6 小时,
+    #2347 R4(a)):超时 WARNING 后不再等——让路是建言,落库是正业,
+    补播名单下次扫描会重算。距上一次「盘闲」判定不到 busy_poll_s 时直接回(判定还
     新鲜,免得小源名单逐源重付 iowait 窗口)。probe /
     rebuild_in_flight 是只给测试用的参数缝(#557:缺省 None =
     生产行为不变,用真探针/真任务表)。"""
@@ -540,6 +543,7 @@ def wait_disk_quiet(stop_event=None, *, probe=None,
     if time.monotonic() - LAST_QUIET_AT < TUNING["busy_poll_s"]:
         return
     waited_from = time.monotonic()
+    deadline = waited_from + TUNING["max_wait_s"]   # #2347:让路截止
     n_polls = 0
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -548,6 +552,14 @@ def wait_disk_quiet(stop_event=None, *, probe=None,
             return
         if not _disk_busy(probe=prb, rebuild_in_flight=rif):
             break
+        if time.monotonic() >= deadline:
+            # #2347 R4(a):截止到点不无限等;WARNING 后直接开轮——盘忙
+            # 照开,慢一轮总比永远不落强。不盖「盘闲」章、不发 resumed
+            # INFO(与 stop 出口同口径:没等到盘闲就不留判定)。
+            _log.warning("seed lane gave up waiting for quiet disk after "
+                         "%.0fs (max_wait_s); starting round on busy disk",
+                         time.monotonic() - waited_from)
+            return
         if n_polls == 0:
             busy_reason = ("rebuild in flight" if rif()
                            else "iowait window above threshold")

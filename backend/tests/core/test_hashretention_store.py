@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import pytest
 
 from ipdb._hashretention import _store as store_mod
-from ipdb._hashretention._index import open_env_read
+from ipdb._hashretention._index import open_env_read, open_env_write
 from ipdb._hashretention._layout import (
     MAP_SIZE_START,
     fmt_round,
@@ -65,6 +65,40 @@ def _counts(root):
 
 def _raw_rows(root, source, day="2026-12-11"):
     return read_raw(root / "raw" / source / f"{day}.jsonl.gz").rows
+
+
+def _page_stats(epoch_dir):
+    """(文件页数, 在用页数, 文件字节):#2347 双条件夹具的前提断言用,
+    口径与 _index.needs_compaction / read_bytes_over_factor 相同。"""
+    env, sdb, edb = open_env_read(epoch_dir)
+    try:
+        file_pages = env.info()["last_pgno"] + 1
+        with env.begin() as txn:                    # lmdb 2.3.0:per-db 统计走 txn.stat
+            used = 0
+            for db in (sdb, edb):
+                st = txn.stat(db)
+                used += st["branch_pages"] + st["leaf_pages"] + st["overflow_pages"]
+        return file_pages, used, os.path.getsize(
+            os.path.join(env.path(), "data.mdb"))
+    finally:
+        env.close()
+
+
+def _delete_evidence(root, n_del, blob_rows=120):
+    """散布局夹具的半步:直接在当前纪元证据表删前 n_del 条(测试台面,
+    生产删除走过期;只删证据不碰统计,后续轮不重列这批键就不见它们)。"""
+    base = index_base(root)
+    epoch_dir = _lmdb.env_dir(base, _lmdb.read_ptr(base))
+    env, sdb, edb = open_env_write(epoch_dir, 64 * 1024 * 1024)
+    try:
+        with env.begin(write=True) as txn:
+            before = txn.stat(edb)["entries"]
+            for i in range(n_del):
+                txn.delete(hash_key(_k(i), 1), db=edb)
+            assert txn.stat(edb)["entries"] == before - n_del
+    finally:
+        env.close()
+    return epoch_dir
 
 
 # ── 用例 2/3/4:首轮新哈希;内容没变只推 last_listed(守所有者 11:07 更正)──
@@ -1430,3 +1464,118 @@ def test_catchup_mid_batch_kill_keeps_rounds_at_one(tmp_path):
     with RetentionReader.open(root) as rd:
         for i in range(6):
             assert rd.lookup(_k(i))[0][1].rounds == 1
+
+
+# ── #2347:自动压实双条件(#2164 R1)/ 缺省系数 1.5 / 跳过纪元记账(R5)──
+
+def test_read_criterion_triggers_compaction(tmp_path, monkeypatch):
+    """#2347 读盘判据(design-2164 §13 测试 1):轮尾
+    want = needs_compaction(...) or apply_read_bytes >
+    compact_read_factor ×(文件字节 + 在用字节)。比例半边不触发的小稠密
+    夹具上注入本轮落库段读盘 = 1 GiB → compacted is True、切新纪元、
+    条数不变;读盘差值进 RoundReport.apply_read_bytes。比例半边
+    (needs_compaction)钉死 False,单测读盘半边(钉法照 test_p2_5 的
+    store_mod monkeypatch 先例;小夹具不用 min_bytes=1 —— 那会让比例
+    半边每轮都自己触发,变异摘 or 分支也红不了)。
+    变异:摘掉轮尾的 or 分支 → compacted is False → 红。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(3)]
+    store.apply_round("s", T1, rows, epoch=1)
+    calls = {"n": 0}
+
+    def fake_probe():
+        calls["n"] += 1
+        return 0 if calls["n"] == 1 else 1 << 30   # 起点真实值不重要,差值大即可
+
+    monkeypatch.setattr(store_mod, "read_bytes_probe", fake_probe)
+    monkeypatch.setattr(store_mod, "needs_compaction", lambda *a, **k: False)
+    rep = store.apply_round("s", T2, rows, epoch=2)
+    monkeypatch.undo()
+    assert rep.compacted is True
+    assert rep.apply_read_bytes == (1 << 30)       # 起止差值进报告
+    assert _counts(root) == (3, 3)                 # 压实不丢条目
+    assert _lmdb.read_ptr(index_base(root)) == 2   # 切了新纪元
+
+
+def test_read_criterion_idle_when_read_bytes_small(tmp_path, monkeypatch):
+    """#2347 读盘判据负半边(design-2164 §13 测试 1 后半):本轮读盘
+    差值 ≈ 0 → 不触发。比例半边同样钉死 False,只剩读盘半边在判 ——
+    两发分别守判据的两个方向。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(3)]
+    store.apply_round("s", T1, rows, epoch=1)
+    monkeypatch.setattr(store_mod, "read_bytes_probe", lambda: 42)
+    monkeypatch.setattr(store_mod, "needs_compaction", lambda *a, **k: False)
+    rep = store.apply_round("s", T2, rows, epoch=2)
+    monkeypatch.undo()
+    assert rep.compacted is False
+    assert rep.apply_read_bytes == 0
+    assert _lmdb.read_ptr(index_base(root)) == 1   # 没切纪元
+
+
+def test_compaction_factor_default_1_5_triggers_on_sparse_layout(tmp_path):
+    """#2347 缺省系数 2.0 → 1.5(design-2164 §13 测试 2):120 条带 blob
+    的证据手工删 45 条 → 文件页数 / 在用页数 ≈ 1.7,落在 (1.5, 2.0] 带
+    ——旧缺省不触发、新缺省触发。把缺省改回 2.0(变异)→ 红。
+    (手工删证据是测试台面;生产删除走过期清理,页数效果相同。)"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, compaction_min_bytes=1)
+    rows = [{"k": _k(i), "e": _ev(i, blob="x" * 2000)} for i in range(120)]
+    store.apply_round("s", T1, rows, epoch=1)
+    epoch_dir = _delete_evidence(root, 45)
+    fp, used, _bytes = _page_stats(epoch_dir)
+    assert 1.5 < fp / used <= 2.0, (fp, used)      # 前提:确实在判据带内
+    rep = store.apply_round("s", T2, rows[45:], epoch=2)
+    assert rep.compacted is True
+    assert _counts(root) == (120, 75)              # 压实只重排在用页:统计表 120 条全在,证据表 75(手工删了 45)
+
+
+def test_unchanged_round_on_dense_layout_does_not_compact(tmp_path):
+    """#2347 误触发守卫(design-2164 §13 测试 3):稠密(压实后)布局上
+    跑整轮全部 unchanged、真实 io_counters 探针不替换 → compacted is
+    False、不切纪元、文件页数不减。1× 布局下读盘判据阈值 ≈ 3 × 文件
+    字节(design-2164 §11),正常落库段的读盘远够不着。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root, compaction_min_bytes=1)
+    rows = [{"k": _k(i), "e": _ev(i, blob="x" * 2000)} for i in range(120)]
+    store.apply_round("s", T1, rows, epoch=1)
+    base = index_base(root)
+    epoch_dir = _lmdb.env_dir(base, _lmdb.read_ptr(base))
+    fp_before, used_before, _ = _page_stats(epoch_dir)
+    assert fp_before <= 1.2 * used_before          # 前提:稠密布局
+    rep = store.apply_round("s", T2, rows, epoch=2)
+    assert rep.compacted is False
+    assert _lmdb.read_ptr(base) == 1               # 没切纪元
+    fp_after, used_after, _ = _page_stats(epoch_dir)
+    assert fp_after >= fp_before                   # 文件页数不减(= 没压实重写)
+    assert fp_after <= 1.5 * used_after            # 布局仍不落判据带
+
+
+def test_round_records_skipped_epochs_and_status_line(tmp_path):
+    """#2347 R5(a)(design-2164 §13 测试 5):键库纪元比留档纪元大 3 →
+    轮尾 meta.sources[s] 记 skipped_epochs=3,status 每源行带「跳过 3
+    纪元」;健康轮(差 1)不记键,meta 形状与旧库存一致(36 处含
+    "round_at" 的逐字断言契约不动)。rebuild_from_raw 重写记录时保留。"""
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    rows = [{"k": _k(i), "e": _ev(i)} for i in range(3)]
+    store.apply_round("s", T1, rows, epoch=5)
+    assert read_meta(root)["sources"]["s"] == {"epoch": 5, "round_at": fmt_round(T1)}
+    # 第二轮证据变了(才会写进 raw,rebuild 的 round_at 才到 T2;
+    # 全 unchanged 的行不进 raw,重建只能看到 T1)
+    rows2 = [{"k": _k(i), "e": _ev(i, confidence=99)} for i in range(3)]
+    store.apply_round("s", T2, rows2, epoch=8)     # 键库纪元 5 → 8,跳 3
+    meta = read_meta(root)
+    assert meta["sources"]["s"]["skipped_epochs"] == 3
+    code, lines = status(root)
+    assert code == 0
+    assert any("source s:" in ln and "跳过 3 纪元" in ln for ln in lines)
+    rebuild_from_raw(root)                         # 重建重写记录时保留
+    assert read_meta(root)["sources"]["s"] == {
+        "epoch": 8, "round_at": fmt_round(T2), "skipped_epochs": 3}
+    store.apply_round("s", T3, rows, epoch=9)      # 健康轮:差 1 不记
+    assert read_meta(root)["sources"]["s"] == {"epoch": 9, "round_at": fmt_round(T3)}
+    code, lines = status(root)
+    assert not any("跳过" in ln for ln in lines)
