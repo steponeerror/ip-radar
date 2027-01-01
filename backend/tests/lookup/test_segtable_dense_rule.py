@@ -8,17 +8,15 @@ R9 封闭名单制,rulings-2026-12-31-1433.md 2026-12-31 裁):
 3. 回退表过 ``equiv`` 对拍子命令,``diff == 0``。
 """
 
-import json
 import random
-import struct
 from pathlib import Path
 from types import SimpleNamespace
 
 import lmdb
-import pytest
 
 from ipdb import _segtable as st
 from ipdb._sources import _lmdb
+from ipdb import _registry
 
 # 与 test_segtable_format2.py 写侧夹具同口径:5 源,2 个用封闭名单里的名字
 _NAMES = ("dbip_city", "firehol", "rir_org", "spamhaus_drop", "thespeedx")
@@ -137,12 +135,7 @@ def test_equiv_after_rule_change(tmp_path, monkeypatch):
     for n in _NAMES:
         _lmdb._write_staged(_lmdb.ptr_path(root / f"{n}.lmdb"), "1")
     monkeypatch.setattr(
-        _registry_default(), "find_source",
+        _registry.default, "find_source",
         lambda name: SimpleNamespace(_lmdb_base=str(root / f"{name}.lmdb")))
     argv = ["--table", str(target), "--n", "200000", "--seed", "2218"]
     assert st._cmd_equiv(argv) == 0
-
-
-def _registry_default():
-    from ipdb import _registry
-    return _registry.default
