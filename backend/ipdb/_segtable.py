@@ -2494,13 +2494,16 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
     清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
     过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
     (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
-    = 证据不足,按无命中继续(宁少算,不降级)。探针源集再与本次请求
+    = 证据不足,按无命中继续(宁少算,不降级);一次都没问成(setup
+    失败 / askable 空 / 单源全抛错)= 零证据,不清零、不消耗每族一次
+    的 INFO(OCR-2336-1 三/四跑:「无证据即无话」——零直问不许被记
+    成「直问无命中」)。探针源集再与本次请求
     的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
     名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
-    说没有」,证据同样成立且不越界。askable 为空(表内源全 stale 或
-    全被名单排除)= 零证据,不清零、不消耗每族一次的 INFO(OCR-2336-1
-    三跑:「无证据即无话」——零直问不许被记成「直问无命中」)。"""
+    说没有」,证据同样成立且不越界。askable 为空的零证据口径见尾部
+    asked == 0 分支。"""
     hits = False
+    asked = 0
     try:
         from ipdb import _registry
         enabled = {s.name: s for s in _registry.default.enabled_sources()}
@@ -2509,12 +2512,8 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                        if (family, n) not in _stale and n in enabled
                        and (allowed_sources is None
                             or n in allowed_sources)]
-        if not askable:
-            # 零证据:与「单源抛错 = 证据不足」同口径——不清零、不消耗
-            # 每族一次的 INFO(计数已由 _note_fullskip 记上,下次达阈值
-            # 再探;探针零 IO,重复探无成本)。OCR-2336-1 三跑
-            return skip
-        for name in askable:
+        for name in askable:   # askable 空 → asked 0,走尾部零证据支
+            asked += 1
             try:
                 if enabled[name].query(str(addr)):
                     hits = True
@@ -2532,6 +2531,10 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                       reason="member face fullskip streak probed, direct "
                              "ask has hits (#2337)")
         return None
+    if asked == 0:
+        # 一次都没问成(setup 失败 / askable 空)= 零证据:不清零、不
+        # 消耗每族一次的 INFO(OCR-2336-1 四跑;与 askable 空分支同口径)
+        return skip
     _note_fullskip_legit(family)
     return skip
 
