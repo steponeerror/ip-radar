@@ -34,10 +34,10 @@
 - `test_backup_rehearsal.py` — backup_rehearsal 的测试
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
 - `test_bench_family_baseline.py` — bench_family_baseline 的行为钉子测试(#2220:sample 三格分格 / short / 自证;run 三档 / 键族 / cache 档;report 行数与分母)
-- `test_bench_query_yield.py` — bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
+- `test_bench_query_yield.py` — bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列)
 - `test_bench_equiv.py` — bench_equiv 的行为钉子测试(#2196)
 - `test_bench_serializer.py` — 序列化基准的测试
 - `test_browser_shim.py` — _browser.py 垫层的测试

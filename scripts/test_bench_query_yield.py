@@ -50,7 +50,7 @@ def test_probe_rounds_stops_when_activity_done():
     rounds, truncated = qy._probe_rounds(
         reg, ips, activity_done=lambda: next(flags),
         max_min=0.02, round_gap_s=0, mem=lambda: 1234)
-    # 有界断言(防回归:停轮判据一旦失效,这里是 max_min=60 的紧循环,
+    # 有界断言(防回归:停轮判据一旦失效,这里是 max_min=0.02 的紧循环,
     # rounds 无限堆、吃 GB 级内存 —— 2027-01-02 五次派发四次 OOM 的根因)
     assert len(rounds) < 10
     assert len(rounds) == 2
@@ -67,13 +67,13 @@ def test_probe_rounds_min_rounds_keeps_probing():
     # 活动立即 done:没有 min_rounds 就 0 轮;有 min_rounds=3 就探满 3 轮
     rounds, truncated = qy._probe_rounds(
         reg, ["1.2.3.4"], activity_done=lambda: True,
-        max_min=5, round_gap_s=0, mem=lambda: 1, min_rounds=3)
+        max_min=0.02, round_gap_s=0, mem=lambda: 1, min_rounds=3)
     assert len(rounds) == 3
     assert truncated is False
     assert reg.calls == 3
     zero, _ = qy._probe_rounds(
         reg, ["1.2.3.4"], activity_done=lambda: True,
-        max_min=5, round_gap_s=0, mem=lambda: 1)
+        max_min=0.02, round_gap_s=0, mem=lambda: 1)
     assert zero == []
 
 
@@ -120,6 +120,13 @@ def test_rebuild_activity_argv():
     assert qy._rebuild_family("segtable-v6") == "v6"
     with pytest.raises(SystemExit):
         qy._rebuild_family("bogus")
+
+
+def test_read_segtable_ptr_follows_family(tmp_path):
+    """ptr 按族读(评审 P2-A:--rebuild segtable-v6 曾读 v4 的 ptr)。"""
+    (tmp_path / "segtable.v6.ptr").write_text("epoch-7\n")
+    assert qy._read_segtable_ptr(tmp_path, "v6") == "epoch-7"
+    assert qy._read_segtable_ptr(tmp_path, "v4") is None
 
 
 # ── 6. 守卫:主检出 backend/data 与 out 在 data 里面都拒绝 ─────────
