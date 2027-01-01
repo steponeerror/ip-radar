@@ -178,7 +178,7 @@ test("faux 全链冒烟:六相位全绿;沙箱真产物+分支指针+台账行+0
     assert.equal(budget.readings.model_calls, 6, "dossier 1 回合+implement 5 回合=6 次模型调用");
     // queue.md 零写(轮无写口改卡状态:PROPOSE/APPROVE 行原样)
     const q = fs.readFileSync(path.join(w.opsRoot, "queue.md"), "utf8");
-    assert.equal((q.match(/\| 2026-/g) ?? []).length, 2, "轮不得写 queue.md");
+    assert.equal((q.match(/\| \d{4}-\d\d-\d\d \|/g) ?? []).length, 2, "轮不得写 queue.md"); // #2298 评审 P1:不钉死年份,真回归行日期来自 toISOString
   } finally { fs.rmSync(w.tmp, { recursive: true, force: true }); }
 });
 
