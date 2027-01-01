@@ -167,7 +167,8 @@ def test_format3_verify_against_member_arrays(tmp_path):
 def test_build_format2_face3_write_side(tmp_path):
     """写侧接线:st._build_format2(face_format=3) 落 4 个 face 文件,
     meta format=3 带 n_rows / n_face_pages / member_face_bytes;同规格
-    格式 2 表读侧逐点等价。"""
+    同规格显式 face_format=2 表(T40 后缺省是 3,对照臂必须写明)
+    读侧逐点等价。"""
     from ipdb._segtable import SourceSpec
 
     root = tmp_path / "seg"
@@ -194,9 +195,10 @@ def test_build_format2_face3_write_side(tmp_path):
     for n in st._FORMAT3_FACE_FILES:
         assert (root / "t3" / n).stat().st_size == meta["member_face_bytes"][n]
     t3 = st.SegTable("v4", meta, root / "t3")
-    # 对照:同规格格式 2(build_family 走缺省 face_format=2)
+    # 对照:同规格格式 2(缺省已是 3,对照臂显式写 face_format=2)
     meta2 = st._build_format2("v4", root / "t2", specs, tmp_dir,
-                              written_buckets=bstats["buckets"])
+                              written_buckets=bstats["buckets"], face_format=2)
+    assert meta2["format"] == 2
     t2 = st.SegTable("v4", meta2, root / "t2")
     rng = random.Random(2221)
     for _ in range(300):
@@ -254,8 +256,10 @@ def test_build_format2_v6_face3_write_and_read(tmp_path):
     for n in st._FORMAT3_FACE_FILES:
         assert (root / "t3" / n).stat().st_size == meta3["member_face_bytes"][n]
     t3 = st.SegTable("v6", meta3, root / "t3")
+    # 对照臂显式 face_format=2(缺省已是 3,否则成 3 比 3 恒等式)
     meta2 = st._build_format2("v6", root / "t2", specs, tmp_dir,
-                              written_buckets=bstats["buckets"])
+                              written_buckets=bstats["buckets"], face_format=2)
+    assert meta2["format"] == 2
     t2 = st.SegTable("v6", meta2, root / "t2")
     rng = random.Random(2221)
     for _ in range(200):
@@ -281,7 +285,7 @@ def test_row_pages_counter_and_member_table_untouched(tmp_path):
 
 
 def test_format3_does_not_trigger_rebuild(tmp_path):
-    """needs_rebuild:格式 3 在 _FORMATS_READ 内 → False(不触发重建);
+    """needs_rebuild:格式 3 == FORMAT → False(不触发重建);
     变异「分派漏 3」的钉子。"""
     from ipdb._sources import _lmdb
 
