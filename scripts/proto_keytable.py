@@ -305,7 +305,9 @@ def ensure_sidecars(sources: list[KeySource],
         else:
             epoch = _lmdb.read_ptr(src.base)
             p = _strkeys_negidx.side_path(src.base, epoch)
-            n = (p.stat().st_size - 16) // 8
+            # 复用分支的条数不硬编码 16:#2284 起 40 字节头,旧算式会把
+            # 尾部 scanned / n / entries 当 3 条摘要、n 读错(#2309)
+            n = _sidecar_n(p, _negidx_header_len())
             epochs.append(epoch)
             paths.append(p)
         total_seconds += time.monotonic() - t0
@@ -315,13 +317,53 @@ def ensure_sidecars(sources: list[KeySource],
     return paths, epochs, total_seconds
 
 
-def load_sidecar(path: Path) -> np.ndarray:
-    """16 字节头(锚比对在 ``_strkeys_negidx.load`` 已管,本票复用其产物)
-    之后是本机序 ``array('Q')`` 裸字节;按小端 u64 读出,升序去重。"""
+def load_sidecar(path: Path, header_len: int = 16) -> np.ndarray:
+    """头长按来源给(与 ``ipdb._keytable.load_sidecar`` 同口径):键库
+    边车自 #2284 起是 40 字节头 ``<qqqqq``(锚 + scanned, n, entries),
+    传 ``_sidecar_header_len(path)``;留档边车仍 16 字节 ``<qq`` 锚
+    (缺省 16:硬编码 16 会把 scanned / n / entries 三个头字段当三条
+    摘要读进表,#2309;硬编码 40 会把留档头三条摘要丢掉)。锚比对在
+    ``_strkeys_negidx.load`` 已管,本票复用其产物;头之后是本机序
+    ``array('Q')`` 裸字节;按小端 u64 读出,升序去重。"""
     raw = path.read_bytes()
-    if len(raw) < 16 or (len(raw) - 16) % 8 != 0:
+    if len(raw) < header_len or (len(raw) - header_len) % 8 != 0:
         raise ValueError(f"{path.name}: sidecar 长度不对 {len(raw)}")
-    return np.frombuffer(raw, dtype="<u8", offset=16)
+    return np.frombuffer(raw, dtype="<u8", offset=header_len)
+
+
+def _negidx_header_len() -> int:
+    """键库边车头长(#2284 起为 40 字节 ``<qqqqq``)= 锚 + (scanned,
+    n, entries),常量 ``_strkeys_negidx._HEADER_LEN2``(同
+    ``ipdb._keytable._negidx_header_len``);旧版本无该常量时回落
+    16 字节 ``_HEADER_LEN``。"""
+    from ipdb import _strkeys_negidx
+    return getattr(_strkeys_negidx, "_HEADER_LEN2",
+                   _strkeys_negidx._HEADER_LEN)
+
+
+def _sidecar_header_len(path: Path) -> int:
+    """按边车类型选头长:留档边车 16 字节锚;键库边车跟
+    ``_strkeys_negidx`` 现行头长(``_negidx_header_len()``)。不按
+    magic / 版本自适应是因为两种头都没有 magic / 版本字段——头两字段
+    同为 (st_mtime_ns, st_size) 锚,40 字节头只是锚后多 3 个出处整数,
+    长度也判不了(16 字节头 + 3 条摘要的文件总长恰好也是 40 的倍数),
+    只能按来源类型选;类型判别复用 ``_sidecar_source_name`` 的同一
+    文件名口径。"""
+    if _sidecar_source_name(path) == RETENTION_SOURCE:
+        return 16
+    return _negidx_header_len()
+
+
+def _sidecar_n(p: Path, header_len: int) -> int:
+    """复用分支的条数从边车头/长度推(同 ``ipdb._keytable._sidecar_n``):
+    40 字节头读头里第 4 项 n(与 ``load()`` 核对的字段一致);旧 16 字
+    节头按文件长算。"""
+    size = p.stat().st_size
+    if header_len >= 40:
+        with open(p, "rb") as f:
+            hdr = f.read(40)
+        return struct.unpack_from("<qqqqq", hdr)[3]     # n = 第 4 项
+    return (size - header_len) // 8
 
 
 def _flush(buf: list[bytes], f) -> None:
@@ -367,7 +409,8 @@ def _count_unique_digests(path: Path) -> int:
 
 
 def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
-                   bits_per_key: float = 10.0) -> dict:
+                   bits_per_key: float = 10.0,
+                   header_lens: list[int] | None = None) -> dict:
     """归并去重(设计稿 §5.2):每源一个升序数组 + 游标,循环取当前最小
     摘要,``np.searchsorted`` 一次切出该源的整个同摘要游程(任务书 §4.2,
     不逐键进 Python 堆);同摘要取最小源号为首源号,其余进例外表。
@@ -377,7 +420,16 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
     评审 #2249 r1 P2-2)。返回里带逐源条数/例外数与两个布隆的
     (bits_per_key, k, nbits),供 build_table 写进 meta(布隆文件头
     只存 k / nbits,bits_per_key 建完复原不了)。"""
-    arrays = [load_sidecar(p) for p in sidecars]
+    # header_lens 缺省逐文件按类型自动选(_sidecar_header_len):调用方
+    # 都不知道边车来自哪个版本,统一走同一口径(#2309);显式传入时
+    # 长度必须对齐(zip 静默截断会丢源,同 ipdb._keytable 的防呆)
+    lens = (header_lens if header_lens is not None
+            else [_sidecar_header_len(p) for p in sidecars])
+    if len(lens) != len(sidecars) or len(names) != len(sidecars):
+        raise ValueError(
+            f"merge_sidecars length mismatch: sidecars={len(sidecars)} "
+            f"header_lens={len(lens)} names={len(names)}")
+    arrays = [load_sidecar(p, h) for p, h in zip(sidecars, lens)]
     cursors = [0] * len(arrays)
     # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention
     # 源 → retention 只进布隆不写表;整段全是 retention 才写 keys.bin,
@@ -755,7 +807,8 @@ def verify(table_dir, sidecar_dir, seed: int = 2221) -> dict:
                 continue
             src = meta["names"].index(name)
             is_ret = name == RETENTION_SOURCE
-            for d in load_sidecar(p).astype(np.uint64).tolist():
+            for d in load_sidecar(p, _sidecar_header_len(p))\
+                    .astype(np.uint64).tolist():
                 checked += 1
                 hit = kt.sources(int(d))
                 # 留档边车不含源号,对拍只看「在不在表」(D2):
@@ -807,7 +860,8 @@ def _load_family_hits(table_dir: Path, sidecar_dir: Path
         if name not in meta["names"]:
             continue
         out.setdefault(_family_of(name), []).extend(
-            int(d) for d in load_sidecar(p).astype(np.uint64).tolist())
+            int(d) for d in load_sidecar(p, _sidecar_header_len(p))
+            .astype(np.uint64).tolist())
     return out
 
 

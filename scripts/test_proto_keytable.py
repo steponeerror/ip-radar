@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""proto_keytable 的行为钉子测试(#2221)。边车自己写(16 字节头 +
-``array('Q')`` 裸字节,与 ``ipdb._strkeys_negidx.build`` 的落盘形态一致),
-不碰 ``backend/data``、不开 LMDB。"""
+"""proto_keytable 的行为钉子测试(#2221)。边车自己写(键库边车 40
+字节出处头 / 留档边车 16 字节锚 + ``array('Q')`` 裸字节,与
+``ipdb._strkeys_negidx.build`` 的落盘形态一致),不碰 ``backend/data``、
+不开 LMDB。"""
 
 from __future__ import annotations
 
@@ -20,12 +21,56 @@ import proto_keytable as pk
 
 
 def _write_sidecar(path: Path, digests: list[int]) -> Path:
-    """16 字节头(任意锚)+ 本机序 array('Q'),与 negidx 落盘同形态。"""
+    """按现行落盘形态写边车(#2309 起对齐):键库边车名 → 40 字节头
+    ``<qqqqq``(锚 + scanned, n, entries,#2284);留档边车名 → 16 字
+    节 ``<qq`` 锚。头 + 本机序 array('Q'),与 ``ipdb._strkeys_negidx.build``
+    的落盘形态一致。"""
     path.parent.mkdir(parents=True, exist_ok=True)
+    ret = pk._sidecar_source_name(path) == pk.RETENTION_SOURCE
     with open(path, "wb") as f:
-        f.write(struct.pack("<qq", 1, 2))
+        if ret:
+            f.write(struct.pack("<qq", 1, 2))
+        else:
+            f.write(struct.pack("<qqqqq", 1, 2, len(digests),
+                                len(digests), len(digests)))
         array.array("Q", digests).tofile(f)
     return path
+
+
+def test_sidecar_40_byte_header_verify_no_miss(tmp_path: Path):
+    """#2309 钉子一:40 字节头(#2284 出处头)的键库边车,verify 全量
+    对拍不得报假 miss——修前按 16 字节偏移读,把 scanned / n / entries
+    当头三条摘要、真摘要整体错位,13 条对拍全红。"""
+    out, sidecars = _make_small_table(tmp_path, n=50)
+    for p in sidecars:
+        assert struct.unpack_from("<qqqqq", p.read_bytes())[3] > 0
+    side_dir = tmp_path / "neg"
+    side_dir.mkdir()
+    for p in sidecars:
+        (side_dir / p.name).write_bytes(p.read_bytes())
+    res = pk.verify(out, side_dir, seed=15)
+    assert res["miss"] == 0, res["problems"]
+    assert res["ok"]
+    # 对拍条数 = 边车真身条数(头出处字段不计入;条数直接按 40 字节
+    # 头结构算,不走 _sidecar_header_len——变异回 16 偏移时,建表与
+    # verify 两边同样错读会自洽,这条才算得住红)
+    total = sum(pk._sidecar_n(p, 40) for p in sidecars)
+    assert res["checked"] == total
+
+
+def test_sidecar_40_byte_header_merge_no_junk_keys(tmp_path: Path):
+    """#2309 钉子二:build(merge_sidecars)读 40 字节头边车,keys.bin
+    只含边车真身摘要——修前把头里 scanned / n / entries 当三条摘要读
+    进表(生产表混入 48 条垃圾条目)。垃圾条目可辨识:头字段是小整数
+    (scanned / n / entries 同数量级),真摘要是 64 位大数。"""
+    out = tmp_path / "t"
+    digests = [10**18, 2 * 10**18, 3 * 10**18]
+    s1 = _write_sidecar(tmp_path / "a.strkeys.lmdb.negidx.1.u64", digests)
+    stats = pk.merge_sidecars([s1], ["a"], out)
+    keys = _read_records(out / "keys.bin")
+    assert [k[0] for k in keys] == digests
+    assert stats["n_keys"] == len(digests)
+    assert all(k[0] >= 2**40 for k in keys)   # 头字段小整数不混入
 
 
 def _read_records(path: Path) -> list[tuple[int, int]]:
