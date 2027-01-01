@@ -1262,7 +1262,7 @@ def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
     argv = ["equiv", "--table", str(out), "--buckets", str(_bdir),
             "--data", str(tmp_path), "--n-random", "20", "--seed", "2221"]
     assert proto_merged.main(argv) == 0
-    assert "diff=0 stale=0" in capsys.readouterr().out
+    assert "diff=0 family=v4 stale=0" in capsys.readouterr().out
     # 假对象故意在一个地址上多报一个源 → 退 1、diff=1
     fake2 = _fake_segtable_module(monkeypatch, sources, extra_at=3)
     fake2._install(out)
@@ -1491,6 +1491,8 @@ def test_v6_build_wrapped_tail_sparse_sentinel_and_nseg(tmp_path):
     assert (out / "sparse.idx").stat().st_size == 24 * (pages + 1)
     assert tuple(sparse[-1].tolist()) == (0, 0, nseg, 0)
     assert (out / "starts.u32").exists() is False        # v6 不写 v4 文件名
+
+
 # ── T13b:v6 读侧(MergedTableV6 + query / verify / equiv / bench)──────
 
 def _build_v6_table(tmp_path, sources, dense=()):
@@ -1503,7 +1505,7 @@ def _build_v6_table(tmp_path, sources, dense=()):
 
 
 def test_v6_read_side_locate_members_match_bruteforce(tmp_path):
-    # OCR-2292-1 的读侧端到端:locates/members 对 Python 区间覆盖独立参照;
+    # OCR 2292 第一轮评论 1(f0ae5cde 修)的读侧端到端:locates/members 对 Python 区间覆盖独立参照;
     # 含 F1 回绕尾段、hi 相同 lo 不同的相邻段、首段之前的地址
     b = 1 << 56
     mask = (1 << 64) - 1
@@ -1664,7 +1666,7 @@ def test_bench_fadvise_evicts_data_files_but_not_bloom(tmp_path, monkeypatch):
 
 
 def test_v6_segidx_returns_in_input_order(tmp_path):
-    # OCR-2292-1:_v6_segidx 必须按入参顺序返回(与 np.searchsorted 契约一致);
+    # OCR 2292 第一轮评论 1(f0ae5cde 修):_v6_segidx 必须按入参顺序返回(与 np.searchsorted 契约一致);
     # 查询点乱序时若不散回原下标,结果按位错配
     mask = (1 << 64) - 1
     bs_h = np.array([0, 10, 20, mask], dtype=np.uint64)
@@ -1682,7 +1684,7 @@ def test_v6_segidx_returns_in_input_order(tmp_path):
 
 
 def test_v6_build_enrich_bitmap_survives_reversed_en_order(tmp_path):
-    # OCR-2292-1 端到端:两源起点序与终点序相反(b 先开、a 先收),
+    # OCR 2292 第一轮评论 1(f0ae5cde 修)端到端:两源起点序与终点序相反(b 先开、a 先收),
     # _v6_segidx 不散回原下标时两条记录的 hi 互换 → 位图错
     mask = (1 << 64) - 1
     b = 1 << 56
@@ -1715,7 +1717,7 @@ def test_v6_build_enrich_bitmap_survives_reversed_en_order(tmp_path):
 
 
 def test_v6_build_prepends_pending_when_next_bucket_starts_past_it(tmp_path):
-    # OCR-2292-3:桶尾真终点挂起后,下一桶最小 hi 恰为 pending 但最小 lo
+    # OCR 2292 第一轮评论 3(f0ae5cde 修):桶尾真终点挂起后,下一桶最小 hi 恰为 pending 但最小 lo
     # 来自另一条记录(min 拼对误判)→ 真轴点被丢;逐行比对要接住
     mask = (1 << 64) - 1
     b = 1 << 56
@@ -1731,10 +1733,28 @@ def test_v6_build_prepends_pending_when_next_bucket_starts_past_it(tmp_path):
     # 桶尾真终点 (b*0x21, 0) 必须在轴上(记录 1 以 (b*0x21, 5) 开头,
     # min-lo 拼对 (b*0x21, 0) 与 pending 形似,靠它跳过 prepend 就丢点)
     assert (b * 0x21, 0) in pts
+    # T13 评审 r1 P1-1(OCR 2292 第二轮评论 1,已复现):prepend 拼接若把
+    # u64 轴降成 float64,0x…0101 类非 float64 精确值被舍到 2^9/2^10 粒度;
+    # 逐点比对 Python 整数参照,精度降级当场红
+    expect = sorted({(b * 0x20 + 0x100, 0),      # r0 起点
+                     (b * 0x21, 0),              # pending 挂回
+                     (b * 0x21, 5),              # r1 起点
+                     (b * 0x21 + 8, 0),          # r2 起点
+                     (b * 0x21 + 0x10, 1),       # r1 终点 +1
+                     (b * 0x21 + 0x20, 1)})      # r2 终点 +1
+    assert pts == set(expect)
+    # 轴上的点查得到:起点 (b*0x21+8, 0) 与 en1 点 (b*0x21+0x10, 1) 都落
+    # 在某条记录覆盖内(member 非 None;轴点丢了会查成 None/错段)
+    mt = proto_merged.MergedTableV6(tmp_path / "tbl")
+    try:
+        assert mt.member_names(((b * 0x21 + 8) << 64)) == ["a"]
+        assert mt.member_names((((b * 0x21 + 0x10) << 64) + 1)) == ["a"]
+    finally:
+        mt.close()
 
 
 def test_cli_synth_v6_selfcheck_uses_width_128(tmp_path, monkeypatch):
-    # OCR-2292-2:synth --family v6 的两处 count_axis_points 必须传 128,
+    # OCR 2292 第一轮评论 2(f0ae5cde 修):synth --family v6 的两处 count_axis_points 必须传 128,
     # 缺省 32 会把 hi 当 u32 位图越界(真实数据)或漏 lo(小值)→ 自检退 1
     mask = (1 << 64) - 1
     v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
@@ -1749,7 +1769,7 @@ def test_cli_synth_v6_selfcheck_uses_width_128(tmp_path, monkeypatch):
 
 
 def test_cli_build_rejects_family_bucket_dir_mismatch(tmp_path):
-    # OCR-2292-5:对 v4 桶目录跑 build --family v6 会 glob 零个桶文件、
+    # OCR 2292 第一轮评论 5(f0ae5cde 修):对 v4 桶目录跑 build --family v6 会 glob 零个桶文件、
     # 静默写出 nseg=0 的表;发现另一族后缀的桶文件必须退 2
     bdir = tmp_path / "b"
     (bdir / "buckets").mkdir(parents=True)
@@ -1760,3 +1780,68 @@ def test_cli_build_rejects_family_bucket_dir_mismatch(tmp_path):
         "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
         "--family", "v6", "--bucket-bits", "8"])
     assert rc == 2
+
+
+def test_cli_v6_rejects_buckets_1_exit_2(tmp_path, capsys):
+    # T13 评审 r1 P2-1(OCR 2292 第一轮评论 2):bits=0 → shift_hi = 64,
+    # u64 越界移位在 numpy 里无定义;v6 必须在解析层退 2,不进写盘
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "out"),
+            "--family", "v6", "--buckets", "1"])
+    assert ei.value.code == 2
+    assert "bits=0" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "build", "--buckets", str(tmp_path), "--out", str(tmp_path / "o2"),
+            "--family", "v6", "--bucket-bits", "0"])
+    assert ei.value.code == 2
+    # CLI 之外,直调方也要被护住(写侧两处各有 raise ValueError)
+    with pytest.raises(ValueError, match="n_buckets_bits >= 1"):
+        proto_merged.write_buckets(
+            [_src_v6("a", [(1, 0, 1, 5)])], tmp_path / "wb",
+            n_buckets_bits=0, family="v6")
+    with pytest.raises(ValueError, match="n_buckets_bits >= 1"):
+        proto_merged.build_table_v6(
+            tmp_path, tmp_path / "tbl", [], n_buckets_bits=0)
+
+
+def test_v6_synth_selfcheck_not_a_tautology(tmp_path, monkeypatch):
+    # T13 评审 r1 P2-2:count_axis_points(128) 与 _merge_axis_base 的生产
+    # 去重必须不同源,否则自检同义反复。变异生产 _merge_v6_starts 丢终点
+    # 事件:base 轴错、count 轴仍对 → synth 自检必须退 1(若两者同源,
+    # 变异后两边一起错,rc=0 = 本测试红)
+    import ipdb
+    orig = ipdb._segtable._merge_v6_starts
+
+    def broken(st_pts, en_pts, np_mod):
+        return orig(st_pts, en_pts[:len(st_pts) // 2], np_mod)
+
+    monkeypatch.setattr(ipdb._segtable, "_merge_v6_starts", broken)
+    mask = (1 << 64) - 1
+    v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                             (0x2f, 0xffff0000, mask, mask)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "3", "--mode", "copy"])
+    assert rc == 1
+
+
+def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
+    # T13 评审 r1 P3-6:地址 0 是某条记录起点(此前夹具没有 (0, 0) 起点,
+    # 首段之前/首段自身的定位边界没被钉住)
+    sources = [_src_v6("a", [(0, 0, 0, 5)]),
+               _src_v6("b", [(0, 10, 0x20, 0)])]
+    out = _build_v6_table(tmp_path, sources)
+    mt = proto_merged.MergedTableV6(out)
+    try:
+        assert mt.member_names(0) == ["a"]          # 起点 0 本身
+        assert mt.member_names(5) == ["a"]          # 终点含端(半开区间内)
+        assert mt.member_names(6) == []             # 段间隙
+        assert mt.member_names(10) == ["b"]
+        assert mt.locate(0) is not None             # 首段之前不存在了
+    finally:
+        mt.close()

@@ -215,9 +215,9 @@ def replicate(
             else:  # jitter:只放宽不收窄,副本内按起点升序重排
                 n = len(st)
                 rng = np.random.default_rng([seed, i, j])
-                u = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
-                v = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
-                if st_lo is None:  # v4
+                if st_lo is None:  # v4:起点平移 u、终点平移 v,独立扰动
+                    u = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
+                    v = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
                     # int64 里做平移,避免无符号下溢/上溢后再 clamp 失效
                     st2 = np.maximum(st.astype(np.int64) - u, 0).astype(np.uint32)
                     en2 = np.minimum(en.astype(np.int64) + v, 2**32 - 1).astype(np.uint32)
@@ -228,8 +228,13 @@ def replicate(
                         is_private=s.is_private, epoch_label=s.epoch_label,
                     )
                 else:  # v6:只平移 lo(u64 里做,clamp 到 [0, 2^64−1]),hi 不动
-                    # 2^64−1 塞不进 int64,平移与 clamp 都在 u64 域用 where 判,
-                    # 不走 astype(np.int64)(高位 lo 会变负数再静默写坏)
+                    # u 不抽(抽了不用是死变量;T13 评审 r1 P3-1):v6 起终点
+                    # 共用同一 v 同幅平移 = 副本长度恒变 2v,不独立扰动(与
+                    # v4 口径不同,登记:scale-1000 设计稿 §8 jitter 含义的
+                    # v6 注记);2^64−1 塞不进 int64,平移与 clamp 都在 u64 域
+                    # 用 where 判,不走 astype(np.int64)(高位 lo 会变负数再
+                    # 静默写坏)
+                    v = rng.integers(0, jitter_hosts + 1, size=n).astype(np.int64)
                     v_u = v.astype(np.uint64)
                     st_lo2 = np.where(st_lo >= v_u, st_lo - v_u,
                                       np.uint64(0))
@@ -295,22 +300,31 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
     """数段轴点数:全部起点 ∪ (终点+1,回绕丢弃),去重计数。
 
     v4(width_bits=32)走位图法;v6(128)位图放不下(2^125 字节),用
-    _segtable._merge_v6_starts 的 structured 排序去重(任务书 task-T13
-    §2 口径)。"""
+    自己的 lexsort + 相邻比较去重(与 _merge_axis_base 的生产去重不同源,
+    自检才有效;task-T13 §2 口径)。"""
     if width_bits == 128:
-        from ipdb import _segtable
-        st_pts: list = []
-        en_pts: list = []
+        # 自检的参照必须与生产路径不同源:_merge_axis_base 走
+        # _segtable._merge_v6_starts,这里用同收点、不同去重的独立算法
+        # (lexsort + 相邻比较),两数相等才有信息量(T13 评审 r1
+        # P2-2:两边同式 = 同义反复,自检失效)
+        pts: list = []
         for s in sources:
-            st_pts.append(_v6_struct(s.st, s.st_lo))
+            pts.append(_v6_struct(s.st, s.st_lo))
             eh, el = s.en, s.en_lo
             wrap = (eh == np.uint64(_MASK64)) & (el == np.uint64(_MASK64))
             # F1(生产 _v6_pos_and_ranges 同口径):终点 = 2^128−1 的记录
-            # 保留起点(已在 st_pts 里)、涂到轴尾闭区间,轴上不造 2^128−1
+            # 保留起点(已在 pts 里)、涂到轴尾闭区间,轴上不造 2^128−1
             # 合成点;en1 只收未回绕的(+1 后不回绕)
             e1h, e1l = _v6_en1(eh[~wrap], el[~wrap])
-            en_pts.append(_v6_struct(e1h, e1l))
-        return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
+            pts.append(_v6_struct(e1h, e1l))
+        h = np.concatenate([p["hi"] for p in pts])
+        l = np.concatenate([p["lo"] for p in pts])
+        if not len(h):
+            return 0
+        o = np.lexsort((l, h))
+        h, l = h[o], l[o]
+        dupes = np.count_nonzero((h[1:] == h[:-1]) & (l[1:] == l[:-1]))
+        return int(len(h) - dupes)
     bitmap = np.zeros(1 << (width_bits - 3), dtype=np.uint8)
     for s in sources:
         idx = [s.st.astype(np.uint64)]
@@ -393,6 +407,10 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8,
     out = Path(out_dir)
     bucket_dir = out / "buckets"
     bucket_dir.mkdir(parents=True, exist_ok=True)
+    if family == "v6" and n_buckets_bits == 0:
+        # shift_hi = 64:u64 越界移位无定义(CLI 层也拦,这里护住直调方;
+        # T13 评审 r1 P2-1)
+        raise ValueError("proto_merged: family v6 needs n_buckets_bits >= 1")
     shift = 32 - n_buckets_bits
     shift_hi = 64 - n_buckets_bits  # v6:桶号 = hi 右移位数
     n_buckets = 1 << n_buckets_bits
@@ -442,8 +460,9 @@ def write_buckets(sources, out_dir, n_buckets_bits: int = 8,
     def emit_v6(src_id: int, sh: np.ndarray, sl: np.ndarray,
                 eh: np.ndarray, el: np.ndarray) -> None:
         # 128 位裁边:桶 b 覆盖 hi ∈ [b<<shift_hi, (b+1)<<shift_hi − 1]、lo
-        # 全域;中间桶整覆盖,边界桶保留原起点/原终点。全 uint64 运算(bits=0
-        # 时 (0+1)<<64 回绕到 0、减 1 = mask64,恰好是唯一桶的桶尾,对)
+        # 全域;中间桶整覆盖,边界桶保留原起点/原终点。全 uint64 运算
+        # (bits=0 会让移位数 = 位宽,numpy 越界移位无定义——CLI 层在
+        # cmd_bucket / cmd_build 拒绝 family=v6 配 buckets=1,不走到这)
         b0 = sh >> np.uint64(shift_hi)
         b1 = eh >> np.uint64(shift_hi)
         lengths = (b1 - b0 + 1).astype(np.int64)  # np.repeat 要 int repeats
@@ -544,7 +563,7 @@ def cmd_synth(args) -> int:
               f" k={k} extra={extra} sources={args.n_sources}")
     print(head)
     # 自检位宽按 family 取:v6 必须传 128,缺省 32 会把 hi 当 u32 用
-    # (真实数据 hi ≥ 2^32 位图越界;OCR-2292-2)
+    # (真实数据 hi ≥ 2^32 位图越界;OCR 2292 第一轮评论 2,f0ae5cde 修)
     width = 128 if args.family == "v6" else 32
     base_axis = _merge_axis_base(base)
     check_axis = count_axis_points(base, width)
@@ -563,7 +582,7 @@ def cmd_synth(args) -> int:
             replicate(base, args.n_sources, "jitter", args.seed,
                       args.jitter_hosts, args.coverage), width)
     print(
-        f"proto-merged: synth {args.family} axis_points_base={base_axis}"
+        f"proto-merged: synth family={args.family} axis_points_base={base_axis}"
         f" axis_points_check={check_axis} axis_points_synth={synth_axis}"
         f" peak_rss_mb={_peak_rss_mb():.0f} secs={time.monotonic() - t0:.1f}")
     return 0
@@ -622,6 +641,7 @@ def cmd_bucket(args) -> int:
     print(head)
     print(
         f"proto-merged: bucket records={stats.records}"
+        f" family={args.family}"
         f" split_records={stats.split_records} nonempty={stats.nonempty}"
         f" bytes={stats.bytes_} peak_rss_mb={_peak_rss_mb():.0f}"
         f" secs={time.monotonic() - t0:.1f}")
@@ -711,8 +731,7 @@ def write_sparse_idx_v6(starts_hi_path, starts_lo_path, sparse_path, every: int)
     return n_pages + 1
 
 
-_DATA_FILES = ("starts.u32", "sparse.idx", "enrich.u8", "members.u16",
-               "tseg.u32", "toff.u32", "sbloom.bin")
+_DATA_FILES = _files_for("v4")  # v4 七件套(T13 评审 r1 P3-2:与 _files_for("v4") 同内容,别名消重)
 
 
 def _bloom_add_many(bloom, keys) -> None:
@@ -797,8 +816,9 @@ def _check_toff_u32(n_members: int) -> None:
 
 
 def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
-                n_buckets_bits: int = 8) -> tuple[BuildStats, int]:
-    """第 2 遍(设计稿 §5.1 + §3.1 后四行):逐桶排序、事件去重算段轴,
+                n_buckets_bits: int = 8, family: str = "v4") -> tuple[BuildStats, int]:
+    """第 2 遍(task-T13 §4.2 签名契约:一个函数带 family 参数,v6 委托给
+    build_table_v6;v4 路径本函数直做):逐桶排序、事件去重算段轴,
     顺序追加写 starts.u32 与 enrich.u8(密集源位图),再写 sparse.idx;
     同循环用「加事件(段起点)/ 删事件(段终点 + 1)」事件归并维护逐源覆盖
     计数(T19 扫段式,不物化 (段号, 来源号) 对),把计数 > 0 的来源号升序
@@ -808,6 +828,9 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     content_digest)。来源号是 u16:来源数超过 65,536 抛 ValueError(退 1,
     生产处置归 T18);toff 是 u32:去重后的成员对总数超过 2^32 − 1 同样
     抛 ValueError(原型硬界,位宽本身归 R10)。返回 (统计, 稀疏索引项数)。"""
+    if family == "v6":  # §4.2 签名契约:v6 全部委托,本函数不再走 v6 分支
+        return build_table_v6(bucket_dir, out_dir, dense_base_names,
+                              max_dense, n_buckets_bits=n_buckets_bits)
     t0 = time.monotonic()
     names = load_names(bucket_dir)
     if len(names) > 65536:
@@ -1066,6 +1089,8 @@ def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     面,两份各自钉测试。meta 比 v4 多 axis_format / sparse_entry_bytes /
     bucket_record 三键。返回 (统计, sparse 项数含哨兵)。"""
     t0 = time.monotonic()
+    if n_buckets_bits == 0:
+        raise ValueError("proto_merged: family v6 needs n_buckets_bits >= 1")
     names = load_names(bucket_dir)
     if len(names) > 65536:
         raise ValueError(
@@ -1120,7 +1145,7 @@ def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             if pending is not None:
                 # 「有记录以 pending 为起点」要逐行比对,不能 (min_hi, min_lo)
                 # 各自取最小再拼对——两最小可能来自不同记录,误判会丢桶尾
-                # 真终点的轴点(OCR-2292-3;v4 单字段 min 无此问题)
+                # 真终点的轴点(OCR 2292 第一轮评论 3,f0ae5cde 修;v4 单字段 min 无此问题)
                 if rec is None or not ((rec["sh"] == pending[0])
                                        & (rec["sl"] == pending[1])).any():
                     prepend = pending
@@ -1151,8 +1176,14 @@ def build_table_v6(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 ev_h = np.concatenate([st_h, en1h[~drop]])
                 ev_l = np.concatenate([st_l, en1l[~drop]])
                 if prepend is not None:
-                    ev_h = np.concatenate([ev_h, [prepend[0]]])
-                    ev_l = np.concatenate([ev_l, [prepend[1]]])
+                    # dtype 必须显式 u64:Python int 列表会被拼成 int64,
+                    # u64 ∪ int64 提升成 float64,真数据 hi≈2^61 会被舍到
+                    # 2^9 粒度、段边界静默漂移(v4 同位处用 np.array(dtype)
+                    # 就是这个原因;T13 评审 r1 P1-1,已复现)
+                    ev_h = np.concatenate(
+                        [ev_h, np.array([prepend[0]], dtype=np.uint64)])
+                    ev_l = np.concatenate(
+                        [ev_l, np.array([prepend[1]], dtype=np.uint64)])
                 # 128 位排序去重:显式 lexsort((lo, hi)) + 相邻比较,不靠
                 # structured 数组的 np.unique 排序语义(与段轴全程只走两个
                 # u64 平行数组同口径)
@@ -1329,7 +1360,7 @@ def cmd_build(args) -> int:
         print(f"proto-merged: cannot read bucket dir {bdir}: buckets/ missing",
               file=sys.stderr)
         return 2
-    # family 交叉校验(OCR-2292-5):对 v4 桶目录跑 v6 build 会 glob 到零个
+    # family 交叉校验(OCR 2292 第一轮评论 5,f0ae5cde 修):对 v4 桶目录跑 v6 build 会 glob 到零个
     # 桶文件、把所有桶当空桶,静默写出 nseg=0 的表;发现另一族后缀的桶文件
     # 就报错退 2
     other_ext = "v6" if family == "v4" else "u32"
@@ -1349,9 +1380,12 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     try:
-        build = build_table if family == "v4" else build_table_v6
-        stats, _n_items = build(bdir, out_dir, dense_names, args.max_dense,
-                                n_buckets_bits=args.bucket_bits)
+        # family 参数单一入口(task-T13 §4.2):v4/v6 的分派收在
+        # build_table 里,调用方不自己选函数
+        stats, _n_items = build_table(bdir, out_dir, dense_names,
+                                      args.max_dense,
+                                      n_buckets_bits=args.bucket_bits,
+                                      family=family)
     except (OSError, ValueError) as e:
         # 缺键 / 桶文件长度不是记录宽的倍数 / 桶内记录越界 / 来源数超 u16 硬界
         # = 坏输入退 1;目录读不到走上面的 2。中途失败清掉本次新建的输出件,
@@ -1363,7 +1397,7 @@ def cmd_build(args) -> int:
                 q.unlink()
         return 1
     print(
-        f"proto-merged: build {family} sources={stats.sources} nseg={stats.nseg}"
+        f"proto-merged: build family={family} sources={stats.sources} nseg={stats.nseg}"
         f" nb_dense={stats.nb_dense} dense={stats.dense}"
         f" fallback={stats.fallback} sparse={stats.sources - stats.dense}"
         f" n_tseg={stats.n_tseg} n_members={stats.n_members}"
@@ -1866,6 +1900,7 @@ def cmd_verify(args) -> int:
         print(f"proto-merged: verify seg_mismatch={mismatches}", file=sys.stderr)
         return 1
     print(f"proto-merged: verify ok digest=ok sampled={len(segs)}"
+          f" family={args.family}"
           f" seg_mismatch=0 secs={time.monotonic() - t0:.1f}"
           f" peak_rss_mb={_peak_rss_mb():.0f}")
     return 0
@@ -1884,11 +1919,19 @@ def cmd_equiv(args) -> int:
     try:
         rng = random.Random(args.seed)
         addrs: set[int] = set()
-        while len(addrs) < args.n_random:
-            addrs.add(rng.randrange(1, 2**128 if v6 else 2**32 - 1))
+        if v6:
+            # task-T13 §4.2 样本组成:随机点取 2000::/3(全域均匀随机大多
+            # 落在未分配空间,碰不到段);v4 维持全域随机(存量口径,
+            # T13 评审 r1 P2-3)
+            top = 1 << 125  # 2000::/3 = [2^125, 2^126)
+            while len(addrs) < args.n_random:
+                addrs.add(top + rng.randrange(1 << 124))
+        else:
+            while len(addrs) < args.n_random:
+                addrs.add(rng.randrange(1, 2**32 - 1))
         # 桶记录抽样:总条数先由文件大小得出,随机抽全局行号再流式提取
         bsub = Path(args.buckets) / "buckets"
-        ext, row_bytes = ("v6", 34) if v6 else ("u32", 12)
+        ext, row_bytes = ("v6", _REC_BYTES["v6"]) if v6 else ("u32", 12)
         files = sorted(bsub.glob(f"b*.{ext}"))
         total = sum(p.stat().st_size // row_bytes for p in files)
         picks = sorted(rng.randrange(total) for _ in range(args.n_random))
@@ -1900,9 +1943,13 @@ def cmd_equiv(args) -> int:
                 row = picks[cursor] - off
                 if v6:
                     r = np.fromfile(p, dtype=_DT_REC_V6, count=1,
-                                    offset=row * 34)[0]
+                                    offset=row * _REC_BYTES["v6"])[0]
                     st = (int(r["sh"]) << 64) | int(r["sl"])
                     en = (int(r["eh"]) << 64) | int(r["el"])
+                    # task-T13 §4.2:起点与终点也进样本(中点摸不到段边界
+                    # 与终点 + 1 的 off-by-one)
+                    addrs.add(st)
+                    addrs.add(en)
                     addrs.add((st + en) // 2)
                 else:
                     flat = np.fromfile(p, dtype="<u4", count=3, offset=row * 12)
@@ -1958,6 +2005,7 @@ def cmd_equiv(args) -> int:
                           else str(ipaddress.IPv4Address(addr)))
                     print(f"addr={ip} proto={a} view={b}", file=sys.stderr)
         print(f"proto-merged: equiv rows={len(addrs)} diff={diff}"
+              f" family={args.family}"
               f" stale={len(stale)} secs={time.monotonic() - t0:.1f}")
         return 0 if diff == 0 else 1
     finally:
@@ -2140,6 +2188,7 @@ def cmd_bench(args) -> int:
             Path(args.json).write_text(
                 json.dumps(json_out, ensure_ascii=False, indent=1) + "\n")
         print(f"proto-merged: bench done table={d.name} rounds={args.rounds}"
+              f" family={args.family}"
               f" secs={time.monotonic() - t0:.1f}"
               f" peak_rss_mb={_peak_rss_mb():.0f}")
         return 0
@@ -2185,7 +2234,7 @@ def main(argv=None) -> int:
     ps.add_argument("--seed", type=_bounded_int(0), default=2221)  # 负数会在 default_rng 里 traceback
     ps.set_defaults(fn=cmd_synth)
 
-    pb = sub.add_parser("bucket", help="第 1 遍:逐源切桶落盘(u32 三元组 + 来源名单)")
+    pb = sub.add_parser("bucket", help="第 1 遍:逐源切桶落盘(每桶按 family 定宽的定长记录 + 来源名单)")
     pb.add_argument("--data", required=True, help="数据目录(含各源 LMDB)")
     pb.add_argument("--out", required=True, help="输出目录(已存在且非空则拒绝)")
     pb.add_argument("--family", default="v4", choices=["v4", "v6"])
@@ -2266,6 +2315,13 @@ def main(argv=None) -> int:
         if n & (n - 1):
             p.error(f"--buckets must be a power of two, got {n}")
         args.bucket_bits = n.bit_length() - 1
+    if getattr(args, "family", None) == "v6" and \
+            getattr(args, "bucket_bits", 8) == 0:
+        # bits=0 → shift_hi = 64,uint64 越界移位在 numpy 里无定义
+        # (T13 评审 r1 P2-1):v6 直接拒绝,不进写盘。v4 不拦——单桶
+        # v4 是存量行为,本票不动(candidate list)
+        p.error("--buckets/--bucket-bits 1 (bits=0) is not supported for"
+                " family v6: uint64 shift by 64 is undefined")
     return args.fn(args)
 
 
