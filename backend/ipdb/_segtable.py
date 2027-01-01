@@ -2527,7 +2527,8 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                 break
     except Exception:
         logger.exception("segtable %s: fullskip probe setup failed; "
-                         "counted as no hit", family)
+                         "counted as zero evidence (nothing asked), "
+                         "streak reset", family)
     if hits:
         _note_fullskip_clear(family)
         _note_degrade(family,
