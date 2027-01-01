@@ -4,6 +4,7 @@
 不在单测里跑)。布局出处:design-members-compress.md §3 表 F。
 """
 import numpy as np
+import pytest
 
 from ipdb._memberface import PAGE_SEGS, PRES_BYTES, verify, write_member_face
 
@@ -53,6 +54,10 @@ def test_source_zero_rows_distinct_by_content(tmp_path):
     assert len(roff) == 2 + 1  # D = 2
     _write([0, 1], [0, 1, 3], [5, 5, 0], 1024, tmp_path)
     assert len(np.frombuffer(_read(tmp_path, "rows.off"), "<u4")) == 3
+    # P3-B:未排序输入 [5, 0] 的自检口径也是「比排序后的成员列表」→ mismatch 0
+    assert verify(
+        tmp_path, np.array([0, 1], "<u4"), np.array([0, 1, 3], "<u4"), np.array([5, 5, 0], "<u2")
+    )["mismatch"] == 0
 
 
 def test_full_page_bitmap_and_records(tmp_path):
@@ -69,15 +74,17 @@ def test_full_page_bitmap_and_records(tmp_path):
 
 
 def test_row_ids_beyond_u16(tmp_path):
-    """测试 4:D = 70,000 > 65,535,行号仍是 u32 单宽度记录(无 64 位分叉)。"""
+    """测试 4:D = 70,000 > 65,535,行号仍是 u32 单宽度记录(无 64 位分叉)。
+    夹具刻意小(成员 2×70,000):本测试要在 pytest 1.5 G VA 帽下跑
+    (门口径 prlimit --as=1500000000);旧行宽递增夹具 ≈ 1,000 万成员,
+    帽下 MemoryError(T39 车道实踪)。
+    行 (i) = [i % 256, 1000 + i // 256],宽度 2,两两不同。"""
     n = 70_000
-    # 行 (i):起点 j = i % 255,宽度 1 + i // 255,成员升序间隔 236 → 两两不同
-    w = np.array([1 + i // 255 for i in range(n)], dtype=np.int64)
-    cum = np.concatenate(([0], np.cumsum(w))).astype("<u4")
-    mem = np.concatenate(
-        [np.arange(i % 255, i % 255 + 236 * w[i], 236, dtype="<u2") for i in range(n)]
-    )
-    segs = np.arange(n, dtype="<u4") * 1  # 段号 0..69999,跨 69 页
+    w = np.full(n, 2, dtype=np.int64)
+    cum = (np.arange(n + 1, dtype=np.int64) * 2).astype("<u4")
+    i = np.arange(n, dtype=np.int64)
+    mem = np.stack([i % 256, 1000 + i // 256], axis=1).astype("<u2").ravel()
+    segs = np.arange(n, dtype="<u4")  # 段号 0..69999,跨 69 页
     out = _write(segs.tolist(), cum.tolist(), mem.tolist(), PAGE_SEGS * 69, tmp_path)
     assert out["n_rows"] == n
     assert len(np.frombuffer(_read(tmp_path, "rows.off"), "<u4")) == n + 1
@@ -131,6 +138,10 @@ def test_deterministic_bytes(tmp_path):
     _write(tseg, toff, mem, 3000, d2)
     for name in ("strec.bin", "rows.bin", "rows.off", "blk.off"):
         assert _read(d1, name) == _read(d2, name)
+    # P3-A:首现序对内容序也钉死——段 3 行 members[9,4]→排序写 [4,9]
+    # 先写(首现),段 2000 行 [7] 后写
+    assert _read(d1, "rows.bin") == b"\x02\x04\x05\x01\x07"
+    assert np.frombuffer(_read(d1, "rows.off"), "<u4").tolist() == [0, 3, 5]
 
 
 def test_offsets_are_lengths_not_sentinels(tmp_path):
@@ -150,6 +161,37 @@ def test_verify_detects_corruption(tmp_path):
     _write(tseg, toff, mem, 1024, tmp_path)
     bad = np.array([3, 8], "<u2")
     assert verify(tmp_path, np.array(tseg, "<u4"), np.array(toff, "<u4"), bad)["mismatch"] == 1
+
+
+def test_leb128_multibyte(tmp_path):
+    """P2-C:来源号超单字节 LEB128(130 → 2 字节,40000 → 3 字节)。
+    变异(解码 s += 7 → s += 6)在此红。"""
+    _write([1], [0, 2], [130, 40000], PAGE_SEGS, tmp_path)
+    assert _read(tmp_path, "rows.bin") == b"\x02\x82\x01\xbe\xb7\x02"
+    res = verify(
+        tmp_path, np.array([1], "<u4"), np.array([0, 2], "<u4"), np.array([130, 40000], "<u2")
+    )
+    assert res["mismatch"] == 0 and res["n_rows"] == 1
+
+
+def test_verify_detects_offset_corruption(tmp_path):
+    """P2-A:rows.off 末项损坏 / rows.bin 尾部多字节不能静默。
+    文件长度契约(末项 = 文件长度)必须计 mismatch。"""
+    tseg, toff, mem = [4], [0, 2], [3, 9]
+    _write(tseg, toff, mem, PAGE_SEGS, tmp_path)
+    # 手工改成损坏态:rows.bin 追加 1 字节,rows.off 末项同步改成新长度之外还差 1
+    (tmp_path / "rows.bin").write_bytes(_read(tmp_path, "rows.bin") + b"\xff")
+    roff = np.frombuffer(_read(tmp_path, "rows.off"), "<u4").copy()
+    # 长度契约破坏:末项(2)≠ 文件长度(3)
+    roff.tofile(tmp_path / "rows.off")
+    assert verify(
+        tmp_path, np.array(tseg, "<u4"), np.array(toff, "<u4"), np.array(mem, "<u2")
+    )["mismatch"] >= 1
+    # 解码终点校验:末项指向行外 → ValueError
+    roff[-1] = 1
+    roff.tofile(tmp_path / "rows.off")
+    with pytest.raises(ValueError):
+        verify(tmp_path, np.array(tseg, "<u4"), np.array(toff, "<u4"), np.array(mem, "<u2"))
 
 
 def test_no_membered_segments(tmp_path):
