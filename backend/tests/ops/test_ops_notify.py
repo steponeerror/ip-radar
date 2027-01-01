@@ -17,6 +17,7 @@ from ipdb import _alerts, _ops_items, _ops_notify, _ops_store
 
 KEY403 = "spamhaus_drop|download|http_403"
 KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
+KEYDISK = "disk_ledger|disk_usage|data_gt_80pct"   # 盘账本条目(PR #2321)
 
 
 @pytest.fixture
@@ -168,6 +169,45 @@ def test_after_round_echo_round_zero_feed(ops_env, delivered):
     assert delivered == []
     assert _alerts.list_ops_keys(
         _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_render_event_disk_usage_plain_text_buttonless_card(ops_env):
+    """PR #2321 评审 OCR-2321-3(#2178 R3 先例)+ r2 OCR-2321-1:盘账本
+    条目不是「源持续异常」,文案单独分支;卡照附但无两键(decide_card
+    对这类条目只陈述——不附卡则该分支生产不可达)。"""
+    from ipdb import _lark, _ops_items
+    _ops_items.create_item(
+        source="disk_ledger", probe_class="disk_usage",
+        error_signature="data_gt_80pct", action="review_disk_ledger",
+        args={"ratio": 0.85, "headroom_bytes": 100},
+        evidence={"observed_at": "2027-01-01T00:00:00Z"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="capacity", summary="s\n")
+    msg = _ops_notify._render_event(KEYDISK, "event", None)
+    assert msg["title"] == "ipradar: 待裁 disk_ledger(数据目录对 60 GB 线)"
+    assert "到预警档" in msg["body"]
+    assert "机器不自动删,去运营页看类别表再定。" in msg["body"]
+    assert "停用" not in msg["body"] and "持续异常" not in msg["body"]
+    card = msg.get("card")
+    assert card is not None
+    assert not any(el.get("tag") == "action" for el in card["elements"])
+    assert "60 GB 线" in json.dumps(card, ensure_ascii=False)
+
+
+def test_render_event_disk_usage_over_limit_not_warn_word(ops_env):
+    """PR #2321 二审 P2(= OCR-2321-2):data_over_limit 档不再低报成
+    「到预警档」,写「已超 60 GB 线」。"""
+    _ops_items.create_item(
+        source="disk_ledger", probe_class="disk_usage",
+        error_signature="data_over_limit", action="review_disk_ledger",
+        args={"ratio": 1.2, "headroom_bytes": -100},
+        evidence={"observed_at": "2027-01-01T00:00:00Z"},
+        impact="i", rollback="r", severity="high",
+        cause_group="capacity", summary="s\n")
+    msg = _ops_notify._render_event(
+        "disk_ledger|disk_usage|data_over_limit", "event", None)
+    assert "已超 60 GB 线" in msg["body"]
+    assert "预警档" not in msg["body"]
 
 
 def test_render_event_copy_forks_on_card_leg(ops_env):

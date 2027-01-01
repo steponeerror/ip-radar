@@ -41,6 +41,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 logger = logging.getLogger(__name__)
 
 LARK_BASE = "https://open.feishu.cn/open-apis"
+# 盘账本待裁卡片尾巴(#2221;_ops_notify 同引此串,单拼写不登记 roster——
+# 四审 OCR-2321-1:两处字面量并成一处引用)
+DISK_LEDGER_TAIL = "机器不自动删,去运营页看类别表再定。"
 # 验签时间戳自选防线:偏差超此值 401(防重放;文档不要求,adapter 自裁记)
 _MAX_TS_DRIFT_S = 300
 
@@ -226,12 +229,25 @@ def send_webhook_card(url: str, card: dict) -> str | None:
 # 问句式待办 + 后果随键)──────────────────────────────────────────────
 
 def decide_card(item: dict) -> dict:
-    """条目 → 待裁卡片(两键:value={item, decision})。item = 条目
+    """条目 → 待裁卡片(通用两键:value={item, decision};disk_usage 条目
+    例外只陈述不带键,见分支)。item = 条目
     frontmatter(dedup_key/impact/id);正文 = 后果随键一句(停用/观察各自
     写清会提交什么)。"""
     dk = item.get("dedup_key") or {}
     source = dk.get("source", "?")
     sig = dk.get("error_signature", "?")
+    if dk.get("probe_class") == "disk_usage":
+        # PR #2321 评审 OCR-2321-3:盘账本条目没有「停用源」语义
+        #(机器只报不删),卡片只陈述不带两键。
+        return {
+            "config": {"wide_screen_mode": True},
+            "header": {"template": "orange",
+                       "title": {"tag": "plain_text",
+                                 "content": f"待裁:{source} 数据目录对 60 GB 线"}},
+            "elements": [{"tag": "div", "text": {"tag": "lark_md",
+                          "content": (f"{item.get('impact', '')}\n"
+                                      + DISK_LEDGER_TAIL)}}],
+        }
     title = f"待裁:{source} 连续探测异常({sig})"
     body_text = (
         f"{item.get('impact', '')}\n"

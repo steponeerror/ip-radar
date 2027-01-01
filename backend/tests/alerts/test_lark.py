@@ -123,6 +123,22 @@ def test_send_card_and_patch_via_http_seam(monkeypatch):
     assert _lark.patch_card(CFG, "om_9", {}, transport=boom) is False
 
 
+def test_decide_card_disk_usage_no_buttons():
+    """PR #2321 评审 OCR-2321-3:盘账本条目没有「停用源」语义
+    (机器只报不删),decide_card 只陈述不带两键。"""
+    item = {"id": "2027-01-01-item-disk",
+            "impact": "数据目录已分配 61.0 GiB,已超 60 GB 线 1.0 GiB",
+            "dedup_key": {"source": "disk_ledger",
+                          "probe_class": "disk_usage",
+                          "error_signature": "data_over_limit"}}
+    card = _lark.decide_card(item)
+    assert not any(el.get("tag") == "action" for el in card["elements"])
+    text = json.dumps(card, ensure_ascii=False)
+    assert "停用" not in text and "继续观察" not in text
+    assert "60 GB 线" in text
+    assert "机器不自动删,去运营页看类别表再定。" in text  # DISK_LEDGER_TAIL 钉子
+
+
 def test_webhook_card_and_cards_shapes():
     """webhook 卡片腿(仅测试面);三张卡形:待裁两键/回执/测试(无按钮)。"""
     card = _lark.decide_card({"id": "2026-12-01-item-ab",

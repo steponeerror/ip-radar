@@ -72,8 +72,13 @@ DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # cause_group 闭集词表(冻结于 T2,票 #154):真源 = spec #152 §2 的两类
 # 确定性探测器——下载失败/内容超龄;_ops_items 存储层只保证非空不校验
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
-CAUSE_GROUPS = ("download_failure", "staleness", "redundancy")
-CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY = CAUSE_GROUPS
+CAUSE_GROUPS = ("download_failure", "staleness", "redundancy", "capacity")
+CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY, CAUSE_CAPACITY = CAUSE_GROUPS
+# capacity(#2221 T35,所有者裁 R18:入闭集词表,rulings-2027-01-01-2307):
+# 盘账本探测器专用——数据目录对 60 GB 线的占用;不进
+# _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局)。名字取 capacity
+# 的理由(任务书 T35 §8):复用 staleness 语义错且会被自动关;disk 太窄,
+# 内存线以后要再加一组。别处复用仍走 spec 裁决;裁定变动只改这一处常量。
 # redundancy(#2176,父票 #2150 乙2):独占率准入探针产条专用——
 # 不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(所有者裁:redundancy
 # 不进自动关,条目只能人裁关),探测与产条见 _admission_probe。
@@ -387,3 +392,125 @@ def run_retire_line_detector(sources, now=None) -> None:
             _ops_notify.item_created(res, {
                 "dedup_key": {"source": name, "probe_class": "retire_line",
                               "error_signature": sig}})
+
+
+# 盘账本探测器接缝常量(#2221 T35;设计 scale-1000 §8 的 60 GB 线):
+# 伪源名照 ops 轮次伪源先例(source 要过 _ops_items._SOURCE_RE);
+# 0.8 是提前量线(48 GiB),所有者要改只动 DISK_WARN_RATIO 一处。
+DISK_PROBE_SOURCE = "disk_ledger"
+DISK_PROBE_CLASS = "disk_usage"
+DISK_WARN_RATIO = 0.8    # 占用 / 60 GB 线 ≥ 0.8 开 medium
+DISK_OVER_RATIO = 1.0    # ≥ 1.0 开 high
+# error_signature(字面 "data_gt_80pct" / "data_over_limit")刻意不按
+# DISK_WARN_RATIO 派生(PR #2321 二审 OCR-2321-1):阈值进签名会换
+# dedup_key,而 capacity 不进自动关——改一次阈值旧在飞条目永远关不掉、
+# 还另开新条目。签名定死两字面,阈值独立调。
+
+
+def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
+    """盘账本探测器(设计 §8,只报):数据目录已分配字节 / 60 GB 线
+    ≥ DISK_WARN_RATIO 开 medium 条目,≥ DISK_OVER_RATIO 开 high 条目;
+    线下 = 无证据不发声(回 None)。只读 + 开条目,永不自动删(测量建言,
+    人裁终局)。ledger_fn 是测试缝(缺省 _disk_ledger.ledger);limit_bytes
+    缺省走账本自己的 60 GB。幂等由条目库保证:同因在飞不双开。
+    返回 create_item 的结果;没开条目回 None。
+
+    账本量不全(r1 评审 P1,T34 契约 complete=false):过线照开条目,但
+    evidence 带 complete / unmeasured_count、summary 标注「占用是下界」
+    (原语 2:无证据 ≠ 清白);线下不开条目(无证据即无话)但不静默,
+    打 warning 留痕。r1 评审顺手(OCR-2321-2):过线时 impact 写「已超」,
+    不写负余量。now 死形参已删(OCR-2321-1):observed_at 走
+    _utc_now_iso(),与另两个探测器签名对齐不构成留参理由。
+
+    与 _alerts.check_disk_free 的分工:那条量「数据目录所在盘」可用占比、
+    走 webhook(每集 24h 至多一条),本条量「数据目录离自己的 60 GB 预算
+    线多远、哪一类占的」、走待办条目,两条线互不重叠,并存不改。
+    探测器自己不包 try:抛了由 _scheduler.scan() 的 on_scan 包底(与另两个
+    探测器同一个主人)。条目证据带 ledger_seconds(本次量取墙钟):生产数据
+    在机械盘上,冷 inode 的 stat 可能慢,上线后第一次读数补数;大了再议挪
+    后台线程(候选,不在本票)。
+    """
+    from . import _disk_ledger
+    from . import _ops_notify
+    fn = ledger_fn if ledger_fn is not None else _disk_ledger.ledger
+    t0 = time.perf_counter()
+    reading = fn(limit_bytes=limit_bytes) if limit_bytes is not None else fn()
+    ledger_seconds = round(time.perf_counter() - t0, 3)
+    gaps = reading.get("unmeasured") or []
+    n_gap = len(gaps)
+    # complete 与 n_gap 同真源(PR #2321 二审 P3):缺省从 unmeasured 推,
+    # 防「complete=false 而缺口 0 项」的两真源漂移。
+    complete = reading.get("complete", not gaps)
+
+    def _gap_path(p) -> str:
+        # 生产里 gap 是 _disk_ledger.measure_dir 的 {"path","error"} 字典
+        # (OCR-2321-1/2 已复现:str(字典) 会把整个 repr 塞进日志/证据);
+        # 测试缝可能传纯字符串。
+        return str(p.get("path", p)) if isinstance(p, dict) else str(p)
+    ratio = reading["ratio"]
+    if ratio < DISK_WARN_RATIO:
+        if not complete:
+            # 原语 2「无证据 ≠ 清白」:线下且量不全不静默,warning 留痕。
+            # 路径带前 3 条(PR #2321 二审 P3):人要看是哪条量不到,
+            # 不必重跑 T34;全量在 reading.unmeasured,不在此复制。
+            logger.warning("盘账本量不全,余量未知(complete=false,缺口 %d 项:%s),"
+                           "本轮不开条目", n_gap, ", ".join(map(_gap_path, gaps[:3])))
+        return None
+    over = ratio >= DISK_OVER_RATIO
+    sig = "data_over_limit" if over else "data_gt_80pct"
+    data_bytes = reading["bytes"]
+    headroom = reading["headroom_bytes"]
+    cats = reading["categories"]
+    top3 = sorted(
+        ((c, v["bytes"]) for c, v in cats.items() if v["bytes"] > 0),
+        key=lambda x: (-x[1], x[0]))[:3]
+    gib = lambda n: n / (1 << 30)  # noqa: E731  1 GiB = 1 << 30,写进 impact 保留 1 位
+    top_cat, top_bytes = top3[0] if top3 else ("(空)", 0)
+    residue = reading["residue"]
+    res = _ops_items.create_item(
+        source=DISK_PROBE_SOURCE,
+        probe_class=DISK_PROBE_CLASS,
+        error_signature=sig,
+        action="review_disk_ledger",
+        args={"ratio": round(ratio, 3), "headroom_bytes": headroom},
+        evidence={
+            "data_bytes": data_bytes,
+            "limit_bytes": reading["limit_bytes"],
+            "ratio": ratio,
+            "headroom_bytes": headroom,
+            "categories": cats,
+            "residue": {"entries": residue["entries"],
+                        "bytes": residue["bytes"], "top": residue["top"]},
+            "fs_total_bytes": reading["fs_total_bytes"],
+            "fs_used_bytes": reading["fs_used_bytes"],
+            "fs_free_bytes": reading["fs_free_bytes"],
+            "ledger_seconds": ledger_seconds,
+            "observed_at": _utc_now_iso(),
+            "complete": complete,
+            "unmeasured_count": n_gap,
+            # 前 5 条路径(照 residue.top 口径;证据不灭失,人可直读哪条缺口)
+            "unmeasured_top": [_gap_path(p) for p in gaps[:5]],
+        },
+        impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,"
+               + (f"已超 60 GB 线 {gib(-headroom):.1f} GiB" if over
+                  else f"离 60 GB 线 {gib(headroom):.1f} GiB")
+               + f";最大类别 {top_cat}({gib(top_bytes):.1f} GiB)"
+               + (f"(账本有缺口 {n_gap} 项,下界)" if not complete else ""),
+        rollback="探测器只读,无状态变更;清理由人按条目执行",
+        severity="high" if over else "medium",
+        cause_group=CAUSE_CAPACITY,
+        summary=(
+            f"# 待审:数据目录占用 {ratio:.0%} of 60 GB 线\n\n"
+            + "".join(f"- {c}:{gib(b):.1f} GiB\n" for c, b in top3)
+            + f"临时残留 {residue['entries']} 项({gib(residue['bytes']):.1f} GiB)。"
+            + (f"账本有缺口 {n_gap} 项,占用是下界。" if not complete else "")
+            + "清理顺序见设计 §8:① 临时残留与孤儿目录(段表清扫器 / 既有清扫器)"
+            "② 超龄旧纪元(cleanup_stale)③ 镜像副本先出清单(T36);"
+            "机器不自动删。\n"
+        ),
+    )
+    _ops_notify.item_created(res, {
+        "dedup_key": {"source": DISK_PROBE_SOURCE,
+                      "probe_class": DISK_PROBE_CLASS,
+                      "error_signature": sig}})
+    return res

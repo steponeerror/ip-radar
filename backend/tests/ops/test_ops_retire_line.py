@@ -166,9 +166,10 @@ def test_unreadable_db_skips_quietly(mod, ops_env, monkeypatch):
 
 # ══ 接线:scheduler 扫描并排调两个探测器(#2157) ═══════════════════════
 
-def test_on_scan_calls_both_detectors(monkeypatch):
-    """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表
-    各调 run_staleness_detector 与 run_retire_line_detector 一次。"""
+def test_on_scan_calls_all_three_detectors(monkeypatch):
+    """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表调
+    run_staleness_detector、run_retire_line_detector 与 run_disk_detector
+    各一次(改名 r2 评审 P3:三探测器,旧名 both 已过期)。"""
     import startup
 
     saved_sched = startup._refresh_scheduler
@@ -180,7 +181,7 @@ def test_on_scan_calls_both_detectors(monkeypatch):
     finally:
         startup._refresh_scheduler = saved_sched
 
-    calls = {"staleness": 0, "retire": 0}
+    calls = {"staleness": 0, "retire": 0, "disk": 0}
     import ipdb._ops_detectors as ops_detectors
 
     def _fake_staleness(sources, now=None):
@@ -189,8 +190,12 @@ def test_on_scan_calls_both_detectors(monkeypatch):
     def _fake_retire(sources, now=None):
         calls["retire"] += 1
 
+    def _fake_disk():
+        calls["disk"] += 1
+
     monkeypatch.setattr(ops_detectors, "run_staleness_detector", _fake_staleness)
     monkeypatch.setattr(ops_detectors, "run_retire_line_detector", _fake_retire)
+    monkeypatch.setattr(ops_detectors, "run_disk_detector", _fake_disk)
 
     on_scan([_src("x_src")])
-    assert calls == {"staleness": 1, "retire": 1}
+    assert calls == {"staleness": 1, "retire": 1, "disk": 1}
