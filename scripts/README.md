@@ -26,7 +26,7 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:pytest 收 63 个 .py,dist_gates 的 node --test 收 5 个 .mjs(68)
+## 测试:pytest 收 64 个 .py,dist_gates 的 node --test 收 5 个 .mjs(69)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
@@ -34,6 +34,7 @@
 - `test_backup_rehearsal.py` — backup_rehearsal 的测试
 - `test_bash_tool_reminder.mjs` — bash 工具提醒文案测试(node --test 点名)
 - `test_bench_family_baseline.py` — bench_family_baseline 的行为钉子测试(#2220:sample 三格分格 / short / 自证;run 三档 / 键族 / cache 档;report 行数与分母)
+- `test_bench_query_yield.py` — bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列)
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
@@ -98,7 +99,7 @@
 - `test_verify_deploy.py` — verify_deploy 的测试
 - `test_worktree_prep.py` — worktree-prep / worktree_init 的测试
 
-## 工具:活的小管线与运维脚本(62)
+## 工具:活的小管线与运维脚本(63)
 
 - `_browser.py` — Playwright 浏览器垫层(截图与取证家族的共享 import;ci.yml 里仅注释提到)
 - `audit_sample_vs_ingest.py` — 抽样与入库对账
