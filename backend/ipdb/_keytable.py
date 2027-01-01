@@ -818,7 +818,8 @@ class KeyTable:
     @property
     def retention_covered(self) -> bool:
         """留档摘要是否参与本表(H1 的 meta.retention.covered 只读法;
-        跳留档逻辑与头锚校验归 H3 / T27,本票只供属性)。"""
+        跳留档逻辑 = retention_skip,H3;头锚失效窗口归 H5,按裁决
+        2026-12-31-1502 第 3 条宽松口径,读侧不在此核)。"""
         ret = self.meta.get("retention") or {}
         return bool(ret.get("covered"))
 
@@ -1129,6 +1130,34 @@ def skip_sources(key_info) -> frozenset[str] | None:
     except Exception as err:
         _note_degrade(err)
         return None
+
+
+def retention_skip(key_info) -> bool:
+    """哈希键的留档跳过判法(scale-1000 H3,#2221):开关开、表带留档
+    摘要(``retention_covered``)且布隆说该键的摘要不在表里 → 按所有者
+    裁决 3(宽松,rulings-2026-12-31-1502 第 3 条)视为留档也没有:
+    建表后新归档的哈希视为已覆盖,窗口持续到下一次键表重建;所有者
+    裁决 3 把上限定为去抖上限,由 H5 落实(实界含掉键那次重建自己的
+    归档轮与阀门等待,H5 定参按实界)。依据:留档边车是建表时按留档库自己的头锚扫统计
+    表得来的,归档行都来自现役证据索引的某个纪元(设计稿
+    hashret-keytable D3;裁决 2026-12-31-1502 第 2 条「先证明新路径 =
+    旧路径」、2027-01-01-0150 Q1「命中照旧走原键库」),查询可整段跳过
+    ``_hashretention.lookup_all``。布隆只多报:说「有」→ False,今天
+    路径原样(裁决 Q1)。开关关 / 无表 / 表没带留档 / key_info 为 None /
+    键型非 "hash" / 表读坏(降级记账与 skip_sources 同款)→ False,
+    今天路径。"""
+    if not keytable_enabled() or key_info is None:
+        return False
+    if key_info.type != "hash":
+        return False
+    try:
+        view = get_view()
+        if view is None or not view.retention_covered:
+            return False
+        return view.digest(key_info.value) not in view.kbloom
+    except Exception as err:
+        _note_degrade(err)
+        return False
 
 
 # ---------------------------------------------------------------------------

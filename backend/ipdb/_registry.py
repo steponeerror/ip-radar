@@ -1550,6 +1550,15 @@ class Registry:
             raise KeyTypeDisabled(key_info.type)
         is_hash = key_info is not None and key_info.type == "hash"
         now_ts = time.time() if is_hash else None
+        # 键表读侧一行(scale-1000 H3,#2221):键表开关开、表带留档摘要、
+        # 布隆说该哈希不在表里 → 留档库也必没有,本查不调 lookup_all。
+        # 判法全在 _keytable.retention_skip(开关关 / 无表 / covered=false /
+        # 布隆说有 → False,今天路径原样,设计稿 D3、裁决 2 与 Q1)。
+        skip_retention = False
+        if is_hash:
+            # 模块级已 import _keytable(T27 并入);开关关时 retention_skip
+            # 自己回 False,零开销语义同段表。
+            skip_retention = _keytable.retention_skip(key_info)
         retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
         retention_hits: list | None = None   # P1-1:每查只 lookup_all 一次,命中缓存
         retention_broken = False        # 留档不可用:本查只告警一次、不再重试
@@ -1590,7 +1599,7 @@ class Registry:
             if not raw:
                 if defer_retention:
                     deferred_empty.add(source.name)   # 拼行推迟到循环后(P2-1)
-                elif is_hash and not retention_broken:
+                elif is_hash and not retention_broken and not skip_retention:
                     # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
                     # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
                     # 动计入举报)。读路径 = lookup_all 一次性帮手(P1-1,
