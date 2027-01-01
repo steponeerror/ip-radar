@@ -72,10 +72,12 @@ FORMAT = 2
 # 页宽,缺键兑底只为旧 meta 不炸)。
 _SPARSE_EVERY_DEFAULT = 1024
 
-# 密集源封闭名单(#2221 设计稿 §3.1,R1 裁「≤ 10 个」):进 enrich.u8
+# 密集源封闭名单(#2221 设计稿 §3.1,R1 裁「≤ 10 个」;生产口径 R9 =
+# 封闭名单制, rulings-2026-12-31-1433.md 2026-12-31 裁):进 enrich.u8
 # 位图的源名白名单,名单外全走稀疏成员表。不认「同名前缀副本」(生产
-# 源名单没有 __ 后缀副本);扩名单要过「同数据重跑比对」(哲学 6),
-# 阈值与回退归 T18。
+# 源名单没有 __ 后缀副本);扩名单要过「同数据重跑比对」(哲学 6);
+# 「覆盖 ≥ 25% 自动升格」做成 dense_min_coverage 可配、缺省不开,开不
+# 开等所有者另裁(T18 任务书 §8 R9)。
 DENSE_SOURCE_NAMES = (
     "dbip_city",
     "geolite_city",
@@ -614,7 +616,10 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     哨兵,n_tseg + 1 项);循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写
     meta.json(含 content_digest)。来源号是 u16:来源数超过 65,536 抛
     ValueError(toff 的 u32 硬界见 _check_toff_u32)。原型不搬的分支:
-    --max-dense / fallback 回退与 names.json(名单由 specs 快照给定)。
+    names.json(名单由 specs 快照给定);--max-dense / fallback 回退按
+    生产口径(R8, rulings-2026-12-31-1433.md)搬进本函数:密集集宽度超
+    TUNING["max_dense"] 时整体回退全稀疏,meta 写 fallback 与
+    dense_rule(原型阶段的 fallback=1 不退出口径已被它取代)。
     返回 meta dict(已写盘)。"""
     if family != "v4":
         # v6 不共循环(T13 的 build_table / build_table_v6 同裁:事件归并
@@ -629,6 +634,20 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         raise ValueError(
             f"segtable: {len(names)} sources exceed u16 source ids (65536)")
     dense_idx = _dense_of(names)
+    # 生产口径(R8, rulings-2026-12-31-1433.md 2026-12-31 裁):位宽上限
+    # 超了整体回退全稀疏——全稀疏是 T09 已证与格式 1 逐地址等价的路线,
+    # 读侧零改动(nb_dense = 0 时 enrich.u8 为空文件);位图加宽只经
+    # TUNING["max_dense"] 显式调,不自动加宽(位图常驻随段数 × 密集数
+    # 走,预算未证,任务书 task-T18.md §8)。
+    fallback = False
+    max_dense = TUNING["max_dense"]
+    if len(dense_idx) > max_dense:
+        logger.warning(
+            "segtable: dense width %d exceeds max_dense %d; "
+            "falling back to all-sparse",
+            len(dense_idx), max_dense)
+        fallback = True
+        dense_idx = []
     dense = len(dense_idx)
     nb_dense = (dense + 7) // 8
     out = Path(target)
@@ -825,6 +844,13 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         "epochs": [s.epoch_label for s in specs],
         "dense_names": [names[i] for i in dense_idx],
         "sparse_names": [n for i, n in enumerate(names) if i not in dense_set],
+        # 密集分类规则如实落盘(R9 = 封闭名单制):读侧与 T19 摘要门按
+        # 这个键核对用的是哪条规则,不靠约定。
+        "dense_rule": "name-list",
+        **({"fallback": True,
+            "fallback_reason": (
+                f"dense width exceeds TUNING max_dense {max_dense}")}
+           if fallback else {}),
         "nseg": nseg,
         "nb_dense": nb_dense,
         "n_dense": dense,
@@ -1677,10 +1703,12 @@ _SHUTDOWN_STEP_S = 0.1
 
 # 公开测试缝(#2131 同口径:私名补丁基线闸禁 monkeypatch 私名,测试换
 # 计时参数 / 建表桩 / 阀门一律 setattr 到这几个公开名;生产路径只读,
-# 模块加载后不再写,零额外开销)。
+# 模块加载后不再写,零额外开销)。max_dense = 密集位图位宽上限(格式 2,
+# R8 裁:超限整体回退全稀疏;16 与 R1「≤ 10 个」名单同量级留余量)。
 TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "max_wait_s": _REBUILD_MAX_WAIT_S,
-          "poll_s": _POLL_S}
+          "poll_s": _POLL_S,
+          "max_dense": 16}
 
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
