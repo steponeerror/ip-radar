@@ -127,8 +127,8 @@ def test_build_format2_face3_write_side(tmp_path):
                              written_buckets=bstats["buckets"], face_format=3)
     assert meta["format"] == 3
     assert meta["n_rows"] >= 1 and meta["n_face_pages"] >= 1
-    assert set(meta["member_face_bytes"]) == set(st._FORMAT3_FILES)
-    for n in st._FORMAT3_FILES:
+    assert set(meta["member_face_bytes"]) == set(st._FORMAT3_FACE_FILES)
+    for n in st._FORMAT3_FACE_FILES:
         assert (root / "t3" / n).stat().st_size == meta["member_face_bytes"][n]
     t3 = st.SegTable("v4", meta, root / "t3")
     # 对照:同规格格式 2(build_family 走缺省 face_format=2)
@@ -152,15 +152,52 @@ def test_build_format2_bad_face_format_rejected(tmp_path):
         st._build_format2("v4", tmp_path / "t", specs, tmp_path, face_format=4)
 
 
-def test_build_format2_v6_face3_rejected(tmp_path):
-    """v6 face_format=3 → ValueError(T39 落)。"""
-    from ipdb._segtable import SourceSpec
+def test_build_format2_v6_face3_write_and_read(tmp_path):
+    """v6 格式 3(T38 一审合并裁决:所有家族同一格式参数建表与读取):
+    写侧落 face 四件 + meta format=3;读侧 SegTable("v6") 与同规格
+    格式 2 表逐点等价。"""
+    from tests.lookup.test_segtable_format2_v6 import (
+        _make_env,
+        _put,
+        _v6_new_cidr,
+    )
 
-    specs = [SourceSpec(name="dbip_city", epoch_dir=tmp_path / "no.lmdb.1",
-                        epoch_label="1", disjoint=False, category=None,
-                        is_threat=True, is_private=False)]
-    with pytest.raises(ValueError, match="T39"):
-        st._build_format2("v6", tmp_path / "t", specs, tmp_path, face_format=3)
+    root = tmp_path / "segdata"
+    root.mkdir()
+    da = root / "asrc.lmdb.1"
+    da.mkdir()
+    db = root / "bsrc.lmdb.1"
+    db.mkdir()
+    env = _make_env(da)
+    for net in ("2001:db8::/32", "::1/128", "8000::/1"):  # 末条 = 整尾段
+        _put(env, *_v6_new_cidr(net))
+    env.close()
+    env = _make_env(db)
+    _put(env, *_v6_new_cidr("2620:0:0::/48"))
+    env.close()
+    specs = [
+        st.SourceSpec(name="asrc", epoch_dir=da, epoch_label="1", disjoint=True,
+                      category=None, is_threat=False, is_private=False),
+        st.SourceSpec(name="bsrc", epoch_dir=db, epoch_label="1", disjoint=False,
+                      category=None, is_threat=False, is_private=False),
+    ]
+    tmp_dir = root / "buckets"
+    tmp_dir.mkdir()
+    bstats = st._write_buckets(specs, tmp_dir, 16)
+    meta3 = st._build_format2("v6", root / "t3", specs, tmp_dir,
+                              written_buckets=bstats["buckets"], face_format=3)
+    assert meta3["format"] == 3
+    assert meta3["n_rows"] >= 1
+    for n in st._FORMAT3_FACE_FILES:
+        assert (root / "t3" / n).stat().st_size == meta3["member_face_bytes"][n]
+    t3 = st.SegTable("v6", meta3, root / "t3")
+    meta2 = st._build_format2("v6", root / "t2", specs, tmp_dir,
+                              written_buckets=bstats["buckets"])
+    t2 = st.SegTable("v6", meta2, root / "t2")
+    rng = random.Random(2221)
+    for _ in range(200):
+        a = rng.randrange(2 ** 128)
+        assert t3.members(a) == t2.members(a)
 
 
 def test_row_pages_counter_and_member_table_untouched(tmp_path):
@@ -178,6 +215,18 @@ def test_row_pages_counter_and_member_table_untouched(tmp_path):
     _ = t2.members(a_hit)
     _ = t2.members(a_miss)
     assert t2.member_pages_read() == 1
+
+
+def test_format3_does_not_trigger_rebuild(tmp_path):
+    """needs_rebuild:格式 3 在 _FORMATS_READ 内 → False(不触发重建);
+    变异「分派漏 3」的钉子。"""
+    from ipdb._sources import _lmdb
+
+    d3 = tmp_path / "segtable.v4.1"
+    _write_format2_dir(d3, _NAMES, _DENSE, _INTERVALS)
+    _to_format3_inplace(d3)
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
+    assert st.needs_rebuild("v4", tmp_path) is False
 
 
 def test_reader_rejects_format_above_known(tmp_path):
@@ -218,43 +267,38 @@ def test_load_dispatches_format3(tmp_path, monkeypatch):
 
 
 def test_warm_format3_list(tmp_path, monkeypatch):
-    """_warm.segtable_files 认格式 3:清单 = 段轴 + 稀疏索引 + 富化 +
-    face 四件,不含 sbloom / 成员四件(格式 2 清单不动)。"""
-    from ipdb import _warm
+    """_warm.segtable_files 认格式 3:清单 = T39 登记处常量(一审
+    P1-A:不各写一份;登记处含 sbloom 就跟着保温)。"""
     from ipdb import _paths
+    from ipdb import _warm
     from ipdb import _segtable
     from ipdb._sources import _lmdb
 
-    d3 = tmp_path / "f3"
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
+
+    d3 = tmp_path / "segtable.v4.1"
     _write_format2_dir(d3, _NAMES, _DENSE, _INTERVALS)
     _to_format3_inplace(d3)
-    # sbloom 在手造目录里有;格式 3 保温清单不该列它
+    # sbloom 在目录里(登记处含它);清单跟登记处常量走
     assert (d3 / "sbloom.bin").exists()
-    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(_segtable, "segtable_enabled", lambda: True)
-    monkeypatch.setattr(_segtable, "_FAMILIES", ("v4",))
-    monkeypatch.setattr(_segtable, "table_base", lambda fam, root: tmp_path / "base")
-    monkeypatch.setattr(_lmdb, "read_ptr", lambda base: 3)
-    monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: d3)
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
-    assert got == {"starts.u32", "sparse.idx", "enrich.u8",
-                   "strec.bin", "rows.bin", "rows.off", "blk.off"}
+    assert got == set(st._FORMAT3_FILES)
 
 
 def test_warm_format2_list_unchanged(tmp_path, monkeypatch):
     """格式 2 保温清单照旧(四件,含 sbloom)——格式 3 接入不动它。"""
-    from ipdb import _warm
     from ipdb import _paths
+    from ipdb import _warm
     from ipdb import _segtable
     from ipdb._sources import _lmdb
 
-    d2 = tmp_path / "f2"
-    _write_format2_dir(d2, _NAMES, _DENSE, _INTERVALS)
+    monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
-    monkeypatch.setattr(_segtable, "segtable_enabled", lambda: True)
-    monkeypatch.setattr(_segtable, "_FAMILIES", ("v4",))
-    monkeypatch.setattr(_segtable, "table_base", lambda fam, root: tmp_path / "base")
-    monkeypatch.setattr(_lmdb, "read_ptr", lambda base: 3)
-    monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: d2)
+
+    d2 = tmp_path / "segtable.v4.1"
+    _write_format2_dir(d2, _NAMES, _DENSE, _INTERVALS)
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
     assert got == {"starts.u32", "sparse.idx", "enrich.u8", "sbloom.bin"}

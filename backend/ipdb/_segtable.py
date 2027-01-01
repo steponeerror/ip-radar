@@ -44,7 +44,9 @@ import threading
 import time
 from array import array
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入第 2 遍失败
 
@@ -118,22 +120,42 @@ _FORMAT2_FILES_V6 = (
     "sbloom.bin",
 )
 
-# 成员面格式 3 的 4 个新文件(T38;设计稿 §3 表 F,布局见 _memberface 模块
-# docstring)。格式 3 目录 = 格式 2 全部 7 文件(成员四件暂留,格式 3 读者
-# 不读它们,T41 删)+ 本清单 4 文件。v6 的格式 3 清单由 T39 落
-# (_FORMAT3_FILES_V6)。
+# 格式 3:成员面四文件(strec.bin / rows.bin / rows.off / blk.off,行字典 +
+# 存在位图,ipdb._memberface 的产物)替换成员表三件 members.u16 / tseg.u32 /
+# toff.u32,轴 / 稀疏索引 / 富化位图 / 段布隆照旧(设计稿 §3,T39 登记处;
+# digest 与逐文件 fsync 名单口径同 _FORMAT2_FILES*)。
 _FORMAT3_FILES = (
+    "starts.u32",
+    "sparse.idx",
+    "enrich.u8",
+    "sbloom.bin",
+    "strec.bin",
+    "rows.bin",
+    "rows.off",
+    "blk.off",
+)
+_FORMAT3_FILES_V6 = (
+    "starts.hi.u64",
+    "starts.lo.u64",
+    "sparse.idx",
+    "enrich.u8",
+    "sbloom.bin",
     "strec.bin",
     "rows.bin",
     "rows.off",
     "blk.off",
 )
 
+# 成员面四件(T38 写入器产物;设计稿 §3 表 F,布局见 _memberface 模块
+# docstring)= 上面登记处清单的后缀段,face 写 / fsync / 读侧分开取用,
+# 别和登记处撞名(T39 一审 P1-A 裁决)。格式 3 目录成员表三件暂留
+# (格式 3 读者不读它们,T41 删)。
+_FORMAT3_FACE_FILES = ("strec.bin", "rows.bin", "rows.off", "blk.off")
+
 # 读侧认识的格式号:缺省 FORMAT 仍是 2(T40 才切),读者双格式认 2 和 3
 # (R3:格式 2 读路径留到 T41 删)。meta.format 高于这里最大值 →
 # ValueError,调用方按族降级(设计稿 §7)。
 _FORMATS_READ = (FORMAT, 3)
-
 _MASK64 = (1 << 64) - 1
 
 # v6 桶记录与稀疏索引项的 dtype(T13 的 _DT_REC_V6 / _DT_SPARSE_V6;
@@ -641,7 +663,8 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
                    tmp_dir: Path,
                    n_buckets_bits: int = BUCKET_BITS_DEFAULT,
                    written_buckets: set[int] | None = None,
-                   face_format: int = FORMAT) -> dict:
+                   face_format: int = FORMAT,
+                   t_start: float | None = None) -> dict:
     """第 2 遍 v4(scripts/proto_merged.py 的 build_table 移植,§5.1 + §3.1):
     逐桶排序、事件去重算段轴,顺序追加写 starts.u32 与 enrich.u8(密集源
     位图,每段 ceil(密集数/8) 字节、位序低位在前 ``1 << (d & 7)``),再写
@@ -663,7 +686,8 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         # v6 不共循环(T13 的 build_table / build_table_v6 同裁:事件归并
         # 热循环里插族分支会把已验证的 v4 路径搅进回归面,两份各自钉测试)
         return _build_format2_v6(family, target, specs, tmp_dir,
-                                 n_buckets_bits, written_buckets, face_format)
+                                 n_buckets_bits, written_buckets,
+                                 face_format=face_format, t_start=t_start)
     import numpy as np
 
     t0 = time.monotonic()
@@ -904,7 +928,14 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         "sparse_every": _SPARSE_EVERY_DEFAULT,
         "bucket_bits": n_buckets_bits,
         "build_seconds": round(time.monotonic() - t0, 2),
-        "content_digest": _seg_content_digest(out, _FORMAT2_FILES),
+        # 整表用时(与 _keytable.build_seconds_total 同名):含第 1 遍
+        # 读源切桶与第 2 遍合并,不含提交尾写 ptr(毫秒级)。t_start 由
+        # build_family 传(它开头那个 t0);直调本函数时退回本遍 t0,
+        # 等于 build_seconds(旧 meta 没这个键 = 短表口径)。
+        "build_seconds_total": round(
+            time.monotonic() - (t0 if t_start is None else t_start), 2),
+        "content_digest": _seg_content_digest(
+            out, _FORMAT3_FILES if face_format == 3 else _FORMAT2_FILES),
         "disjoint": [bool(s.disjoint) for s in specs],
         "category": [s.category for s in specs],
         "is_threat": [bool(s.is_threat) for s in specs],
@@ -925,7 +956,8 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
 def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
                       tmp_dir: Path, n_buckets_bits: int,
                       written_buckets: set[int] | None = None,
-                      face_format: int = FORMAT) -> dict:
+                      face_format: int = FORMAT,
+                      t_start: float | None = None) -> dict:
     """第 2 遍 v6(scripts/proto_merged.py 的 build_table_v6 移植,T13):
     与 v4 同一套事件归并(T19 扫段式),差异全在 128 位——桶文件 b%04d.v6
     每条 34 B 五元组、段轴拆 starts.hi.u64 + starts.lo.u64、段定位走
@@ -934,16 +966,14 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     ((b+1)<<shift_hi, 0) 同 v4 口径丢弃 / 挂起补回;sparse.idx 每项
     24 B 带哨兵。单独立函数不与 v4 共循环(理由见 _build_format2 内的
     分派注释)。meta 比 v4 多 axis_format / sparse_entry_bytes /
-    bucket_record 三键。face_format 参数 T38 只收不实现(格式 3 只接
-    v4;v6 的 face 写侧与 _FORMAT3_FILES_V6 由 T39 落)。返回 meta dict(已写盘)。"""
+    bucket_record 三键。face_format = 3 时 face 写侧与 v4 同段(v6 成员
+    三件布局同族无关;T38 一并实现,登记处用 _FORMAT3_FILES_V6)。返回 meta dict(已写盘)。"""
     import numpy as np
 
     if n_buckets_bits == 0:
         raise ValueError("segtable: family v6 needs n_buckets_bits >= 1")
-    if face_format != FORMAT:
-        raise ValueError(
-            f"segtable: v6 face_format {face_format} not supported "
-            f"(v6 format 3 lands with T39)")
+    if face_format not in (FORMAT, 3):
+        raise ValueError(f"segtable: unsupported face_format {face_format}")
     t0 = time.monotonic()
     names = [s.name for s in specs]
     if len(names) > 65536:
@@ -1163,9 +1193,24 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
         raise ValueError("segtable: tseg.u32 item count self-check mismatch")
     bloom = _write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
+    # 成员面格式 3(T38):v6 与 v4 同款(成员三件布局同族无关,face 写
+    # 法见 _build_format2 内同段注释;fsync 名单用登记处 _FORMAT3_FILES_V6)
+    face: dict = {}
+    if face_format == 3:
+        import numpy as _np
+
+        from ipdb import _memberface
+        face = _memberface.write_member_face(
+            _np.fromfile(out / "tseg.u32", dtype="<u4"),
+            _np.fromfile(out / "toff.u32", dtype="<u4"),
+            _np.fromfile(out / "members.u16", dtype="<u2"),
+            nseg, out)
+        for n in _FORMAT3_FILES_V6:
+            with open(out / n, "rb") as f:
+                os.fsync(f.fileno())
     dense_set = set(dense_idx)
     meta = {
-        "format": FORMAT,
+        "format": face_format,
         "family": family,
         "axis_format": "hi-lo-u64",
         "sparse_entry_bytes": dt_sparse.itemsize,
@@ -1185,11 +1230,19 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
         "n_dense": dense,
         "n_tseg": n_tseg,
         "n_members": n_members,
+        **({"n_rows": face["n_rows"],
+            "n_face_pages": face["n_pages"],
+            "member_face_bytes": face["bytes"]} if face else {}),
         "bloom": bloom,
         "sparse_every": _SPARSE_EVERY_DEFAULT,
         "bucket_bits": n_buckets_bits,
         "build_seconds": round(time.monotonic() - t0, 2),
-        "content_digest": _seg_content_digest(out, _FORMAT2_FILES_V6),
+        # 整表用时(同 v4,与 _keytable.build_seconds_total 同名;口径见
+        # v4 处注释):meta.json 在本函数落盘。
+        "build_seconds_total": round(
+            time.monotonic() - (t0 if t_start is None else t_start), 2),
+        "content_digest": _seg_content_digest(
+            out, _FORMAT3_FILES_V6 if face_format == 3 else _FORMAT2_FILES_V6),
         "disjoint": [bool(s.disjoint) for s in specs],
         "category": [s.category for s in specs],
         "is_threat": [bool(s.is_threat) for s in specs],
@@ -1254,7 +1307,8 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                     )
                 t_build = time.monotonic()
                 meta = _build_format2(family, target, kept, tmp_dir,
-                                      written_buckets=bstats["buckets"])
+                                      written_buckets=bstats["buckets"],
+                                      t_start=t0)
                 t_build = time.monotonic() - t_build
                 nseg = int(meta["nseg"])
             finally:
@@ -1281,7 +1335,8 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                     )
                 t_build = time.monotonic()
                 meta = _build_format2(family, target, kept, tmp_dir,
-                                      written_buckets=bstats["buckets"])
+                                      written_buckets=bstats["buckets"],
+                                      t_start=t0)
                 t_build = time.monotonic() - t_build
                 nseg = int(meta["nseg"])
             finally:
@@ -1437,25 +1492,14 @@ class SegTable:
         self._mm = _mm
         self._arr = _arr
 
-    def _init_format2(self, family: str, dir_: Path) -> None:
-        """格式 2 读面(#2221 设计稿 §4.1;原型 MergedTable.__init__ 移植)。
-
-        读侧按族分派(T17):v4 段轴单列 starts.u32、sparse.idx 项 8 B;
-v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
-+ lo u64 + 段号 u32 + 保留 u32,尾项为段号 = nseg 的哨兵)。
-        """
-        # 只认格式 2,不认假想的更高格式(self.format >= 2 会拿格式 2 的代码
-        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)
-        if self.format != FORMAT:
-            raise ValueError(f"segtable format {self.format} not supported (read side knows {FORMAT})")
-        self._init_common(family, dir_)
+    def _init_axis_sparse(self, family: str) -> None:
+        """段轴 + 富化位图 + sparse.idx 的读面(格式 2 / 3 两格式、v4 /
+        v6 两族共用;T38 从 _init_format2 抽出,格式 3 不重复一份族分支)。
+        长度自检口径同 _init_format2 的注释(F2 / review-2290-r2 P2-1)。"""
         import numpy as np
-        from ipdb import _bloom
 
         if family == "v4":
             self._starts = self._arr("starts.u32", "<u4")
-            # 长度自检对格式 1 同款(load docstring 的 F2 口径;半写产物会让
-            # 定位静默偏移、members 静默漏源,最不该静默)
             if len(self._starts) != self.nseg:
                 raise ValueError(
                     f"starts count mismatch: {len(self._starts)} != nseg {self.nseg}"
@@ -1470,13 +1514,54 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
                 )
         # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
         self._enrich = self._mm("enrich.u8") if self.nb_dense else None
-        # 长度自检同款(review-2290-r2 P2-1):截短的富化位图会在查询路径
-        # 上 IndexError,防线要立在加载时
         if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
             raise ValueError(
                 f"enrich size mismatch: {self._enrich.size()}"
                 f" != nseg {self.nseg} * nb_dense {self.nb_dense}"
             )
+        # sparse.idx 读侧按族分派:v4 每项 8 B(起点 u32 + 段号 u32),
+        # 拆两个 Python 列表预算好,查询只做 bisect;v6 每项 24 B,键是
+        # (hi, lo) 二元组,尾项是段号 = nseg 的哨兵(v4 无哨兵)
+        if family == "v4":
+            sparse = np.frombuffer(self._mm("sparse.idx"), dtype="<u4")
+            n_expect = (self.nseg + self._every - 1) // self._every
+            if len(sparse) % 2 or len(sparse) // 2 != n_expect:
+                raise ValueError(
+                    f"sparse.idx entries mismatch: {len(sparse) // 2}"
+                    f" != ceil(nseg {self.nseg} / every {self._every}) = {n_expect}"
+                )
+            self._sparse_starts = sparse[0::2].tolist()
+            self._sparse_segnos = sparse[1::2].tolist()
+        else:
+            sparse = np.frombuffer(self._mm("sparse.idx"), dtype=_dt_sparse_v6())
+            n_expect = (self.nseg + self._every - 1) // self._every
+            if len(sparse) != n_expect + 1 or int(sparse[-1]["seg"]) != self.nseg:
+                raise ValueError(
+                    f"sparse.idx entries mismatch: {len(sparse)}"
+                    f" != ceil(nseg {self.nseg} / every {self._every}) + 1"
+                    f" = {n_expect + 1} (or bad sentinel)"
+                )
+            body = sparse[:-1]
+            self._sparse_keys: list[tuple[int, int]] = list(
+                zip(body["hi"].tolist(), body["lo"].tolist()))
+            self._sparse_segnos = body["seg"].tolist()
+
+    def _init_format2(self, family: str, dir_: Path) -> None:
+        """格式 2 读面(#2221 设计稿 §4.1;原型 MergedTable.__init__ 移植)。
+
+        读侧按族分派(T17):v4 段轴单列 starts.u32、sparse.idx 项 8 B;
+v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
++ lo u64 + 段号 u32 + 保留 u32,尾项为段号 = nseg 的哨兵)。
+        """
+        # 只认格式 2,不认假想的更高格式(self.format >= 2 会拿格式 2 的代码
+        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)
+        if self.format != FORMAT:
+            raise ValueError(f"segtable format {self.format} not supported (read side knows {FORMAT})")
+        self._init_common(family, dir_)
+        from ipdb import _bloom
+
+        # 段轴 + 富化 + sparse.idx:格式 2 / 3 共用(T38 抽出)
+        self._init_axis_sparse(family)
         self._members = self._arr("members.u16", "<u2")
         if len(self._members) != int(self.meta["n_members"]):
             raise ValueError(
@@ -1495,38 +1580,6 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
                 f" != n_tseg {self.meta['n_tseg']} + 1"
             )
         self._bloom = _bloom.Bloom.from_bytes(self._mm("sbloom.bin"))
-        # sparse.idx 读侧按族分派:v4 每项 8 B(起点 u32 + 段号 u32),
-        # 拆两个 Python 列表预算好,查询只做 bisect;v6 每项 24 B,键是
-        # (hi, lo) 二元组,尾项是段号 = nseg 的哨兵(v4 无哨兵)
-        if family == "v4":
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype="<u4")
-            # 长度自检同款(review-2290-r2 P2-1):项数 = ceil(nseg / every)
-            # (写侧 write_sparse_idx),奇数项或项数不符会让 _locate 静默
-            # 定位到更早的页 → members 静默答错,加载时就拒
-            n_expect = (self.nseg + self._every - 1) // self._every
-            if len(sparse) % 2 or len(sparse) // 2 != n_expect:
-                raise ValueError(
-                    f"sparse.idx entries mismatch: {len(sparse) // 2}"
-                    f" != ceil(nseg {self.nseg} / every {self._every}) = {n_expect}"
-                )
-            self._sparse_starts = sparse[0::2].tolist()
-            self._sparse_segnos = sparse[1::2].tolist()
-        else:
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype=_dt_sparse_v6())
-            n_expect = (self.nseg + self._every - 1) // self._every
-            # 项数 = ceil(nseg / every) + 1(尾项哨兵);哨兵段号必须等于
-            # nseg(写侧 _write_sparse_idx_v6),不符 = 半写 / 错版产物,
-            # 与 v4 同口径加载时就拒
-            if len(sparse) != n_expect + 1 or int(sparse[-1]["seg"]) != self.nseg:
-                raise ValueError(
-                    f"sparse.idx entries mismatch: {len(sparse)}"
-                    f" != ceil(nseg {self.nseg} / every {self._every}) + 1"
-                    f" = {n_expect + 1} (or bad sentinel)"
-                )
-            body = sparse[:-1]
-            self._sparse_keys: list[tuple[int, int]] = list(
-                zip(body["hi"].tolist(), body["lo"].tolist()))
-            self._sparse_segnos = body["seg"].tolist()
 
     def _init_format3(self, family: str, dir_: Path) -> None:
         """格式 3 读面(T38;布局 = 设计稿 §3 表 F,读法 = §6):段轴 /
@@ -1535,37 +1588,17 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
         字典),命中只读块首 128 B 位图 + 记录行号 u32 + 行差分序列。
         成员四件(members / tseg / toff)格式 3 不读(目录里暂留,
         T41 删);sbloom.bin 同理不读(close() 的 _bloom 置 None)。
-        v6 的格式 3 布局由 T39 落(_FORMAT3_FILES_V6),这里拒。"""
+        v6 同支持(T38 一审合并裁决:两族同一格式参数建表与读取,
+        段轴 / 稀疏索引读法与格式 2 共用 _init_axis_sparse)。"""
         if self.format != 3:
             raise ValueError(
                 f"segtable format {self.format} not supported "
                 f"(read side knows {list(_FORMATS_READ)})")
-        if family != "v4":
-            raise ValueError(
-                "segtable: v6 format 3 not supported (v6 reader lands with T39)")
         self._init_common(family, dir_)
         import numpy as np
         from ipdb import _memberface
 
-        self._starts = self._arr("starts.u32", "<u4")
-        # 长度自检同格式 2(load docstring 的 F2 口径)
-        if len(self._starts) != self.nseg:
-            raise ValueError(
-                f"starts count mismatch: {len(self._starts)} != nseg {self.nseg}")
-        self._enrich = self._mm("enrich.u8") if self.nb_dense else None
-        if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
-            raise ValueError(
-                f"enrich size mismatch: {self._enrich.size()}"
-                f" != nseg {self.nseg} * nb_dense {self.nb_dense}")
-        # sparse.idx 照格式 2 v4 口径(格式 3 目录保留格式 2 全部文件)
-        sparse = np.frombuffer(self._mm("sparse.idx"), dtype="<u4")
-        n_expect = (self.nseg + self._every - 1) // self._every
-        if len(sparse) % 2 or len(sparse) // 2 != n_expect:
-            raise ValueError(
-                f"sparse.idx entries mismatch: {len(sparse) // 2}"
-                f" != ceil(nseg {self.nseg} / every {self._every}) = {n_expect}")
-        self._sparse_starts = sparse[0::2].tolist()
-        self._sparse_segnos = sparse[1::2].tolist()
+        self._init_axis_sparse(family)
         # 成员面页宽接线核(候选清单第 1 条):_memberface 写侧页宽写死
         # PAGE_SEGS=1024 不收参数,轴页宽(_every)不一致时位图会错位——
         # 拒载 + 记日志,不静默答错
@@ -1725,11 +1758,15 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
         self._row_pages += 1
         page, loc = idx >> 10, idx & (_memberface.PAGE_SEGS - 1)
         a = int(self._blk_off[page])
-        woff = a + (loc >> 6) * 8
-        word = int.from_bytes(self._strec[woff:woff + 8], "little")
-        if not (word >> (loc & 63)) & 1:
+        # 存在位图整页 128 B 当一个大端序整数判:j = 整页里 loc 之前的
+        # 1 计数(不是当前 u64 字内的——记录是页全局按段号升序,首版只
+        # 数本字内的前缀,位图跨字时行号错位、静默答错别的行,#2221 T38
+        # 自测 v6 小表 66/130 两段踩实;T37 verify 页内 unpackbits 同口径)
+        full = int.from_bytes(self._strec[a:a + _memberface.PRES_BYTES],
+                              "little")
+        if not (full >> loc) & 1:
             return sorted(out)
-        j = (word & ((1 << (loc & 63)) - 1)).bit_count()
+        j = (full & ((1 << loc) - 1)).bit_count()
         rpos = a + _memberface.PRES_BYTES + 4 * j
         rid = int.from_bytes(self._strec[rpos:rpos + 4], "little")
         # 行号越界 = 产物损坏(_init_format3 只验了表级长度);漏过去
@@ -1900,13 +1937,35 @@ _STALE_BLOOM_BUDGET_BYTES = 32 << 20
 _STALE_BLOOM_MAX_RECORDS = 500_000   # 单源读键上限(§8 R13:实测纯 Python
 # 游标 ~6µs/键,3 秒 ≈ 50 万;2027-01-01 主检出真数据 96.2 万键 5.9s、
 # 49.6 万键 3.0s 回填。TUNING 可覆盖)
+# 长表让路(#2221 T21,设计 §7 规则 2 / §13):上次整表用时超过
+# _LONG_BUILD_S 的表,只在「过期源 ≥ 64 / 过期布隆合计 ≥ 32 MiB /
+# 夜间低谷窗口」三者之一时整表重建,其余时候按去抖节奏复查(复用
+# _requeue_retry,不新增计时状态)。三阈值、窗口、时区与墙钟帽倍数
+# 都进 TUNING,读法一律 .get(既有测试整字典替换 TUNING 也不炸)。
+_LONG_BUILD_S = 600.0                     # 短表 ≤ 600 秒
+_LONG_REBUILD_STALE_MIN = 64              # 「过期源 ≥ 64」也整表重建
+_LONG_REBUILD_BLOOM_MIN_BYTES = 32 << 20  # 「过期布隆 ≥ 32 MB」也整表重建
+_NIGHT_START = "02:00"                    # 夜间低谷窗口,服务器时区
+_NIGHT_END = "06:00"
+_NIGHT_TZ = "Europe/Berlin"
+# 夜间长表的墙钟帽倍数(§8 R15,推测值):帽 = max(max_wait_s, 倍数 ×
+# 上次总用时);防挂死的帽要留,但帽要随表长,生产第一个月的
+# build_seconds_total 是校准依据。
+_LONG_BUILD_WALL_MULT = 3.0
 TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "max_wait_s": _REBUILD_MAX_WAIT_S,
           "poll_s": _POLL_S,
           "max_dense": 16,
           "stale_bloom_max_blocks": _STALE_BLOOM_MAX_BLOCKS,
           "stale_bloom_max_records": _STALE_BLOOM_MAX_RECORDS,
-          "stale_bloom_budget_bytes": _STALE_BLOOM_BUDGET_BYTES}
+          "stale_bloom_budget_bytes": _STALE_BLOOM_BUDGET_BYTES,
+          "long_build_s": _LONG_BUILD_S,
+          "long_rebuild_stale_min": _LONG_REBUILD_STALE_MIN,
+          "long_rebuild_bloom_min_bytes": _LONG_REBUILD_BLOOM_MIN_BYTES,
+          "night_start": _NIGHT_START,
+          "night_end": _NIGHT_END,
+          "night_tz": _NIGHT_TZ,
+          "long_build_wall_mult": _LONG_BUILD_WALL_MULT}
 
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
@@ -2442,6 +2501,108 @@ def _spawn_build(family: str, root: Path):
 SPAWN_BUILD = _spawn_build
 
 
+# 正连着让路的族(只为「一族连着让路只记第一条 info」):让路本身
+# 不另设状态,复查登记复用 _requeue_retry 的 "__retry__:<族>" 标记。
+_long_deferred: set[str] = set()
+
+
+def _last_build_total(family: str) -> float:
+    """视图 meta 的 build_seconds_total;没有视图 / 旧 meta 没这个键 →
+    0.0(= 短表):首建与格式升级重建不会被让路。没有缓存视图时退回
+    读盘上 meta.json(review-T21-r1 P2-a:进程重启后该族还没被查询过,
+    _views 是惰性的——不退回会把盘上长表当短表无条件整表重建一次;
+    读失败(无表 / 半写)照旧 0.0,首建语义不变)。"""
+    hit = _views.get(family)
+    if hit is not None:
+        return float(hit[1].meta.get("build_seconds_total", 0.0))
+    try:
+        from ipdb import _paths
+        from ipdb._sources import _lmdb
+        base = table_base(family, _paths.data_dir())
+        epoch = _lmdb.read_ptr(base)
+        if epoch:
+            meta = json.loads(
+                (_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+            return float(meta.get("build_seconds_total", 0.0))
+    except Exception:
+        logger.debug("segtable %s: on-disk meta read failed", family,
+                     exc_info=True)
+    return 0.0
+
+
+def _stale_in_view(family: str) -> int:
+    """视图 names 里过期的源数(review-T21-r1 P3:让路判定与让路日志
+    两处共用;口径同 ensure_stale_blooms——不在视图 names 里的源不计)。"""
+    with _stale_lock:
+        hit = _views.get(family)
+        names = set(hit[1].names) if hit is not None else set()
+        return sum(1 for (f, n) in _stale if f == family and n in names)
+
+
+def _in_night_window(now: float | None = None) -> bool:
+    """夜间低谷窗口(支持跨午夜,如 23:00–02:00)。now 是 epoch 秒
+    (与调度器 on_scan 的 now 同口径)。时区名取 TUNING(容器里系统
+    时区是 UTC,不能靠系统时区,#1688 同款 ZoneInfo 先例)。"""
+    tz = ZoneInfo(TUNING.get("night_tz", _NIGHT_TZ))
+    start = datetime.strptime(TUNING.get("night_start", _NIGHT_START),
+                              "%H:%M").time()
+    end = datetime.strptime(TUNING.get("night_end", _NIGHT_END),
+                            "%H:%M").time()
+    t = (datetime.fromtimestamp(now, tz) if now is not None
+         else datetime.now(tz)).time()
+    if start <= end:
+        return start <= t < end
+    return t >= start or t < end
+
+
+def _long_rebuild_reason(family: str, *, now: float | None = None
+                         ) -> str | None:
+    """本族这次要整表重建的原因(设计 §7 规则 2);None = 应让路。
+    短表 → "short";长表放行按序判:过期源 ≥ 阈值 → "stale",
+    过期布隆 ≥ 阈值 → "bloom",夜间窗口 → "night"。过期源只数
+    「在这个视图 names 里」的(口径同 ensure_stale_blooms)。"""
+    total = _last_build_total(family)
+    if total <= TUNING.get("long_build_s", _LONG_BUILD_S):
+        return "short"
+    stale_n = _stale_in_view(family)
+    if stale_n >= TUNING.get("long_rebuild_stale_min",
+                             _LONG_REBUILD_STALE_MIN):
+        return "stale"
+    if stale_bloom_bytes(family) >= TUNING.get(
+            "long_rebuild_bloom_min_bytes", _LONG_REBUILD_BLOOM_MIN_BYTES):
+        return "bloom"
+    if _in_night_window(now):
+        return "night"
+    return None
+
+
+def _wall_clock_cap(family: str, base_s: float) -> float:
+    """建表墙钟帽(§8 R15):短表沿用 base_s;长表取
+    max(base_s, long_build_wall_mult × 上次总用时)——帽要随表长,
+    否则长表反复超时等于永远建不成。超时行为不变(terminate +
+    旧表保留 + 重试)。"""
+    total = _last_build_total(family)
+    if total <= TUNING.get("long_build_s", _LONG_BUILD_S):
+        return base_s
+    return max(base_s, TUNING.get("long_build_wall_mult",
+                                  _LONG_BUILD_WALL_MULT) * total)
+
+
+def _defer_long_rebuild(family: str) -> None:
+    """让路 = _requeue_retry(family)(10 分钟后按去抖节奏复查,
+    不新增「等到窗口再建」的定时器)+ 连着让路只记第一条 info。"""
+    total = _last_build_total(family)
+    stale_n = _stale_in_view(family)
+    bloom_mib = stale_bloom_bytes(family) / (1024.0 * 1024.0)
+    if family not in _long_deferred:
+        logger.info(
+            "segtable %s: long table rebuild deferred "
+            "(last build %.0f s, stale=%d, bloom=%.1f MiB); "
+            "retry on debounce rhythm", family, total, stale_n, bloom_mib)
+        _long_deferred.add(family)
+    _requeue_retry(family)
+
+
 def _requeue_retry(family: str) -> None:
     """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏
     (通常持续失败最多每 10 分钟一次;建表超 20 分钟且期间有新终态时可被
@@ -2476,7 +2637,9 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
     try:
         valve = _valve if _valve is not None else GET_VALVE()
         step_s = _SHUTDOWN_STEP_S
-        max_wait_s = TUNING["max_wait_s"]
+        # 墙钟帽随表长(§8 R15):短表仍是 max_wait_s;其余(等阀门、
+        # 轮询、超时 terminate、重试)不动。
+        max_wait_s = _wall_clock_cap(family, TUNING["max_wait_s"])
         if valve is not None:
             waited = False
             while not valve.try_acquire():
@@ -2623,19 +2786,44 @@ def _timer_loop(stop_ev: threading.Event,
                 _timer_wake.wait(min(wait_s, poll_s))
                 continue
             with _pending_lock:
+                fired = set(_pending)
                 _pending.clear()
                 _pending_since = None
                 _debounce_deadline = 0.0
+            # P1(review-T21-r1 / OCR-2323-1):只因失败 / 让路复查的
+            # __retry__ 标记而醒的那一轮,只处理自带标记的族——否则长表
+            # 让路自成稳态(复查每到点又让路又登记),兄弟短表每个去抖
+            # 周期被整表重建一次。真有源终态登记的那一轮 fired 里有源名
+            # (非 __retry__ 前缀),两族照旧都过判定,既有口径不变。
+            pure_retry = bool(fired) and all(
+                k.startswith("__retry__:") for k in fired)
             for family in _FAMILIES:
                 if stop_ev.is_set():
                     return
-                try:
-                    _build_family_now(family, root, stop_ev, manager=manager)
-                except Exception:
-                    logger.exception("segtable %s: build attempt error", family)
+                # T21(设计 §7 规则 2):长表白天让路,复查登记复用
+                # _requeue_retry;放行时打一行 info 说明是哪个条件
+                # (短表 / 三条件之一)。
+                reason = _long_rebuild_reason(family)
+                if reason is None:
+                    _defer_long_rebuild(family)
+                elif pure_retry and "__retry__:" + family not in fired:
+                    continue
+                else:
+                    _long_deferred.discard(family)
+                    if reason != "short":
+                        logger.info(
+                            "segtable %s: long table rebuild proceeds "
+                            "(reason=%s)", family, reason)
+                    try:
+                        _build_family_now(family, root, stop_ev,
+                                          manager=manager)
+                    except Exception:
+                        logger.exception(
+                            "segtable %s: build attempt error", family)
                 # T20(设计 §2 第 4 条):建表后仍过期的源建布隆;建表
                 # 成功时对账已把追平的出集,这里只处理仍过期的,两态都
-                # 幂等。不抛:布隆失败不影响建表主链路。
+                # 幂等。不抛:布隆失败不影响建表主链路。让路时也照建:
+                # 过期源多到布隆满预算或 ≥ 阈值时自然触发整表重建。
                 try:
                     ensure_stale_blooms(family, root)
                 except Exception:
