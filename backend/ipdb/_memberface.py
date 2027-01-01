@@ -291,11 +291,11 @@ def transcode(src_dir: Path, out_dir: Path) -> dict:
 if __name__ == "__main__":
     if len(sys.argv) >= 4 and sys.argv[1] == "transcode":
         print(json.dumps(transcode(Path(sys.argv[2]), Path(sys.argv[3])), ensure_ascii=False))
-    elif len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[2] == "--against":
+    elif len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
         tseg = np.fromfile(Path(sys.argv[4]) / "tseg.u32", dtype="<u4")
         toff = np.fromfile(Path(sys.argv[4]) / "toff.u32", dtype="<u4")
         members = np.fromfile(Path(sys.argv[4]) / "members.u16", dtype="<u2")
-        print(json.dumps(verify(Path(sys.argv[3]), tseg, toff, members), ensure_ascii=False))
+        print(json.dumps(verify(Path(sys.argv[2]), tseg, toff, members), ensure_ascii=False))
     else:
         print("usage: python -m ipdb._memberface transcode <src> <dst>\n"
               "       python -m ipdb._memberface verify <face_dir> --against <format2 dir>",
