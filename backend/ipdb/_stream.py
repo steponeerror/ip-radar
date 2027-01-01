@@ -7,9 +7,9 @@
 frontend/src/api.ts 的 `type StreamEvent`;两边键集由机读契约对拍
 (backend/tests/core/test_stream_contract.py),改形状先改这里再改前端。
 已知例外:start 无构造函数(全仓单点发射,_stream_lookup 入口一处,
-仍手写字面量);出错变体的两个实参(error=str(e) or type(e).__name__、
-code=ErrorCode.internal.value)在 4 个调用点各写一遍,实参值写错键集
-守卫抓不到。
+仍手写字面量);出错变体的实参(error=str(e) or type(e).__name__、
+code=ErrorCode.internal.value)统一经 _done_error_line 出线(四处内
+层异常 + 路由层总时长帽),实参值写错键集守卫仍抓不到。
 """
 import asyncio
 import itertools
@@ -64,6 +64,19 @@ def _done_event(invalid_lines, ipv6_unsupported, *, recognized=None,
         evt["error"] = error
         evt["code"] = code
     return evt
+
+
+def _done_error_line(expansion, *, error, code):
+    """done-error 的 NDJSON 一行(含换行字节)。错误路径统一口径:带
+    recognized / key_type_disabled(与四处内层异常发射点一致,
+    [OCR-2342-1]);序列化必须住在本模块——routers/stream.py 被 AST 闸
+    (#1154 防回退,test_main_routes.py::test_anon_batch_route_uses_jiter_
+    not_orjson)禁任何 orjson 名字,#2243 的帽到点收尾经本帮手出线。"""
+    return (orjson.dumps(_done_event(
+        expansion.invalid, expansion.ipv6,
+        recognized=expansion.recognized or None,
+        key_type_disabled=_exp_key_type_disabled(expansion),
+        error=error, code=code)) + b"\n")
 
 
 # 心跳间隔(秒):前端 api.ts 的 streamFetchTimeout 空闲守卫 120 秒(每收到
@@ -221,12 +234,8 @@ async def _finish_key_rows(expansion, allowed, chunk_size=None,
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("key rows lookup error")
             _log_internal("key-rows", route)
-            yield (orjson.dumps(_done_event(
-                expansion.invalid, expansion.ipv6,
-                recognized=expansion.recognized or None,
-                key_type_disabled=_exp_key_type_disabled(expansion),
-                error=str(e) or type(e).__name__,
-                code=ErrorCode.internal.value)) + b"\n")
+            yield _done_error_line(expansion, error=str(e) or type(e).__name__,
+                                   code=ErrorCode.internal.value)
             return
         for idx, d in rows:
             yield orjson.dumps(_row_event(idx, d)) + b"\n"
@@ -335,12 +344,8 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
         except Exception as e:            # done-error 不静默 (spec §4)
             logging.getLogger(__name__).exception("inline stream error")
             _log_internal("inline", route)
-            yield (orjson.dumps(_done_event(
-                expansion.invalid, expansion.ipv6,
-                recognized=expansion.recognized or None,
-                key_type_disabled=_exp_key_type_disabled(expansion),
-                error=str(e) or type(e).__name__,
-                code=ErrorCode.internal.value)) + b"\n")
+            yield _done_error_line(expansion, error=str(e) or type(e).__name__,
+                                   code=ErrorCode.internal.value)
             return
         if expansion.recognized:
             async for evt in _finish_key_rows(
@@ -460,22 +465,15 @@ async def _stream_lookup(expansion, allowed: frozenset[str] | None = None,
                 logging.getLogger(__name__).exception(
                     "pool-fallback stream error")
                 _log_internal("pool-fallback", route)
-                yield (orjson.dumps(_done_event(
-                    expansion.invalid, expansion.ipv6,
-                    recognized=expansion.recognized or None,
-                    key_type_disabled=_exp_key_type_disabled(expansion),
-                    error=str(e) or type(e).__name__,
-                    code=ErrorCode.internal.value)) + b"\n")
+                yield _done_error_line(
+                    expansion, error=str(e) or type(e).__name__,
+                    code=ErrorCode.internal.value)
                 return
     except Exception as e:            # 非 BPP 异常: done-error 终态, 不静默截断
         logging.getLogger(__name__).exception("stream lookup error")
         _log_internal("pooled", route)
-        yield (orjson.dumps(_done_event(
-            expansion.invalid, expansion.ipv6,
-            recognized=expansion.recognized or None,
-            key_type_disabled=_exp_key_type_disabled(expansion),
-            error=str(e) or type(e).__name__,
-            code=ErrorCode.internal.value)) + b"\n")
+        yield _done_error_line(expansion, error=str(e) or type(e).__name__,
+                               code=ErrorCode.internal.value)
         return
 
     if expansion.recognized:

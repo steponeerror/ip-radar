@@ -32,6 +32,10 @@ const CODE_KEYS: Record<string, string> = {
   // #1769:全局上传体帽超限 413 → 复用 fileUpload.tooLarge 主行(与前端
   // 预检同文案;信封 message 与主行重复,进 REDUNDANT_DETAIL 不再次要行)
   payload_too_large: "fileUpload.tooLarge",
+  // #2243:整条流总时长帽到点、服务端主动发 done-error 收尾(码只出现在
+  // 流上 done 事件);信封 message 与主行重复,进 REDUNDANT_DETAIL 不再
+  // 次要行。不复用 lookup.error.timeout——那描述的是前端 30s/120s 守卫。
+  total_deadline: "lookup.error.total_deadline",
   invalid_ip: "lookup.error.invalid_ip",
   // #678 切法一(契约 §3):单键查询认不出来的键的新码;信封 message 带原串,
   // 不进 REDUNDANT_DETAIL(与 invalid_ip 同理,保留次要行)。
@@ -52,6 +56,7 @@ const REDUNDANT_DETAIL = new Set([
   "validation_error",
   "bad_request",
   "payload_too_large",
+  "total_deadline",
 ]);
 
 /** 抛出的 ApiError / 裸 Error → 横幅形状(主行 i18n 键)。 */
@@ -87,9 +92,12 @@ export function outcomeToBanner(
   fallbackKey: string,
 ): BannerError | null {
   if (r.error == null) return null;
-  if (r.error_code === "stream_truncated") {
-    // 前端哨兵串 "stream ended before done" 不上屏,主行即完整语义
-    return { key: CODE_KEYS.stream_truncated };
+  const key = (r.error_code != null && CODE_KEYS[r.error_code]) || fallbackKey;
+  // 与 errorToBanner 同口径:REDUNDANT_DETAIL 里的码主行即完整语义,
+  // 信封串不上屏(#2243 total_deadline 加入;stream_truncated 的前端哨兵串
+  // 同理 —— 原先的专用分支由这个 Set 统一接管,行为不变)。
+  if (r.error_code != null && REDUNDANT_DETAIL.has(r.error_code)) {
+    return { key };
   }
-  return { key: (r.error_code != null && CODE_KEYS[r.error_code]) || fallbackKey, detail: r.error };
+  return { key, detail: r.error };
 }
