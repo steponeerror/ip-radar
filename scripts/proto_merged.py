@@ -576,7 +576,7 @@ def cmd_synth(args) -> int:
         if args.coverage < 1.0:
             synth_axis = count_axis_points(
                 replicate(base, args.n_sources, "copy", args.seed,
-                          coverage=args.coverage))
+                          coverage=args.coverage), width)  # v6 必传 128(OCR 2292 第二轮评论 1)
     else:
         synth_axis = count_axis_points(
             replicate(base, args.n_sources, "jitter", args.seed,

@@ -1845,3 +1845,19 @@ def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
         assert mt.locate(0) is not None             # 首段之前不存在了
     finally:
         mt.close()
+
+
+def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
+    # OCR-2292-1(第二轮,已复现):synth --family v6 --mode copy --coverage <1
+    # 的 count_axis_points 漏传 width=128,hi 走 u32 位图法,hi ≥ 2^35 级
+    # 直接 IndexError、小数据静默丢 lo → 退 1 而不是崩
+    big = 1 << 40
+    v6_base = [_src_v6("a", [(big, 0x100, big, 0x9000),
+                             (big + 0x10, 0, big + 0x20, 5)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
+    assert rc == 0
