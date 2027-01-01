@@ -102,7 +102,7 @@ BUCKET_BITS_DEFAULT = 8
 # 名单——摘要排除自身,断电口径「数据 fsync → meta → ptr 最后」):
 # 轴 + 稀疏索引 + 富化位图 + 成员面四件(strec.bin / rows.bin / rows.off /
 # blk.off,行字典 + 存在位图,ipdb._memberface 的产物)。格式 2 的成员表
-# 三件与段布隆 sbloom.bin 随 T41 读路径删除退场(设计稿 §3,T39 登记处)。
+# 三件与段布隆随 T41 读路径删除退场(设计稿 §3,T39 登记处)。
 _FORMAT3_FILES = (
     "starts.u32",
     "sparse.idx",
@@ -587,7 +587,7 @@ def _seg_content_digest(dir_, filenames) -> str:
 
 
 def _check_toff_u32(n_members: int) -> None:
-    """toff.u32 是 u32 前缀和:去重后的成员对总数超 2^32 − 1 时 astype 会
+    """toff 是 u32 前缀和:去重后的成员对总数超 2^32 − 1 时 astype 会
     静默回卷、读侧 members[toff[i]:toff[i+1]] 切错段(原型硬界;位宽本身
     归 R10)。"""
     if n_members > 0xFFFFFFFF:
@@ -786,7 +786,7 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
                         continue
                     row = members.astype("<u2")
                     run = p_next - p
-                    # members.u16:stretch 内每段重复同一份成员;分块 tile 控制
+                    # 成员行在 stretch 内每段重复同一份成员;分块 tile 控制
                     # 临时数组(每块 ≤ 2^22 项 = 8 MB)
                     w = 0
                     while w < run:
@@ -1086,7 +1086,7 @@ def _build_v6(family: str, target: Path, specs: list[SourceSpec],
                         continue
                     row = members.astype("<u2")
                     run = p_next - p
-                    # members.u16:stretch 内每段重复同一份成员;分块 tile 控制
+                    # 成员行在 stretch 内每段重复同一份成员;分块 tile 控制
                     # 临时数组(每块 ≤ 2^22 项 = 8 MB)
                     w = 0
                     while w < run:
@@ -1501,7 +1501,7 @@ class SegTable:
         页干净,再访问自动从 page cache 重缺页,数据不丢)。
 
         批量随机访问会连带预读把成员表映射顶进 RSS(copy1000-a 映射总量
-        ≈ 3.33 GB,其中 members.u16 ≈ 3.08 GB;原型 copy1000 实测 20 万次
+        ≈ 3.33 GB,其中成员表 ≈ 3.08 GB;原型 copy1000 实测 20 万次
         members RSS 线性涨到 3.3 GB,RSS 计入映射文件页),批量消费方
         (对拍 / verify)定期调一次归还。设计节拍每 2000 段(原型
         _DROP_EVERY = 2000);本票读数:每 10 万探针 drop 一次 Max RSS
