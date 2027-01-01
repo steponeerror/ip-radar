@@ -88,7 +88,7 @@ def test_inflight_listening_source_finishes_cancelled():
 
 def test_wait_idle_times_out_on_deaf_source_then_recovers():
     src = GateSource("a", listen_cancel=False)
-    mgr, _ = _make_manager([src], concurrency=1)
+    mgr, _ = _make_manager([src, GateSource("b")], concurrency=1)
     t = mgr.enqueue_one("a")
     assert mgr.wait_for_state(t.id, ("downloading",), timeout=5) == "downloading"
     assert mgr.wait_idle(0.2) is False
@@ -149,12 +149,24 @@ def test_deaf_source_join_times_out_then_exits_after_release():
     unfinished(「后台线程没在 10 秒内停下」照红,不放宽);放行后再次
     收尾即全退——停止动作幂等(_stop_event 已置),等待动作可重入。"""
     src = GateSource("a", listen_cancel=False)
-    mgr, _ = _make_manager([src], concurrency=1)
+    mgr, _ = _make_manager([src, GateSource("b")], concurrency=1)
     ta = mgr.enqueue_one("a")
     assert mgr.wait_for_state(ta.id, ("downloading",), timeout=5) == "downloading"
     unfinished = _background.stop_all_and_wait(0.5)
     assert unfinished and all(n.startswith("update-manager")
                               for n in unfinished), unfinished
+    # 关停轮在飞(_stopping):入队只落队列,不重启线程(修复轮
+    # OCR-2294-1:调度器 scan 尾的入队不得拉起新 worker)。
+    tb = mgr.enqueue_one("b")   # 新源,不与在飞 deaf 任务去重
+    assert len(mgr._workers) == mgr._concurrency   # 池未被重启扩编
+    assert mgr._stop_event.is_set()   # 重启被 _stopping 拒绝:停位未被清
+    assert _states(mgr)[tb.id] == "queued"
     src.release.set()
     assert _background.stop_all_and_wait(5) == []
     assert all(not t.is_alive() for t in mgr._workers)
+    # 收口后旗已清,入队重启照常(重建回并发数)。
+    tc = mgr.enqueue_one("a")
+    assert len(mgr._workers) == mgr._concurrency
+    assert all(t.is_alive() for t in mgr._workers)
+    assert mgr.wait_for_state(tc.id, ("done",), timeout=5) == "done"
+    assert _background.stop_all_and_wait(10) == []
