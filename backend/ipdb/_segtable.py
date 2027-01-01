@@ -46,7 +46,7 @@ from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
-# 环境开关名(设计 §7):值 = "1" 才启用;缺省关。
+# 环境开关名(设计 §7):值 = "1" 才启用;代码缺省关(compose 生效行缺省开,#2221 T24)。
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
 _FAMILIES = ("v4", "v6")

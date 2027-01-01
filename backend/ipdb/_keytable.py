@@ -1141,17 +1141,20 @@ def status(root: Path | None = None) -> dict:
     """键表只读读数:``{"enabled", "epoch", "n_keys", "n_extra",
     "build_seconds", "content_digest", "retention_covered", "degraded",
     "degrade_count", "stale_sources", "format_rev"}``;表缺 / meta 坏时
-    对应键为 None。"""
+    对应键为 None。根经 _resolve_root 解析(P2-2,review-T24-r1),与
+    load / get_view 同口径,不绕开 IP_RADAR_KEYTABLE_DIR。"""
     from ipdb._sources import _lmdb
 
     with _stale_lock:
         stale_n = len(_stale)
+    with _degrade_lock:   # P3-2:与 _note_degrade 的先计数后置位配对,防撕裂读
+        degraded, degrade_count = _degraded, _degrade_count
     out = {"enabled": keytable_enabled(), "epoch": None, "n_keys": None,
            "n_extra": None, "build_seconds": None, "content_digest": None,
-           "retention_covered": None, "degraded": bool(_degraded),
-           "degrade_count": _degrade_count, "stale_sources": stale_n,
+           "retention_covered": None, "degraded": bool(degraded),
+           "degrade_count": degrade_count, "stale_sources": stale_n,
            "format_rev": None}
-    base = table_base(root)
+    base = table_base(_resolve_root(root))
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return out
@@ -1160,6 +1163,8 @@ def status(root: Path | None = None) -> dict:
         meta = json.loads(
             (_lmdb.env_dir(base, epoch) / "meta.json").read_text("utf-8"))
     except (OSError, ValueError):   # 目录缺 / JSON 坏:宁缺不炸
+        return out
+    if not isinstance(meta, dict):  # P3-1:合法 JSON 但非对象(如 "[]")同样宁缺
         return out
     out["n_keys"] = meta.get("n_keys")
     out["n_extra"] = meta.get("n_extra")
@@ -1179,9 +1184,11 @@ def _status_word(v) -> str:
     return str(v)
 
 
-def status_line(root: Path | None = None) -> str:
+def status_line(root: Path | None = None, *, seg_root: Path | None = None) -> str:
     """一行读数:键表段 + 段表段(`_segtable.status` 只读拼进同一行)。
-    root 与 :func:`status` 同口径。"""
+    root 与 :func:`status` 同口径(经 _resolve_root);seg_root 只给段表段
+    (P2-1,review-T24-r1:段表永远住在数据目录,没有自己的 DIR 变量,
+    缺省走数据目录,不再把键表根转手给段表)。"""
     s = status(root)
     line = (f"keytable: status enabled={_status_word(s['enabled'])}"
             f" epoch={_status_word(s['epoch'])}"
@@ -1191,7 +1198,7 @@ def status_line(root: Path | None = None) -> str:
             f" degraded={_status_word(s['degraded'])}"
             f" degrade_count={_status_word(s['degrade_count'])}"
             f" stale={_status_word(s['stale_sources'])}")
-    seg = _segtable.status(root)
+    seg = _segtable.status(seg_root)
     epochs = seg["epochs"]
     line += (f" segtable: enabled={_status_word(seg['enabled'])}"
              f" v4={_status_word(epochs.get('v4'))}"
@@ -1552,7 +1559,7 @@ def main(argv: list[str] | None = None, *, _set_io_priority=None,
                     help="表根目录(缺省走 IP_RADAR_KEYTABLE_DIR > 数据目录)")
     args = p.parse_args(argv)
     if args.cmd == "status":
-        print(status_line(_resolve_root(args.out)))
+        print(status_line(args.out))  # 根解析在 status() 内(P2-1/P2-2),外层不再 _resolve_root
         return 0
     logging.basicConfig(level=logging.INFO)  # 尾行进管道,父进程取尾用
     if _set_io_priority is None or _set_cpu_priority is None:
