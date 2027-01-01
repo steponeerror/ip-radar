@@ -15,6 +15,7 @@ services:
       --units-dir /out/blocklist-units --max-rss-mb 256
     environment:
       IP_RADAR_DATA_DIR: /app/data
+      # IP_RADAR_SCAN_PACE_S: "2"   # 全量扫描让路步调(秒):每个源读完停这么久;缺省 0 不停;机械盘建议 2。只对扫描进程生效,API 容器不读
     volumes:
       - .:/repo:ro
       - blocklist-engine-data:/app/data:ro
