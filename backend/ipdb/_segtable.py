@@ -268,6 +268,25 @@ def _dense_of(names: list[str]) -> list[int]:
     return [i for i, n in enumerate(names) if n in DENSE_SOURCE_NAMES]
 
 
+def _dense_set_with_fallback(names: list[str]) -> tuple[list[int], bool, int]:
+    """密集集生产口径(R8 回退 + R9 封闭名单,rulings-2026-12-31-1433.md;
+    v4 / v6 两遍式共用,#2308 修复轮把 T18 口径带到 v6 写侧)。封闭名单
+    ∩ 源名单定密集集;位宽超 ``TUNING["max_dense"]`` 整体回退全稀疏
+    (全稀疏 = T09 已证逐地址等价路线,读侧零改动;位图加宽只经 TUNING
+    显式调,不自动加宽)。返回 ``(dense_idx, fallback, max_dense)``。"""
+    dense_idx = _dense_of(names)
+    fallback = False
+    max_dense = TUNING["max_dense"]
+    if len(dense_idx) > max_dense:
+        logger.warning(
+            "segtable: dense width %d exceeds max_dense %d; "
+            "falling back to all-sparse",
+            len(dense_idx), max_dense)
+        fallback = True
+        dense_idx = []
+    return dense_idx, fallback, max_dense
+
+
 def _fadvise_dontneed(epoch_dir: Path) -> None:
     """整源读完即弃页缓存(两遍顺序读的代价控制,§5.1)。data.mdb 缺失
     或 fadvise 不支持都不拦建表(证据已在读出的数组里)。"""
@@ -633,21 +652,7 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     if len(names) > 65536:
         raise ValueError(
             f"segtable: {len(names)} sources exceed u16 source ids (65536)")
-    dense_idx = _dense_of(names)
-    # 生产口径(R8, rulings-2026-12-31-1433.md 2026-12-31 裁):位宽上限
-    # 超了整体回退全稀疏——全稀疏是 T09 已证与格式 1 逐地址等价的路线,
-    # 读侧零改动(nb_dense = 0 时 enrich.u8 为空文件);位图加宽只经
-    # TUNING["max_dense"] 显式调,不自动加宽(位图常驻随段数 × 密集数
-    # 走,预算未证,任务书 task-T18.md §8)。
-    fallback = False
-    max_dense = TUNING["max_dense"]
-    if len(dense_idx) > max_dense:
-        logger.warning(
-            "segtable: dense width %d exceeds max_dense %d; "
-            "falling back to all-sparse",
-            len(dense_idx), max_dense)
-        fallback = True
-        dense_idx = []
+    dense_idx, fallback, max_dense = _dense_set_with_fallback(names)
     dense = len(dense_idx)
     nb_dense = (dense + 7) // 8
     out = Path(target)
@@ -899,7 +904,9 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     if len(names) > 65536:
         raise ValueError(
             f"segtable: {len(names)} sources exceed u16 source ids (65536)")
-    dense_idx = _dense_of(names)
+    # R8/R9 生产口径与 v4 同一助手(#2308 修复轮;回退时 nb_dense = 0,
+    # enrich.u8 空文件,dense-only 桶事件流自然全滤空)
+    dense_idx, fallback, max_dense = _dense_set_with_fallback(names)
     dense = len(dense_idx)
     nb_dense = (dense + 7) // 8
     out = Path(target)
@@ -1121,6 +1128,12 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
         "epochs": [s.epoch_label for s in specs],
         "dense_names": [names[i] for i in dense_idx],
         "sparse_names": [n for i, n in enumerate(names) if i not in dense_set],
+        # 密集分类规则如实落盘(R9 = 封闭名单制,与 v4 同键)
+        "dense_rule": "name-list",
+        **({"fallback": True,
+            "fallback_reason": (
+                f"dense width exceeds TUNING max_dense {max_dense}")}
+           if fallback else {}),
         "nseg": nseg,
         "nb_dense": nb_dense,
         "n_dense": dense,

@@ -349,3 +349,71 @@ def test_build_family_v6_dense_only_bucket_survives(tmp_path):
         assert t.members(int(ipaddress.ip_address("2001:db9::1"))) == []
     finally:
         t.close()
+
+
+# --------------------------------------- v6 写侧 R8/R9 密集口径(#2308 r1)----
+
+def _v6_dense_specs(root, dense=("dbip_city", "rir_org"),
+                    sparse=("bsrc",)):
+    """三源夹具:两个封闭名单内(密集)+ 一个名单外(稀疏),各一条 v6 记录。"""
+    specs = []
+    for name in dense + sparse:
+        d = root / f"{name}.lmdb.1"
+        d.mkdir(parents=True)
+        env = _make_env(d)
+        net = "8000::/1" if name in dense else "2001:db8::/32"
+        _put(env, *_v6_new_cidr(net))
+        env.close()
+        specs.append(st.SourceSpec(
+            name=name, epoch_dir=d, epoch_label="1",
+            disjoint=False, category=None, is_threat=False, is_private=False))
+    return specs
+
+
+def test_v6_dense_over_limit_falls_back_with_rule(tmp_path, monkeypatch):
+    """v6 写侧同走 R8/R9:密集位宽超 TUNING["max_dense"] → 整体回退全
+    稀疏,meta 写 dense_rule / fallback / fallback_reason;成员与区间
+    真值零差异(回退不丢成员)。先红:旧 v6 写侧既不回退也不写键。"""
+    monkeypatch.setitem(st.TUNING, "max_dense", 1)
+    root = tmp_path / "segdata"
+    root.mkdir()
+    specs = _v6_dense_specs(root)
+    meta = st.build_family("v6", root, sources=specs)
+    target = Path(meta.get("dir", root / "segtable.v6.1"))
+    if not target.exists():
+        target = sorted(root.glob("segtable.v6.*"))[-1]
+    assert meta["dense_rule"] == "name-list"
+    assert meta["fallback"] is True
+    assert meta["fallback_reason"].startswith("dense width exceeds")
+    assert meta["dense_names"] == []
+    assert meta["nb_dense"] == 0
+    assert (target / "enrich.u8").stat().st_size == 0
+    t = st.SegTable("v6", meta, target)
+    truth = [("dbip_city", int(ipaddress.ip_network("8000::/1").network_address),
+              int(ipaddress.ip_network("8000::/1").broadcast_address)),
+             ("rir_org", int(ipaddress.ip_network("8000::/1").network_address),
+              int(ipaddress.ip_network("8000::/1").broadcast_address)),
+             ("bsrc", int(ipaddress.ip_network("2001:db8::/32").network_address),
+              int(ipaddress.ip_network("2001:db8::/32").broadcast_address))]
+    probes = [int(ipaddress.ip_address(a)) for a in
+              ("::1", "8000::2", "7fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",
+               "2001:db8::1", "2001:db9::1")]
+    try:
+        for a in probes:
+            want = {n for n, s, e in truth if s <= a <= e}
+            assert set(t.members(a)) == want, hex(a)
+    finally:
+        t.close()
+
+
+def test_v6_dense_at_limit_does_not_fall_back(tmp_path, monkeypatch):
+    """边界钉子:len(dense_idx) == max_dense 不回退(>)不(≥);
+    meta 不写 fallback 键。"""
+    monkeypatch.setitem(st.TUNING, "max_dense", 2)
+    root = tmp_path / "segdata"
+    root.mkdir()
+    specs = _v6_dense_specs(root)
+    meta = st.build_family("v6", root, sources=specs)
+    assert "fallback" not in meta
+    assert meta["dense_names"] == ["dbip_city", "rir_org"]
+    assert meta["nb_dense"] == 1
