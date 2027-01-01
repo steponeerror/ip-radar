@@ -144,6 +144,7 @@ def _reset_segtable_state():
     with st._stale_lock:
         st._stale.clear()
         st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
+    st._long_deferred.clear()  # T21: 让路标记随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
 
@@ -263,6 +264,7 @@ def test_startup_reconcile_puts_lagging_source_in_set(seg_env):
     with st._stale_lock:
         st._stale.clear()
         st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
+    st._long_deferred.clear()  # T21: 让路标记随过期集一起复位
     calls = _query_spy(insts)
     _registry.lookup_with_input("5.6.7.8")
     with st._stale_lock:
