@@ -1996,6 +1996,14 @@ def ensure_stale_blooms(family: str, root: Path | None = None) -> dict:
             "bytes": stale_bloom_bytes(family)}
 
 
+def _bloom_says_absent(family: str, name: str, block: int) -> bool:
+    """布隆说该块不在(才可跳);记录缺失 / 读方已换环境(环境 is
+    判据,R12)→ False = 照直问。锁内调用,零额外 IO。"""
+    rec = _stale_blooms.get((family, name))
+    if rec is None:
+        return False
+    src, env, bloom = rec
+    return (_reader_env_of(src, family) is env and block not in bloom)
 
 # 按族降级状态(裁决 2):load 抛错退回全源直问,warning 每族每进程一次、
 # 恢复 info 一次;只读计数供运营轮与 bench 读(本票不进 /api/db-status)。
@@ -2150,10 +2158,16 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         logger.exception("segtable %s: members() raised for %s; bug", family, addr)
         _note_degrade(family, ValueError("members() on collect path"))
         return None
+    block = _block_of(int(addr), family)
     with _stale_lock:
         # r2 修:按 (族, 源名) 查集合;仍只做成员判断,零额外 IO。
-        return frozenset(n for n in view.names
-                         if n not in member and (family, n) not in _stale)
+        # T20:过期源先问布隆(_bloom_says_absent 锁内查,说「不在」
+        # 才并入可跳集;说「在」/记录失效照直问,宁少算)。
+        return frozenset(
+            n for n in view.names
+            if n not in member
+            and ((family, n) not in _stale
+                 or _bloom_says_absent(family, n, block)))
 
 
 def _get_valve():
