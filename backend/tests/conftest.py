@@ -533,35 +533,35 @@ def dns_default_singletons_hygiene():
 
 _BACKGROUND_STOP_WAIT_BASE_S = 10.0
 # 封顶:#2328——放大只解决「慢」,不掩盖「卡死」;封顶让真卡死仍然
-# 在有界时间内被杀并报错。
+# 在有界时间内报错(线程是 daemon,进程退出时被丢弃,不另杀)。
 _BACKGROUND_STOP_WAIT_CAP_S = 60.0
 
 
-def _background_stop_wait_s(*, base=None, cap=None, workers=None, cores=None):
-    """#2328:停线程等待预算,按 CPU 争抢比放大。
+def _background_stop_wait_s(*, base=None, cap=None, waiters=None):
+    """#2328:停线程等待预算,按登记表里带等待动作的条数放大。
 
-    依据:CI runner 2 核跑 4 个 xdist worker(2026-12-30 并行化),每个
-    线程平均拿不到半个核,join 的墙钟可比本地慢一倍以上——#2246 诊断与
-    #2244 同族两次 teardown 红(`update-manager-6` 没在 10 秒内停下)。
-    公式 = 基数 10 秒 × max(1, worker 数 ÷ 核数):本地单 worker(1/16)
-    不放大仍是 10 秒;CI 4/2 放大到 20 秒。worker 数取 xdist 注入的
-    PYTEST_XDIST_WORKER_COUNT,没在 xdist 下就是 1。
+    依据:diag-2244-teardown.md——总时限是整池预算,`stop_all_and_wait`
+    按「剩余墙钟 ÷ 还没等的条数」均分(均分规则本身不改,所有者
+    2026-12-25 裁决 Q18);测试留下一个 5 秒不可中断的等待动作在飞时,
+    update-manager 的 wait_idle 分到的份额不够,#2244/#2246 同族
+    teardown 红。新口径(主会话裁决 2027-01-02):总时限 = 10 秒 ×
+    调用那一刻登记表里带等待动作的条数,封顶 60 秒;与 worker 数、
+    核数无关——CI 用 `-n auto`,worker 数恒等于核数,按 worker 数
+    放大的公式在 CI 是空操作。每条等待者封顶前至少拿到 10 秒;
+    真卡死由封顶保证仍在有界时间内报错。
 
-    base / cap / workers / cores 是测试缝(#557 私名 patch 基线只许降):
-    缺省 None = 生产行为,守卫单测传小值免等真预算。"""
+    base / cap / waiters 是测试缝(#557 私名 patch 基线只许降):
+    缺省 None = 生产行为(条数现读 `ipdb._background.wait_count()`),
+    守卫单测传小值免等真预算。"""
     base = _BACKGROUND_STOP_WAIT_BASE_S if base is None else base
     cap = _BACKGROUND_STOP_WAIT_CAP_S if cap is None else cap
-    if workers is None:
-        try:
-            workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
-        except ValueError:
-            workers = 1
-    if cores is None:
-        cores = os.cpu_count() or 1
-    return min(cap, base * max(1.0, workers / cores))
+    if waiters is None:
+        from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+        waiters = _background.wait_count()
+    return min(cap, base * waiters)
 
 
-def _teardown_stop_background(before, *, base=None, cap=None):
+def _teardown_stop_background(*, base=None, cap=None):
     """停全部后台件并按预算等,回(没等完的名单, 实际等待预算)。
     拆出来是为了守卫单测可以直接喂一个永不停的假线程钉超时路径;
     base / cap 是测试缝,透传给 _background_stop_wait_s。"""
@@ -584,7 +584,7 @@ def background_threads_teardown():
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
     before = set(_background.names())
     yield
-    unfinished, wait_s = _teardown_stop_background(before)
+    unfinished, wait_s = _teardown_stop_background()
     for name in set(_background.names()) - before:
         _background.unregister(name)
     assert not unfinished, (

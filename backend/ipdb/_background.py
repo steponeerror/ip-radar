@@ -64,6 +64,14 @@ def names():
         return list(_entries)
 
 
+def wait_count():
+    """带等待动作的条数(只读快照)。测试收尾的总时限按它算(#2328:
+    每条等待者至少拿到 10 秒、封顶 60 秒,均分规则本身不改——所有者
+    2026-12-25 裁决 Q18)。"""
+    with _lock:
+        return sum(1 for _n, (_s, w) in _entries.items() if w is not None)
+
+
 def unique_name(kind):
     """代发序号:第一个实例叫本名,之后 ``kind-2``、``kind-3``……
     注销不回收序号(测试里同 kind 的实例会互相顶掉名字)。"""
