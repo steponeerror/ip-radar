@@ -6,8 +6,9 @@
 - 跳过必须等价于「问了也空」:被跳源的结果与关臂逐字节相同,命中源
   照旧各走一次 query_key(R11 甲:sources() 不替代 read_rows);
 - 哈希键全部源被跳时留档补调让 retention 块存活;部分跳(一跳一问)
-  两臂也逐字节相同(拼行统一推迟到循环后按源序,D3 免调待 H3 合入后
-  才接——在那之前被跳一律补调)。
+  两臂也逐字节相同(拼行统一推迟到循环后按源序;D3 免调保留:covered
+  且布隆说「不在」= 留档也没有,宽松口径见根目录 rulings-2026-12-31-
+  1502.md 第 3 条,归档窗口归 H5)。
 
 夹具照 tests/core/test_lookup_key.py 的 _KeySrc 写法;skip_sources 是
 _keytable 模块级公开名,monkeypatch 桩即可,不进私名基线。
@@ -149,7 +150,7 @@ def test_skip_respects_allowed_sources(tmp_path, monkeypatch):
     assert on == off
 
 
-# ── 哈希键留档补调(任务书 §4.4 测试 5;H3 未合,补调由本票写)────────
+# ── 哈希键留档补调(任务书 §4.4 测试 5;D3 免调保留,宽松口径)──────────
 
 
 @pytest.fixture()
@@ -184,7 +185,7 @@ def _hash_registry(tmp_path, rows=None):
 def test_hash_retention_block_survives_full_skip(
         tmp_path, monkeypatch, hash_env):
     """全部哈希源被跳:lookup_all 恰一次,retention 块在且与关臂逐字节
-    相同(免调待 H3 合入后接,现在被跳一律补调)。"""
+    相同(键表视图不在 → 免调不成立 → 补调)。"""
     monkeypatch.setenv(ENV_VAR, "1")
     monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv", "h2.csv"})   # 桩回数据文件名(T25 契约)
     on_reg, h1, h2 = _hash_registry(tmp_path)
