@@ -64,18 +64,24 @@ def test_ensure_fresh_reconciles_keytable(monkeypatch):
     指纹锚更新之前(锚仍是旧值;变异「对账挪到更新锚之后」在此红,
     任务书 §4.4 测试 3 + 变异自查 ①)。"""
     monkeypatch.setenv("IP_RADAR_KEYTABLE", "1")
-    anchor_saved = bp._POOL_EPOCH_FP
     calls = []
-    monkeypatch.setattr(bp, "_POOL_EPOCH_FP", None)   # 强制进变化分支
 
     def _recon():
         calls.append(bp._POOL_EPOCH_FP)   # 调用时锚应仍为旧值(None)
 
     monkeypatch.setattr(kt, "reconcile_all_sources", _recon)
+    # 强制进变化分支:锚直赋(try/finally 还原,不走 monkeypatch——私名
+    # patch 基线只许降不许升 #557;同款手法见 test_segtable_lookup 的
+    # test_batch_pool_worker_reconcile_on_fingerprint_change)
+    anchor_saved = bp._POOL_EPOCH_FP
+    fp_cache_saved = bp._fp_cache["entry"]
+    bp._POOL_EPOCH_FP = None
+    bp._fp_cache["entry"] = None
     try:
         bp._ensure_fresh_registry()
     finally:
         bp._POOL_EPOCH_FP = anchor_saved
+        bp._fp_cache["entry"] = fp_cache_saved
     assert calls == [None]
 
 
