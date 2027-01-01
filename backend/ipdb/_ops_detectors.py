@@ -72,8 +72,11 @@ DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # cause_group 闭集词表(冻结于 T2,票 #154):真源 = spec #152 §2 的两类
 # 确定性探测器——下载失败/内容超龄;_ops_items 存储层只保证非空不校验
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
-CAUSE_GROUPS = ("download_failure", "staleness", "redundancy")
-CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY = CAUSE_GROUPS
+CAUSE_GROUPS = ("download_failure", "staleness", "redundancy", "capacity")
+CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY, CAUSE_CAPACITY = CAUSE_GROUPS
+# capacity(#2221 T35,所有者裁 R18):盘账本探测器专用——数据目录对 60 GB
+# 线的占用;不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局);
+# 待所有者裁(R18),裁定前不许别处复用;裁定不同只改这一处常量。
 # redundancy(#2176,父票 #2150 乙2):独占率准入探针产条专用——
 # 不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(所有者裁:redundancy
 # 不进自动关,条目只能人裁关),探测与产条见 _admission_probe。
@@ -387,3 +390,90 @@ def run_retire_line_detector(sources, now=None) -> None:
             _ops_notify.item_created(res, {
                 "dedup_key": {"source": name, "probe_class": "retire_line",
                               "error_signature": sig}})
+
+
+# 盘账本探测器接缝常量(#2221 T35;设计 scale-1000 §8 的 60 GB 线):
+# 伪源名照 ops 轮次伪源先例(source 要过 _ops_items._SOURCE_RE);
+# 0.8 是提前量线(48 GiB),所有者要改只动 DISK_WARN_RATIO 一处。
+DISK_PROBE_SOURCE = "disk_ledger"
+DISK_PROBE_CLASS = "disk_usage"
+DISK_WARN_RATIO = 0.8    # 占用 / 60 GB 线 ≥ 0.8 开 medium
+DISK_OVER_RATIO = 1.0    # ≥ 1.0 开 high
+
+
+def run_disk_detector(now=None, *, ledger_fn=None, limit_bytes=None):
+    """盘账本探测器(设计 §8,只报):数据目录已分配字节 / 60 GB 线
+    ≥ DISK_WARN_RATIO 开 medium 条目,≥ DISK_OVER_RATIO 开 high 条目;
+    线下 = 无证据不发声(回 None)。只读 + 开条目,永不自动删(测量建言,
+    人裁终局)。ledger_fn 是测试缝(缺省 _disk_ledger.ledger);limit_bytes
+    缺省走账本自己的 60 GB。幂等由条目库保证:同因在飞不双开。
+    返回 create_item 的结果;没开条目回 None。
+
+    与 _alerts.check_disk_free 的分工:那条量「数据目录所在盘」可用占比、
+    走 webhook(每集 24h 至多一条),本条量「数据目录离自己的 60 GB 预算
+    线多远、哪一类占的」、走待办条目,两条线互不重叠,并存不改。
+    探测器自己不包 try:抛了由 _scheduler.scan() 的 on_scan 包底(与另两个
+    探测器同一个主人)。条目证据带 ledger_seconds(本次量取墙钟):生产数据
+    在机械盘上,冷 inode 的 stat 可能慢,上线后第一次读数补数;大了再议挪
+    后台线程(候选,不在本票)。
+    """
+    from . import _disk_ledger
+    from . import _ops_notify
+    fn = ledger_fn if ledger_fn is not None else _disk_ledger.ledger
+    t0 = time.perf_counter()
+    reading = fn(limit_bytes=limit_bytes) if limit_bytes is not None else fn()
+    ledger_seconds = round(time.perf_counter() - t0, 3)
+    ratio = reading["ratio"]
+    if ratio < DISK_WARN_RATIO:
+        return None
+    over = ratio >= DISK_OVER_RATIO
+    sig = "data_over_limit" if over else "data_gt_80pct"
+    data_bytes = reading["bytes"]
+    headroom = reading["headroom_bytes"]
+    cats = reading["categories"]
+    top3 = sorted(
+        ((c, v["bytes"]) for c, v in cats.items() if v["bytes"] > 0),
+        key=lambda x: (-x[1], x[0]))[:3]
+    gib = lambda n: n / (1 << 30)  # noqa: E731  1 GiB = 1 << 30,写进 impact 保留 1 位
+    top_cat, top_bytes = top3[0] if top3 else ("(空)", 0)
+    residue = reading["residue"]
+    res = _ops_items.create_item(
+        source=DISK_PROBE_SOURCE,
+        probe_class=DISK_PROBE_CLASS,
+        error_signature=sig,
+        action="review_disk_ledger",
+        args={"ratio": round(ratio, 3), "headroom_bytes": headroom},
+        evidence={
+            "data_bytes": data_bytes,
+            "limit_bytes": reading["limit_bytes"],
+            "ratio": ratio,
+            "headroom_bytes": headroom,
+            "categories": cats,
+            "residue": {"entries": residue["entries"],
+                        "bytes": residue["bytes"], "top": residue["top"]},
+            "fs_total_bytes": reading["fs_total_bytes"],
+            "fs_used_bytes": reading["fs_used_bytes"],
+            "fs_free_bytes": reading["fs_free_bytes"],
+            "ledger_seconds": ledger_seconds,
+            "observed_at": _utc_now_iso(),
+        },
+        impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,离 60 GB 线"
+               f" {headroom / (1 << 30):.1f} GiB;最大类别 {top_cat}"
+               f"({gib(top_bytes):.1f} GiB)",
+        rollback="探测器只读,无状态变更;清理由人按条目执行",
+        severity="high" if over else "medium",
+        cause_group=CAUSE_CAPACITY,
+        summary=(
+            f"# 待审:数据目录占用 {ratio:.0%} of 60 GB 线\n\n"
+            + "".join(f"- {c}:{gib(b):.1f} GiB\n" for c, b in top3)
+            + f"临时残留 {residue['entries']} 项({gib(residue['bytes']):.1f} GiB)。"
+            "清理顺序见设计 §8:① 临时残留与孤儿目录(段表清扫器 / 既有清扫器)"
+            "② 超龄旧纪元(cleanup_stale)③ 镜像副本先出清单(T36);"
+            "机器不自动删。\n"
+        ),
+    )
+    _ops_notify.item_created(res, {
+        "dedup_key": {"source": DISK_PROBE_SOURCE,
+                      "probe_class": DISK_PROBE_CLASS,
+                      "error_signature": sig}})
+    return res
