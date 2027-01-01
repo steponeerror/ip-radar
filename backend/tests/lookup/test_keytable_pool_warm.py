@@ -132,6 +132,18 @@ def test_keytable_files(monkeypatch, tmp_path, caplog):
     assert all(p.parent == other / "keytable.keys.5" for p in files)
 
 
+def test_current_epoch_reads_dirvar_root(monkeypatch, tmp_path):
+    """current_epoch() 走 _resolve_root:DIR_VAR 指表时读该根的 ptr
+    (review-T28-r2 P2——写死缺省数据目录的变异在此红)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    _stage_keytable(tmp_path, 3, _KEYTABLE_FILES)
+    assert kt.current_epoch() == 3
+    other = tmp_path / "kt-other"
+    _stage_keytable(other, 5, _KEYTABLE_FILES)
+    monkeypatch.setenv(kt.DIR_VAR, str(other))
+    assert kt.current_epoch() == 5
+
+
 # ---------------------------------------------------------------- 收尾 ----
 
 
