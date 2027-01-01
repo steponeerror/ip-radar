@@ -895,17 +895,28 @@ def test_env_for_product_installs_keytable_real_functions(tmp_path,
     assert _keytable.keytable_enabled() is False
 
 
+@pytest.mark.parametrize("bad_status", [
+    pytest.param({"epoch": None, "retention_covered": True,
+                 "degraded": False}, id="epoch-none"),
+    pytest.param({"epoch": 2, "retention_covered": False,
+                 "degraded": False}, id="retention-not-covered"),
+    pytest.param({"epoch": 2, "retention_covered": True,
+                 "degraded": True}, id="degraded"),
+    pytest.param({"epoch": None, "retention_covered": False,
+                 "degraded": True}, id="all-bad"),
+])
 def test_hashret_equiv_new_arm_table_not_installed_exit_2(tmp_path,
                                                           monkeypatch,
-                                                          capsys):
-    """钉子(#2312,review-2313-r1 P1-1):新臂装不上表(epoch=None /
-    degraded=True 的 status 形态 = 表根不可达或装表失败)守卫必须退 2,
+                                                          capsys,
+                                                          bad_status):
+    """钉子(#2312,review-2313-r1 P1-1 / r2 P2-a):新臂装不上表的
+    status 形态逐项单独钉(析取守卫的每一项各坏一根,防止删单项仍绿):
+    epoch=None = 表根认不出纪元、retention_covered=False = 覆盖期不足、
+    degraded=True = ptr+meta 都好但视图装表失败;四例守卫都必须退 2,
     stderr 点名「新臂键表状态不对」——不出 diff=0 假等价、不静默。"""
     keys = [_canon_of(i) for i in range(1, 4)]
     rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical",
-                       status_by_role={"new": {"epoch": None,
-                                               "retention_covered": None,
-                                               "degraded": True}}),
+                       status_by_role={"new": bad_status}),
                        _hash_rows(keys))
     assert rc == 2
     assert "新臂键表状态不对" in capsys.readouterr().err
