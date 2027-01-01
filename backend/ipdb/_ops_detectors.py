@@ -401,6 +401,10 @@ DISK_PROBE_SOURCE = "disk_ledger"
 DISK_PROBE_CLASS = "disk_usage"
 DISK_WARN_RATIO = 0.8    # 占用 / 60 GB 线 ≥ 0.8 开 medium
 DISK_OVER_RATIO = 1.0    # ≥ 1.0 开 high
+# error_signature(字面 "data_gt_80pct" / "data_over_limit")刻意不按
+# DISK_WARN_RATIO 派生(PR #2321 二审 OCR-2321-1):阈值进签名会换
+# dedup_key,而 capacity 不进自动关——改一次阈值旧在飞条目永远关不掉、
+# 还另开新条目。签名定死两字面,阈值独立调。
 
 
 def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
@@ -432,14 +436,19 @@ def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
     t0 = time.perf_counter()
     reading = fn(limit_bytes=limit_bytes) if limit_bytes is not None else fn()
     ledger_seconds = round(time.perf_counter() - t0, 3)
-    complete = reading.get("complete", True)
-    n_gap = len(reading.get("unmeasured") or [])
+    gaps = reading.get("unmeasured") or []
+    n_gap = len(gaps)
+    # complete 与 n_gap 同真源(PR #2321 二审 P3):缺省从 unmeasured 推,
+    # 防「complete=false 而缺口 0 项」的两真源漂移。
+    complete = reading.get("complete", not gaps)
     ratio = reading["ratio"]
     if ratio < DISK_WARN_RATIO:
         if not complete:
             # 原语 2「无证据 ≠ 清白」:线下且量不全不静默,warning 留痕。
-            logger.warning("盘账本量不全,余量未知(complete=false,缺口 %d 项),"
-                           "本轮不开条目", n_gap)
+            # 路径带前 3 条(PR #2321 二审 P3):人要看是哪条量不到,
+            # 不必重跑 T34;全量在 reading.unmeasured,不在此复制。
+            logger.warning("盘账本量不全,余量未知(complete=false,缺口 %d 项:%s),"
+                           "本轮不开条目", n_gap, ", ".join(map(str, gaps[:3])))
         return None
     over = ratio >= DISK_OVER_RATIO
     sig = "data_over_limit" if over else "data_gt_80pct"
@@ -473,11 +482,14 @@ def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
             "observed_at": _utc_now_iso(),
             "complete": complete,
             "unmeasured_count": n_gap,
+            # 前 5 条路径(照 residue.top 口径;证据不灭失,人可直读哪条缺口)
+            "unmeasured_top": [str(p) for p in gaps[:5]],
         },
         impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,"
                + (f"已超 60 GB 线 {gib(-headroom):.1f} GiB" if over
                   else f"离 60 GB 线 {gib(headroom):.1f} GiB")
-               + f";最大类别 {top_cat}({gib(top_bytes):.1f} GiB)",
+               + f";最大类别 {top_cat}({gib(top_bytes):.1f} GiB)"
+               + (f"(账本有缺口 {n_gap} 项,下界)" if not complete else ""),
         rollback="探测器只读,无状态变更;清理由人按条目执行",
         severity="high" if over else "medium",
         cause_group=CAUSE_CAPACITY,

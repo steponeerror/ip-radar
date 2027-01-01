@@ -254,6 +254,11 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
             const rt = itemCreatedTime(it.id, it.modified, now);
             const source = typeof it.args?.source === "string" ? it.args.source : "—";
             const digested = it.action === "digest_ignore";
+            // 盘账本条目(PR #2321 二审 P2):伪源 disk_ledger 没有可停用
+            // 的源,decide disable 后端 422——两键与后果行同 digested 口径
+            // 隐藏,文案零新增(推送文案已指路运营页类别表)。
+            const noDecisionButtons =
+                (it.dedup_key as { probe_class?: string }).probe_class === "disk_usage";
             return (
               <li key={it.id} className="px-4 py-2.5 text-xs">
                 {/* 标题直述 + impact 原文(title 留底)。评审⑤:#740 规范「问句式待办」
@@ -268,7 +273,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                   <span className="mx-2">·</span>
                   {it.action}
                 </p>
-                {!digested && (
+                {!digested && !noDecisionButtons && (
                   <>
                     {/* 两键并排(设计稿 §10 视觉门);后果随键,贴键写清这一步提交什么;
                         观察档位下拉随 watch 键(1–90 后端本就支持,#1218 痛点4) */}

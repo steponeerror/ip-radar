@@ -193,6 +193,22 @@ def test_render_event_disk_usage_plain_text_buttonless_card(ops_env):
     assert "60 GB 线" in json.dumps(card, ensure_ascii=False)
 
 
+def test_render_event_disk_usage_over_limit_not_warn_word(ops_env):
+    """PR #2321 二审 P2(= OCR-2321-2):data_over_limit 档不再低报成
+    「到预警档」,写「已超 60 GB 线」。"""
+    _ops_items.create_item(
+        source="disk_ledger", probe_class="disk_usage",
+        error_signature="data_over_limit", action="review_disk_ledger",
+        args={"ratio": 1.2, "headroom_bytes": -100},
+        evidence={"observed_at": "2027-01-01T00:00:00Z"},
+        impact="i", rollback="r", severity="high",
+        cause_group="capacity", summary="s\n")
+    msg = _ops_notify._render_event(
+        "disk_ledger|disk_usage|data_over_limit", "event", None)
+    assert "已超 60 GB 线" in msg["body"]
+    assert "预警档" not in msg["body"]
+
+
 def test_render_event_copy_forks_on_card_leg(ops_env):
     """#1604 ③:「 或 Lark 卡片上裁」只在飞书应用凭据齐时说;没配时
     文本只指运营页(文本里承诺一张发不出的卡,design §2.5)。"""

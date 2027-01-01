@@ -166,10 +166,10 @@ def test_unreadable_db_skips_quietly(mod, ops_env, monkeypatch):
 
 # ══ 接线:scheduler 扫描并排调两个探测器(#2157) ═══════════════════════
 
-def test_on_scan_calls_both_detectors(monkeypatch):
-    """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表各调
+def test_on_scan_calls_all_three_detectors(monkeypatch):
+    """_ensure_refresh_scheduler 装出的 on_scan 对同一份源列表调
     run_staleness_detector、run_retire_line_detector 与 run_disk_detector
-    各一次。"""
+    各一次(改名 r2 评审 P3:三探测器,旧名 both 已过期)。"""
     import startup
 
     saved_sched = startup._refresh_scheduler

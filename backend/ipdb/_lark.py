@@ -226,7 +226,8 @@ def send_webhook_card(url: str, card: dict) -> str | None:
 # 问句式待办 + 后果随键)──────────────────────────────────────────────
 
 def decide_card(item: dict) -> dict:
-    """条目 → 待裁卡片(两键:value={item, decision})。item = 条目
+    """条目 → 待裁卡片(通用两键:value={item, decision};disk_usage 条目
+    例外只陈述不带键,见分支)。item = 条目
     frontmatter(dedup_key/impact/id);正文 = 后果随键一句(停用/观察各自
     写清会提交什么)。"""
     dk = item.get("dedup_key") or {}
