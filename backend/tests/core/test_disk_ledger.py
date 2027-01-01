@@ -24,10 +24,13 @@ def _expected_totals(root):
     """独立用 os.scandir + os.lstat 算期望值,不抄实现的数字。
 
     口径同实现:字节 = st_blocks × 512 按 (st_dev, st_ino) 去重,目录 inode
-    也计入,符号链接只计一项。返回 (bytes, entries, hardlinked_inodes)。
+    也计入;符号链接与特殊文件只计一项、不计字节(链接自身的块数随文件
+    系统变,期望值不假设它)。硬链接按路径出现次数计(与实现同款),不用
+    st_nlink(那会把目录的天然 nlink 和账外链接也算进来)。返回
+    (bytes, entries, hardlinked_inodes)。
     """
     seen = set()
-    multi = {}
+    path_counts = {}
     total = 0
     entries = 0
     stack = [root]
@@ -36,15 +39,17 @@ def _expected_totals(root):
         for e in os.scandir(d):
             st = e.stat(follow_symlinks=False)
             entries += 1
+            regular_or_dir = statmod.S_ISREG(st.st_mode) or statmod.S_ISDIR(st.st_mode)
+            if statmod.S_ISLNK(st.st_mode) or not regular_or_dir:
+                continue
             key = (st.st_dev, st.st_ino)
+            path_counts[key] = path_counts.get(key, 0) + 1
             if key not in seen:
                 seen.add(key)
                 total += st.st_blocks * 512
             if statmod.S_ISDIR(st.st_mode):
                 stack.append(e.path)
-            elif st.st_nlink > 1:
-                multi[key] = multi.get(key, 0) + 1
-    return total, entries, sum(1 for n in multi.values() if n > 1)
+    return total, entries, sum(1 for n in path_counts.values() if n > 1)
 
 
 def test_classify_table():
@@ -171,8 +176,73 @@ def test_symlink_not_followed(tmp_path, tmp_path_factory):
     assert m["entries"] == want_entries >= 1  # 链接本身算一项
 
 
+def test_symlink_bytes_not_counted(tmp_path):
+    # 钉子:加一个符号链接,字节不变、项数加一——不假设链接自身占几块
+    # (ext4 长目标链接占一块,tmpfs 占 0,期望值都不能写死)
+    (tmp_path / "f.bin").write_bytes(b"F" * 100)
+    before = measure_dir(tmp_path)
+    os.symlink(tmp_path / "f.bin", tmp_path / "link.bin")
+    after = measure_dir(tmp_path)
+    assert after["bytes"] == before["bytes"]
+    assert after["entries"] == before["entries"] + 1
+
+
+def test_unmeasured_reported_and_exit_nonzero(tmp_path, capsys, monkeypatch):
+    # 量不到的路径不许静默吞:unmeasured 带路径与错误原文,main 退 2
+    # (退码对齐 _disk_tier 的 2 = 量失败约定)
+    sub = tmp_path / "sub.lmdb.1"
+    sub.mkdir()
+    (sub / "data.mdb").write_bytes(b"d")
+    (tmp_path / "ok.bin").write_bytes(b"o")
+    real_scandir = os.scandir
+
+    def fake_scandir(path):
+        if str(path) == str(sub):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", fake_scandir)
+    m = measure_dir(tmp_path)
+    assert len(m["unmeasured"]) == 1
+    assert m["unmeasured"][0]["path"] == "sub.lmdb.1"
+    assert "Permission denied" in m["unmeasured"][0]["error"]
+    assert main(["--json", "--data-dir", str(tmp_path)]) == 2
+    out = json.loads(capsys.readouterr().out)
+    assert out["complete"] is False  # complete 在 ledger / main 的 JSON 上
+    assert out["unmeasured"][0]["path"] == "sub.lmdb.1"
+    monkeypatch.setattr(os, "scandir", real_scandir)
+    assert main(["--data-dir", str(tmp_path)]) == 0
+    human = capsys.readouterr().out
+    assert "unmeasured" not in human
+
+
+def test_unmeasured_listed_in_human_output(tmp_path, capsys, monkeypatch):
+    # 人读输出末尾要列出量不到的路径(有缺口时退 2 已由上一条钉死)
+    sub = tmp_path / "sub.lmdb.1"
+    sub.mkdir()
+    real_scandir = os.scandir
+
+    def fake_scandir(path):
+        if str(path) == str(sub):
+            raise PermissionError(13, "Permission denied", str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", fake_scandir)
+    assert main(["--data-dir", str(tmp_path)]) == 2
+    human = capsys.readouterr().out
+    assert "sub.lmdb.1" in human
+    assert "Permission denied" in human
+
+
+def test_limit_gib_must_be_positive(tmp_path):
+    # --limit-gib 0 / 负数在 argparse 校验拦下,退 2 不带 traceback(#623 同款)
+    assert main(["--data-dir", str(tmp_path), "--limit-gib", "0"]) == 2
+    assert main(["--data-dir", str(tmp_path), "--limit-gib", "-1"]) == 2
+
+
 def test_ledger_headroom_and_fs(tmp_path):
     (tmp_path / "a.bin").write_bytes(b"a" * 10)
+    (tmp_path / "b.bin").write_bytes(b"b" * 10)  # 不依赖 conftest 夹具目录凑块数
     r = ledger(tmp_path, limit_bytes=4096)
     assert r["bytes"] > 0
     assert r["ratio"] == r["bytes"] / 4096
@@ -200,6 +270,11 @@ def test_main_json_and_missing_dir(tmp_path, capsys):
 def test_read_only(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "a.bin").write_bytes(b"a")
-    before = set(tmp_path.rglob("*"))
+
+    def snapshot():
+        return {(str(p), p.stat().st_size, p.stat().st_mtime_ns)
+                for p in tmp_path.rglob("*")}
+
+    before = snapshot()
     ledger(tmp_path)
-    assert set(tmp_path.rglob("*")) == before
+    assert snapshot() == before

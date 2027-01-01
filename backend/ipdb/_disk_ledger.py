@@ -10,7 +10,9 @@ LMDB 稀疏文件的名义大小会虚高,不用 st_size),按 `(st_dev, st_ino)`
 (硬链接只算一次),不跟符号链接(dev_scratch 头注记的 du 三坑之一:清单外
 符号链接握住的字节看不见,这里同样不计——目标不在数据卷的账上)。
 
-只读:不删、不改名、不调任何清扫器、不 import _registry、不打开 LMDB。
+只读:不删、不改名、不调任何清扫器、不直接 import _registry、不建 Registry、
+不打开 LMDB。量不到的路径(scandir / stat 的 OSError)不静默:记进
+unmeasured(相对路径 + 错误原文),有缺口时 complete=false、main 退 2。
 """
 
 from __future__ import annotations
@@ -98,21 +100,26 @@ def measure_dir(root: Path) -> dict:
     residue_bytes = 0
     residue_entries = 0
     residue_top: list[tuple[int, str]] = []
+    unmeasured: list[dict[str, str]] = []
 
     stack: list[tuple[Path, str]] = [(root, "")]
     while stack:
         d, prefix = stack.pop()
         try:
             it = os.scandir(d)
-        except OSError:
+        except OSError as e:
+            # 量不到就不许报成功(原例 dev_scratch.measure 的 errors 清单;
+            # 生产里 rmtree 旧纪元 / 目录换名都会在这里触发 FileNotFoundError)
+            unmeasured.append({"path": prefix.rstrip("/") or ".", "error": str(e)})
             continue
         with it:
             for entry in it:
+                rel = prefix + entry.name
                 try:
                     st = entry.stat(follow_symlinks=False)
-                except OSError:
+                except OSError as e:
+                    unmeasured.append({"path": rel, "error": str(e)})
                     continue
-                rel = prefix + entry.name
                 total_entries += 1
                 top_name = rel.split("/", 1)[0]
                 cat = categories[classify(top_name)]
@@ -146,6 +153,7 @@ def measure_dir(root: Path) -> dict:
             "entries": residue_entries,
             "top": [{"path": rel, "bytes": nb} for nb, rel in residue_top[:_RESIDUE_TOP_MAX]],
         },
+        "unmeasured": unmeasured,
     }
 
 
@@ -161,6 +169,7 @@ def ledger(root: Path | None = None, *, limit_bytes: int = DATA_LIMIT_BYTES) -> 
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "limit_bytes": limit_bytes,
         **m,
+        "complete": not m["unmeasured"],
         "ratio": m["bytes"] / limit_bytes,
         "headroom_bytes": limit_bytes - m["bytes"],
         "fs_total_bytes": fs.total,
@@ -184,18 +193,23 @@ def _print_human(r: dict) -> None:
     res = r["residue"]
     if res["entries"] == 0:
         print("residue: none")
-        return
-    print(f"residue: {res['entries']} 项 {res['bytes']} 字节")
-    for t in res["top"]:
-        print(f"  {t['path']}  {t['bytes']}")
+    else:
+        print(f"residue: {res['entries']} 项 {res['bytes']} 字节")
+        for t in res["top"]:
+            print(f"  {t['path']}  {t['bytes']}")
+    if r["unmeasured"]:
+        print(f"unmeasured: {len(r['unmeasured'])} 项(量不到,账本有缺口)")
+        for u in r["unmeasured"]:
+            print(f"  {u['path']}  {u['error']}")
 
 
 def main(argv: list[str] | None = None) -> int:
-    """退出码:0 = 量成功;2 = 数据目录不存在(与 _disk_tier 同约定)。"""
+    """退出码:0 = 量完整;2 = 数据目录不存在或量不到部分路径(与 _disk_tier
+    的 2 = 量失败约定对齐);argparse 用法错也退 2。"""
     ap = argparse.ArgumentParser(
         description="数据目录盘账本(只量):按类别统计已分配字节,"
                     "列临时残留,对 60 GB 线报余量;不删不改",
-        epilog="退出码:0 = 量成功;2 = 数据目录不存在")
+        epilog="退出码:0 = 量完整;2 = 数据目录不存在 / 量不到部分路径")
     ap.add_argument("--json", action="store_true", help="输出 JSON(ledger() 的字典)")
     ap.add_argument("--data-dir", type=str, default=None,
                     help="数据目录(缺省 _paths.data_dir())")
@@ -203,8 +217,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="上限线的 GiB 数(缺省 60,设计 §8 Q10)")
     try:
         args = ap.parse_args(argv)
+        if args.limit_gib < 1:
+            ap.error("--limit-gib 必须 ≥ 1")
     except SystemExit as e:
         # argparse 的 --help / error 本就退 0 / 2;原样返回,保持 main 恒返 int
+        # (#623 同款:--limit-gib 0 原会走到 ratio 除零 traceback 退 1)
         return e.code if isinstance(e.code, int) else 0
     try:
         r = ledger(args.data_dir, limit_bytes=args.limit_gib << 30)
@@ -215,7 +232,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(r, ensure_ascii=False))
     else:
         _print_human(r)
-    return 0
+    # 有量不到的路径 = 账本带缺口,不许报成功(0 只留给量完整)
+    return 2 if r["unmeasured"] else 0
 
 
 if __name__ == "__main__":
