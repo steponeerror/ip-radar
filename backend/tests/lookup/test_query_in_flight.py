@@ -118,17 +118,32 @@ def test_exception_path_decrements(kind, monkeypatch):
 
 
 def test_two_threads_see_two():
+    # 超时:哪个线程在到栏前抛错,另一条不至于永久等栏(回归时报红不挂死)。
     src = _IpSource()
-    src.barrier = threading.Barrier(2)
-    src.hold = threading.Barrier(2)
+    src.barrier = threading.Barrier(2, timeout=5)
+    src.hold = threading.Barrier(2, timeout=5)
     registry = Registry(sources=[src])
     threads = [threading.Thread(target=registry.lookup, args=("1.2.3.4",))
                for _ in range(2)]
     for t in threads:
         t.start()
     for t in threads:
-        t.join()
+        t.join(10)
+        assert not t.is_alive()
     assert sorted(src.seen) == [2, 2]
+    assert regmod.queries_in_flight() == 0
+
+
+def test_reserved_early_exit_counts(monkeypatch):
+    """早退(保留地址)也数:入口整段包裹,短路线读数 1、出口归零(评审 P2)。"""
+    seen = []
+    monkeypatch.setattr(
+        regmod, "is_reserved_addr",
+        lambda addr: seen.append(regmod.queries_in_flight()) or True)
+    registry = Registry(sources=[_IpSource()])
+    res, inp, groups = registry.lookup_with_input("1.2.3.4")
+    assert inp is None            # 确实走的短路线
+    assert seen == [1]
     assert regmod.queries_in_flight() == 0
 
 

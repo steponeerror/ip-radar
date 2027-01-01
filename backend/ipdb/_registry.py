@@ -66,8 +66,9 @@ _retention_unavailable_warned: set[str] = set()
 # 查询在飞计数(#2221 T30,design-scale-1000 §7 第 3 条):模块级整数 +
 # 锁,两个查询入口(lookup_with_input / lookup_key_with_input)整段
 # try/finally 加一减一,给保温轮(T31)逐文件让路当读数。放模块级不放
-# Registry 实例:保温轮拿到的是模块,不是实例;批池 worker 是 fork 出来
-# 的进程,不在本进程计数内(任务书 §8 口径 2)。
+# Registry 实例:保温轮拿到的是模块,不是实例;批池 worker 是 spawn 子进程
+# (_batch_pool 用 multiprocessing.get_context("spawn")),不在本进程计数内
+# (任务书 §8 口径 2)。
 _in_flight_lock = threading.Lock()
 _in_flight = 0
 
