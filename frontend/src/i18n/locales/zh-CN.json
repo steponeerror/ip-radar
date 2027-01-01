@@ -1052,5 +1052,8 @@
   "export.keyType.url": "网址",
   "export.keyType.hash": "哈希",
   "export.keysDupNote": "同一键在多个源里都有会出多行。",
-  "export.keysPickSource": "至少勾选一个源"
+  "export.keysPickSource": "至少勾选一个源",
+  "ops.pending.ignore": "关",
+  "ops.pending.consequence.ignore": "关 = 关单并记一条判例，不再提醒",
+  "ops.pending.done.ignore": "已关闭容量条目（判例留痕，可翻案）"
 }
