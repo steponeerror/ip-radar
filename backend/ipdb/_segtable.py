@@ -46,8 +46,22 @@ from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
+from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入第 2 遍失败
+
 # 环境开关名(设计 §7):值 = "1" 才启用;代码缺省关(compose 生效行缺省开,#2221 T24)。
 ENV_VAR = "IP_RADAR_SEGTABLE"
+
+# 写侧建表开关(review-T16-writer-r1 P1-2,主会话裁):值 = "1" 才允许
+# schedule_upgrade_rebuild / on_task_terminal 排建表,缺省关。它只控制
+# 「排建表」;终态钩子的 mark_source_stale 在建表门之前,不受它控制
+# (r2 修 review-T16-writer-r2 P0:过期集是读侧守卫裁决 1a)。读侧不受
+# 影响(表不存在 = 开关关,T24 R3 口径);但已有格式 1 表的部署开关关
+# 后表不再随源刷新重建,跳过收益随源刷新衰减到零(结果仍对:刷新过的
+# 源进过期集直问)。缺省关的理由:开发机(与 T19 build 并行)建一次
+# v4 实测 1086 s,占 _build_family_now 的 max_wait_s = 1800 s 的 60%;
+# 生产(2 核 / 机械盘)时长未量,可能越线——上线前先拿限核读数再由
+# 所有者裁开。
+BUILD_ENV_VAR = "IP_RADAR_SEGTABLE_BUILD"
 
 _FAMILIES = ("v4", "v6")
 
@@ -58,10 +72,46 @@ FORMAT = 2
 # 页宽,缺键兑底只为旧 meta 不炸)。
 _SPARSE_EVERY_DEFAULT = 1024
 
+# 密集源封闭名单(#2221 设计稿 §3.1,R1 裁「≤ 10 个」):进 enrich.u8
+# 位图的源名白名单,名单外全走稀疏成员表。不认「同名前缀副本」(生产
+# 源名单没有 __ 后缀副本);扩名单要过「同数据重跑比对」(哲学 6),
+# 阈值与回退归 T18。
+DENSE_SOURCE_NAMES = (
+    "dbip_city",
+    "geolite_city",
+    "ipinfo_lite",
+    "sapics_origin_asn",
+    "rir_delegated",
+    "rir_org",
+    "rir_abuse",
+    "sapics_user_country",
+)
+
+# 桶位宽兑底:2^8 = 256 桶。位数与跨桶裁边在 _write_buckets /
+# _build_format2 两侧必须一致,meta 落盘 bucket_bits 防读侧误配。
+BUCKET_BITS_DEFAULT = 8
+
+# 格式 2 数据文件(content_digest 与逐文件 fsync 的名单;meta.json 不在
+# 名单——摘要排除自身,断电口径「数据 fsync → meta → ptr 最后」)
+_FORMAT2_FILES = (
+    "starts.u32",
+    "sparse.idx",
+    "enrich.u8",
+    "members.u16",
+    "tseg.u32",
+    "toff.u32",
+    "sbloom.bin",
+)
+
 
 def segtable_enabled() -> bool:
     """开关是否打开(缺省关)。"""
     return os.environ.get(ENV_VAR) == "1"
+
+
+def segtable_build_enabled() -> bool:
+    """写侧建表开关是否打开(缺省关;口径见 BUILD_ENV_VAR)。"""
+    return os.environ.get(BUILD_ENV_VAR) == "1"
 
 
 def table_base(family: str, root: Path) -> Path:
@@ -179,25 +229,469 @@ def _read_records(epoch_dir: Path, width: int) -> tuple:
     return st_hi, st_lo, en_hi, en_lo, bad
 
 
-def _merge_v4_starts(st_arrays, en_arrays, np):
-    """全部起点 ∪ (终点+1,回绕成 0 的丢弃) → 排序去重 → 段起点 u32 数组。"""
-    n = sum(len(a) for a in st_arrays)
-    en1 = np.empty(sum(len(a) for a in en_arrays), dtype=np.uint32)
-    off = 0
-    for a in en_arrays:
-        src = np.frombuffer(a, dtype=np.uint32)
-        en1[off : off + len(src)] = src
-        off += len(src)
-    en1 += np.uint32(1)  # 终点 = 2^32−1 时回绕成 0,下一行丢弃
-    en1 = en1[en1 != 0]
-    ev = np.empty(n + len(en1), dtype=np.uint32)
-    off = 0
-    for a in st_arrays:
-        ev[off : off + len(a)] = np.frombuffer(a, dtype=np.uint32)
-        off += len(a)
-    ev[off:] = en1
-    ev.sort()
-    return ev[np.concatenate(([True], ev[1:] != ev[:-1]))]
+def _dense_of(names: list[str]) -> list[int]:
+    """名字序号 → 密集来源号升序表(进 enrich.u8 位图的源,序 = 来源号序)。"""
+    return [i for i, n in enumerate(names) if n in DENSE_SOURCE_NAMES]
+
+
+def _fadvise_dontneed(epoch_dir: Path) -> None:
+    """整源读完即弃页缓存(两遍顺序读的代价控制,§5.1)。data.mdb 缺失
+    或 fadvise 不支持都不拦建表(证据已在读出的数组里)。"""
+    try:
+        fd = os.open(str(epoch_dir / "data.mdb"), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
+                   n_buckets_bits: int = BUCKET_BITS_DEFAULT) -> dict:
+    """第 1 遍(scripts/proto_merged.py 的 write_buckets 移植,§5.1):
+    逐源顺序读键库,跨桶记录在每个桶里裁成桶内区间,按 (桶号, 桶内起点)
+    排序追加写 ``<tmp_dir>/buckets/b*.u32`` 三元组 (起点, 终点, 来源号)。
+    句柄惰性打开、建表期间常开;写完 flush + fsync 文件再 fsync 目录
+    (§5.3 落盘顺序)。0 记录源剔除后的顺序即来源号(= names 顺序),
+    ``_build_format2`` 必须用本函数返回的 kept 列表。v4 专用(width=4);
+    v6 的 16 字节切桶归 T17。返回 dict 另带 ``buckets`` = 实际写过记录的
+    桶号集合(review-T16-writer-r1 P2-3):第 2 遍对「应有而没有」的桶
+    文件报错,并发建表互删桶时不再静默提交缺记录的表。"""
+    if width != 4:
+        raise ValueError(f"segtable buckets: width {width} not supported (v6 is T17)")
+    import numpy as np
+
+    bucket_dir = Path(tmp_dir) / "buckets"
+    bucket_dir.mkdir(parents=True, exist_ok=True)
+    shift = 32 - n_buckets_bits
+    n_buckets = 1 << n_buckets_bits
+    span = 1 << shift
+    # 分片 2^21 条:每片临时数组约 10 × 8 字节 × chunk ≈ 170 MB,控制峰值 RSS
+    chunk = 1 << 21
+    kept: list[SourceSpec] = []
+    bad_total = 0
+    n_records = 0
+    written_buckets: set[int] = set()
+    handles: dict[int, object] = {}
+
+    def emit(src_id: int, st, en) -> None:
+        # 桶号+桶内起点排序不是恒等置换:同一桶会收到后面源的更小起点
+        # (源内/分片内升序只是段内保证),所以必须显式排;
+        # u32 值在 int64 里做桶号与裁边运算,避开 uint64/int64 混算落 float64
+        st = st.astype(np.int64)
+        en = en.astype(np.int64)
+        b0 = st >> shift
+        b1 = en >> shift
+        lengths = b1 - b0 + 1
+        rec = np.repeat(np.arange(len(st), dtype=np.int64), lengths)
+        cum = np.concatenate(([0], np.cumsum(lengths[:-1])))
+        pos = np.arange(len(rec), dtype=np.int64) - np.repeat(cum, lengths)
+        bk = b0[rec] + pos
+        bs = bk << shift
+        st2 = np.maximum(st[rec], bs)
+        en2 = np.minimum(en[rec], bs + span - 1)
+        order = np.lexsort((st2, bk))
+        bk_s = bk[order]
+        edges = np.searchsorted(bk_s, np.arange(n_buckets + 1))
+        st2s = st2[order]
+        en2s = en2[order]
+        for b in np.nonzero(np.diff(edges) > 0)[0]:
+            lo, hi = int(edges[b]), int(edges[b + 1])
+            written_buckets.add(int(b))
+            tri = np.stack([
+                st2s[lo:hi], en2s[lo:hi],
+                np.full(hi - lo, src_id, dtype=np.uint32),
+            ], axis=1).astype("<u4")
+            f = handles.get(int(b))
+            if f is None:
+                f = open(bucket_dir / f"b{int(b):04d}.u32", "wb")
+                handles[int(b)] = f
+            tri.tofile(f)
+
+    try:
+        for spec in specs:
+            st_arr, en_arr, bad = _read_records(spec.epoch_dir, 4)
+            bad_total += bad
+            _fadvise_dontneed(spec.epoch_dir)
+            if not len(st_arr):
+                continue
+            src_id = len(kept)
+            kept.append(spec)
+            st = np.frombuffer(st_arr, dtype=np.uint32)
+            en = np.frombuffer(en_arr, dtype=np.uint32)
+            n_records += len(st)
+            for i in range(0, len(st), chunk):
+                emit(src_id, st[i:i + chunk], en[i:i + chunk])
+    finally:
+        for f in handles.values():
+            f.flush()
+            os.fsync(f.fileno())
+            f.close()
+        if handles:
+            dfd = os.open(bucket_dir, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+    return {"kept": kept, "records": n_records, "bad": bad_total,
+            "buckets": written_buckets}
+
+
+def _bloom_add_many(bloom, keys) -> None:
+    """numpy uint64 批量置位,结果与逐键 ``Bloom.add`` 相同:``_bloom
+    ._bit_positions`` 的公式原样照抄成 uint64 数组运算——splitmix64 混响、
+    delta = h 循环右移 47、(h + i·delta) mod nbits、位序 1 << (7 − (b & 7));
+    uint64 加 / 乘 / 移位都按 2^64 自然回卷(测试钉逐字节等价)。
+    ``bloom.bits`` 是 bytearray,``np.frombuffer`` 拿共享视图,
+    ``np.bitwise_or.at`` 置位。"""
+    import numpy as np
+
+    h = np.asarray(keys, dtype=np.uint64).copy()
+    h += np.uint64(0x9E3779B97F4A7C15)          # splitmix64,与 _bloom._mix64 同
+    h ^= h >> np.uint64(30)
+    h *= np.uint64(0xBF58476D1CE4E5B9)
+    h ^= h >> np.uint64(27)
+    h *= np.uint64(0x94D049BB133111EB)
+    h ^= h >> np.uint64(31)
+    delta = (h >> np.uint64(47)) | (h << np.uint64(17))  # 循环右移 47(LevelDB bloom.cc)
+    bits = np.frombuffer(bloom.bits, dtype=np.uint8)
+    nbits = np.uint64(bloom.nbits)
+    for i in range(bloom.k):
+        b = (h + np.uint64(i) * delta) % nbits
+        byte = (b >> np.uint64(3)).astype(np.int64)
+        mask = np.right_shift(np.uint8(128), (b & np.uint64(7)).astype(np.uint8))
+        np.bitwise_or.at(bits, byte, mask)
+
+
+def _write_sparse_idx(starts_path: Path, sparse_path: Path, every: int) -> int:
+    """给 starts.u32 写稀疏索引(每 every 段一项:起点 u32 + 段号 u32,
+    小端);返回项数。第 j 项 = (starts[j*every], j*every);读侧 _locate
+    一项恰对齐 starts.u32 的第 j 页。空文件(0 段)返回 0 并写空文件。"""
+    import numpy as np
+
+    starts = np.fromfile(starts_path, dtype="<u4")
+    nseg = len(starts)
+    n_items = (nseg - 1) // every + 1
+    if n_items:
+        seg = np.arange(n_items, dtype=np.int64) * every
+        out = np.empty((n_items, 2), dtype="<u4")
+        out[:, 0] = starts[seg]
+        out[:, 1] = seg
+        out.tofile(sparse_path)
+    else:
+        Path(sparse_path).write_bytes(b"")
+    return n_items
+
+
+def _write_seg_bloom(tseg_path: Path, out_path: Path, bits_per_key: float = 10.0,
+                     k: int = 5) -> dict:
+    """从 tseg.u32 灌段号布隆写 sbloom.bin(T06 的 ``ipdb._bloom``,本函数
+    只在建表侧加批量灌入,读侧格式不变)。``Bloom.sized`` 要预知键数,段号
+    总数先由文件字节数得出;mmap 分块读回转 uint64 批量置位。返回
+    {"bits_per_key", "k", "nbits"}(meta 的 bloom 段)。"""
+    # Bloom 用模块级公开名 st.Bloom:测试经它注入第 2 遍失败,验证旧表不损
+    import mmap
+
+    import numpy as np
+
+    n = Path(tseg_path).stat().st_size // 4
+    bloom = Bloom.sized(n, bits_per_key, k)
+    if n:
+        with open(tseg_path, "rb") as f:
+            mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            step = 1 << 20
+            for off in range(0, n, step):
+                cnt = min(step, n - off)
+                keys = np.frombuffer(mm, dtype="<u4", count=cnt, offset=off * 4)
+                _bloom_add_many(bloom, keys.astype(np.uint64))
+        finally:
+            # frombuffer 持有 mmap 导出指针,先解除再 close;放 finally 是
+            # 为了异常路径也解除,否则 mm.close() 自己抛 BufferError 顶掉原
+            # 异常(原型 write_seg_bloom 同款注释避开的坑)
+            keys = None
+            mm.close()
+    with open(out_path, "wb") as f:
+        f.write(bloom.to_bytes())
+        f.flush()
+        os.fsync(f.fileno())
+    return {"bits_per_key": bits_per_key, "k": k, "nbits": bloom.nbits}
+
+
+def _seg_content_digest(dir_, filenames) -> str:
+    """content_digest(§5.3):各数据文件流式 sha256,按文件名排序拼
+    ``"<文件名>:<hex>\n"`` 再 sha256;meta.json 自身不在名单里。文件名字节
+    序排序,摘要与平台字节序无关。"""
+    import hashlib
+
+    top = hashlib.sha256()
+    for name in sorted(filenames):
+        h = hashlib.sha256()
+        with open(Path(dir_) / name, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+        top.update(f"{name}:{h.hexdigest()}\n".encode("ascii"))
+    return top.hexdigest()
+
+
+def _check_toff_u32(n_members: int) -> None:
+    """toff.u32 是 u32 前缀和:去重后的成员对总数超 2^32 − 1 时 astype 会
+    静默回卷、读侧 members[toff[i]:toff[i+1]] 切错段(原型硬界;位宽本身
+    归 R10)。"""
+    if n_members > 0xFFFFFFFF:
+        raise ValueError(
+            f"segtable: {n_members} member pairs exceed u32 toff offsets"
+            f" (4294967295)")
+
+
+def _build_format2(family: str, target: Path, specs: list[SourceSpec],
+                   tmp_dir: Path,
+                   n_buckets_bits: int = BUCKET_BITS_DEFAULT,
+                   written_buckets: set[int] | None = None) -> dict:
+    """第 2 遍(scripts/proto_merged.py 的 build_table 移植,§5.1 + §3.1):
+    逐桶排序、事件去重算段轴,顺序追加写 starts.u32 与 enrich.u8(密集源
+    位图,每段 ceil(密集数/8) 字节、位序低位在前 ``1 << (d & 7)``),再写
+    sparse.idx;同循环用「加事件(段起点)/ 删事件(段终点 + 1)」事件归并
+    维护逐源覆盖计数(T19 扫段式,不物化 (段号, 来源号) 对),把计数 > 0
+    的来源号升序追加进 members.u16(去重:同一来源的重复记录在同段只计
+    一次),去重后的段号写 tseg.u32,members 内偏移写 toff.u32(前缀和 +
+    哨兵,n_tseg + 1 项);循环结束后从 tseg 灌段号布隆 sbloom.bin,最后写
+    meta.json(含 content_digest)。来源号是 u16:来源数超过 65,536 抛
+    ValueError(toff 的 u32 硬界见 _check_toff_u32)。原型不搬的分支:
+    --max-dense / fallback 回退与 names.json(名单由 specs 快照给定)。
+    返回 meta dict(已写盘)。"""
+    import numpy as np
+
+    t0 = time.monotonic()
+    names = [s.name for s in specs]
+    if len(names) > 65536:
+        raise ValueError(
+            f"segtable: {len(names)} sources exceed u16 source ids (65536)")
+    dense_idx = _dense_of(names)
+    dense = len(dense_idx)
+    nb_dense = (dense + 7) // 8
+    out = Path(target)
+    out.mkdir(parents=True, exist_ok=True)
+    nseg = 0
+    n_tseg = 0
+    n_members = 0
+    dense_ids = np.array(dense_idx, dtype=np.int64)
+    bdir = Path(tmp_dir) / "buckets"
+    shift = 32 - n_buckets_bits
+    n_buckets = 1 << n_buckets_bits
+    pending = None  # 上一桶挂起的桶尾真终点(= 本桶起点);末桶不会挂起
+    with open(out / "starts.u32", "wb") as f_starts, \
+            open(out / "enrich.u8", "wb") as f_enrich, \
+            open(out / "members.u16", "wb") as f_members, \
+            open(out / "tseg.u32", "wb") as f_tseg, \
+            open(out / "toff.u32", "wb") as f_toff:
+        for b in range(n_buckets):
+            p = bdir / f"b{b:04d}.u32"
+            # P2-3(review-T16-writer-r1):第 1 遍写过的桶文件第 2 遍必须还在;
+            # 缺 = 并发建表互删 / 外部干扰,静默当空桶会提交缺记录的表,报错
+            if written_buckets is not None and b in written_buckets and not p.exists():
+                raise ValueError(
+                    f"segtable: bucket file written by pass 1 is missing: {p}")
+            rec = None
+            if p.exists():
+                flat = np.fromfile(p, dtype="<u4")
+                if flat.size % 3:
+                    raise ValueError(f"segtable: bucket file not a multiple of 12 bytes: {p}")
+                if flat.size:
+                    rec = flat.reshape(-1, 3)
+                    # 桶内记录必须真的属于桶 b:位数与切桶侧不一致时
+                    # 静默写坏段轴,这里按坏输入拦下(int64 里右移,
+                    # shift=32(bits=0)时得 0 == b,不误报)
+                    if ((rec[:, 0].astype(np.int64) >> shift) != b).any() or \
+                            ((rec[:, 1].astype(np.int64) >> shift) != b).any():
+                        raise ValueError(
+                            f"segtable: {p.name} holds records outside bucket {b}")
+            # 桶尾真终点延续(P1-1):en+1 == 桶终点 + 1 一律当裁剪伪边界
+            # 丢弃,但确有记录结束在桶尾时它是真轴点;本桶挂起 pending,
+            # 下一桶没有记录以该点开头(或桶文件缺失)时补回
+            prepend = None
+            if pending is not None:
+                if rec is None or int(rec[:, 0].min()) != pending:
+                    prepend = pending
+                pending = None
+            if rec is None:
+                if prepend is None:
+                    continue
+                # 空桶只补一个轴点 + 全零 enrich 行(该段无任何成员)
+                bs = np.array([prepend], dtype="<u4")
+                st = en = src = np.empty(0, dtype=np.uint64)
+                en1 = np.empty(0, dtype=np.uint64)
+            else:
+                order = np.lexsort((rec[:, 2], rec[:, 1], rec[:, 0]))
+                st = rec[order, 0]
+                en = rec[order, 1]
+                src = rec[order, 2]
+                # u64 里做终点 + 1,避开 2^32 - 1 的回绕;终点 + 1 == 本桶
+                # 终点 + 1 的丢弃(T08 裁剪出的桶尾伪边界,延续记录的 st 或
+                # 上面的补点会补上;与 T07 丢弃回绕边界同理)
+                en1 = en.astype(np.uint64) + 1
+                b_end1 = (b + 1) << shift
+                if b + 1 < n_buckets and (en1 == b_end1).any():
+                    pending = b_end1
+                events = np.unique(np.concatenate(
+                    [st.astype(np.uint64), en1[en1 != b_end1]]))
+                if prepend is not None:
+                    events = np.unique(np.concatenate(
+                        [events, np.array([prepend], dtype=np.uint64)]))
+                bs = events.astype(np.uint32)  # 本桶的段起点,升序去重
+            bs.tofile(f_starts)
+            nseg_before = nseg
+            nseg += len(bs)
+            lo = np.searchsorted(bs, st, side="right") - 1
+            hi = np.searchsorted(bs, en, side="right") - 1
+            span = hi - lo + 1
+            total = int(span.sum())
+            if not total:
+                # 空桶(只补轴点)也要写全零 enrich 行,行数与段数一致
+                if nb_dense:
+                    np.zeros((len(bs), nb_dense), dtype=np.uint8).tofile(f_enrich)
+                continue
+            # 密集源位图:只为 dense 源逐源展开覆盖段(不物化全量 (段, 源)
+            # 对);bitwise_or.at 按 d_pos 升序逐源置位,与旧算法同序同结果
+            if nb_dense:
+                buf = np.zeros((len(bs), nb_dense), dtype=np.uint8)
+                flatbuf = buf.ravel()
+                for d_pos, si in enumerate(dense_idx):
+                    m = src == si
+                    if not m.any():
+                        continue
+                    lo_d = lo[m]
+                    hi_d = hi[m]
+                    span_d = hi_d - lo_d + 1
+                    tot_d = int(span_d.sum())
+                    cum_d = np.concatenate(([0], np.cumsum(span_d[:-1])))
+                    segd = np.repeat(lo_d, span_d) + (
+                        np.arange(tot_d, dtype=np.int64) - np.repeat(cum_d, span_d))
+                    np.bitwise_or.at(
+                        flatbuf, segd * nb_dense + (d_pos >> 3),
+                        np.uint8(1 << (d_pos & 7)))
+                buf.tofile(f_enrich)
+            # 成员表(扫段式,T19 #2259):每条稀疏记录两枚事件——加事件在段
+            # lo(覆盖计数 +1)、删事件在段 hi+1(−1);段 [s_k, s_{k+1}) 的
+            # 成员 = 计数 > 0 的来源号(集合语义),升序 = flatnonzero 的自然
+            # 序。rec 已按 (st, en, src) 升序 → 加事件流天然有序;删事件流
+            # (hi+1 不单调)显式稳定排序;只在事件位置推进(位置之间活动集
+            # 不变),同一 stretch 的段重复同一份成员行。桶内记录已按桶裁边,
+            # 活动集每桶独立重建不跨桶;prepend 段无记录覆盖 → 计数恒 0 →
+            # 自然无成员。段号用全局编号 = 本桶局部号 + nseg_before
+            if len(dense_idx):
+                m = ~np.isin(src, dense_ids)
+                ev_src = src[m]
+                ev_add = lo[m].astype(np.int32)
+                ev_del = (hi[m] + 1).astype(np.int32)
+            else:
+                ev_src = src
+                ev_add = lo.astype(np.int32)
+                ev_del = (hi + 1).astype(np.int32)
+            # 删事件落在段号 local_n(桶尾伪终点后)的丢弃:没有段可出
+            local_n = len(bs)
+            dsel = np.flatnonzero(ev_del < local_n)
+            dord = np.argsort(ev_del[dsel], kind="stable")
+            ev_del = ev_del[dsel][dord]
+            ev_src_del = ev_src[dsel][dord]
+            change = np.unique(np.concatenate([ev_add, ev_del]))
+            # 逐事件位置推进:游标 + 逐位置标量 searchsorted,不把下标数组
+            # tolist——大桶事件位置千万级,Python int 列表把常驻内存顶到
+            # GB 级(2026-12-31 实测被 memlock 看门狗杀,原型 J6 口径)
+            members = np.empty(0, dtype=np.int64)
+            if len(change):
+                counts = np.zeros(len(names), dtype=np.int32)
+                n_src = len(names)
+                ai = 0  # 加事件游标:ev_add[ai:] 尚未消费(两流都有序)
+                di = 0  # 删事件游标:同上
+                for ci in range(len(change)):
+                    p = int(change[ci])
+                    p_next = int(change[ci + 1]) if ci + 1 < len(change) else local_n
+                    a1 = int(np.searchsorted(ev_add, p, side="right"))
+                    if a1 > ai:
+                        counts += np.bincount(ev_src[ai:a1], minlength=n_src)
+                        ai = a1
+                    d1 = int(np.searchsorted(ev_del, p, side="right"))
+                    if d1 > di:
+                        counts -= np.bincount(ev_src_del[di:d1], minlength=n_src)
+                        di = d1
+                    members = np.flatnonzero(counts)
+                    if not members.size:
+                        continue
+                    row = members.astype("<u2")
+                    run = p_next - p
+                    # members.u16:stretch 内每段重复同一份成员;分块 tile 控制
+                    # 临时数组(每块 ≤ 2^22 项 = 8 MB)
+                    w = 0
+                    while w < run:
+                        c = min(run - w, max(1, (1 << 22) // row.size))
+                        np.tile(row, c).tofile(f_members)
+                        w += c
+                    # tseg:stretch 内每段一项(都有成员);toff:各段成员起始
+                    # 下标 = n_members + k×行宽;末哨兵循环外统一写
+                    np.arange(nseg_before + p, nseg_before + p_next,
+                              dtype="<u4").tofile(f_tseg)
+                    (np.arange(run, dtype=np.int64) * row.size
+                     + n_members).astype("<u4").tofile(f_toff)
+                    n_tseg += run
+                    n_members += run * row.size
+                # 本桶记录侧临时全放开,下一桶重读:峰值常驻只留事件数组与
+                # change(原型 J6 ≤ 300 MB;不放开则跨桶累计 GB 级)
+                del rec, flat, order, st, en, src, en1, lo, hi, span, total
+                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+                del counts, members
+            else:
+                del rec, flat, order, st, en, src, en1, lo, hi, span, total
+                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+        _check_toff_u32(n_members)
+        np.array([n_members], dtype="<u4").tofile(f_toff)
+        for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):
+            f.flush()
+            os.fsync(f.fileno())
+    _write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY_DEFAULT)
+    with open(out / "sparse.idx", "rb") as f_sparse:
+        # _write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;
+        # 「七个数据文件各 fsync」的口径在这里补齐
+        os.fsync(f_sparse.fileno())
+    if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
+        raise ValueError("segtable: tseg.u32 item count self-check mismatch")
+    bloom = _write_seg_bloom(out / "tseg.u32", out / "sbloom.bin")
+    dense_set = set(dense_idx)
+    meta = {
+        "format": FORMAT,
+        "family": family,
+        "names": names,
+        "epochs": [s.epoch_label for s in specs],
+        "dense_names": [names[i] for i in dense_idx],
+        "sparse_names": [n for i, n in enumerate(names) if i not in dense_set],
+        "nseg": nseg,
+        "nb_dense": nb_dense,
+        "n_dense": dense,
+        "n_tseg": n_tseg,
+        "n_members": n_members,
+        "bloom": bloom,
+        "sparse_every": _SPARSE_EVERY_DEFAULT,
+        "bucket_bits": n_buckets_bits,
+        "build_seconds": round(time.monotonic() - t0, 2),
+        "content_digest": _seg_content_digest(out, _FORMAT2_FILES),
+        "disjoint": [bool(s.disjoint) for s in specs],
+        "category": [s.category for s in specs],
+        "is_threat": [bool(s.is_threat) for s in specs],
+        "is_private": [bool(s.is_private) for s in specs],
+    }
+    with open(out / "meta.json", "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    dfd = os.open(out, os.O_RDONLY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+    return meta
 
 
 def _merge_v6_starts(st_arrays, en1_arrays, np):
@@ -307,7 +801,6 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
     ``sources`` 仅供测试注入;生产走 ``collect_sources``。
     返回 meta dict(同时写进 ``meta.json``)。
     """
-    import numpy as np
     from ipdb._sources import _lmdb
 
     t0 = time.monotonic()
@@ -318,26 +811,48 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
     target.mkdir(parents=True, exist_ok=False)
     committed = False
     try:
-        t_read = time.monotonic()
-        bad_total = 0
-        kept: list[SourceSpec] = []
-        v4_st: list = []
-        v4_en: list = []
-        v6_shi: list = []
-        v6_slo: list = []
-        v6_ehi: list = []
-        v6_elo: list = []
-        n_records = 0
-        for spec in specs:
-            if family == "v4":
-                st_arr, en_arr, bad = _read_records(spec.epoch_dir, 4)
-                bad_total += bad
-                if not len(st_arr):
-                    continue
-                v4_st.append(st_arr)
-                v4_en.append(en_arr)
-                n_records += len(st_arr)
-            else:
+        if family == "v4":
+            # 格式 2 两遍(#2221 §5.1;scripts/proto_merged.py 的
+            # write_buckets / build_table 移植;--max-dense 回退不搬,T18):
+            # 先逐源顺序读切桶再逐桶建表;桶目录开头清掉、finally 再删,
+            # 失败不留半写产物。桶目录名同 base 前缀,提交尾的旧纪元清理
+            # glob 会把它当旧纪元一并删(ignore_errors,与这里 finally
+            # 的兜底删除互为冗余,留双保险)。
+            tmp_dir = out_root / f"{base.name}.buckets-tmp"
+            if tmp_dir.exists():
+                shutil.rmtree(tmp_dir)
+            try:
+                t_read = time.monotonic()
+                bstats = _write_buckets(specs, tmp_dir, 4)
+                kept = bstats["kept"]
+                n_records = bstats["records"]
+                bad_total = bstats["bad"]
+                t_read = time.monotonic() - t_read
+                if bad_total:
+                    print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
+                if not kept:
+                    # F3 同口径:没有任何有记录的源在切桶后明确报错,不崩在
+                    # IndexError;空纪元目录由 except 分支拆掉。
+                    raise ValueError(
+                        f"segtable {family}: no enabled source has records; nothing to build"
+                    )
+                t_build = time.monotonic()
+                meta = _build_format2(family, target, kept, tmp_dir,
+                                      written_buckets=bstats["buckets"])
+                t_build = time.monotonic() - t_build
+                nseg = int(meta["nseg"])
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+        else:
+            t_read = time.monotonic()
+            bad_total = 0
+            kept = []
+            v6_shi: list = []
+            v6_slo: list = []
+            v6_ehi: list = []
+            v6_elo: list = []
+            n_records = 0
+            for spec in specs:
                 shi, slo, ehi, elo, bad = _read_records(spec.epoch_dir, 16)
                 bad_total += bad
                 if not len(shi):
@@ -347,25 +862,18 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                 v6_ehi.append(ehi)
                 v6_elo.append(elo)
                 n_records += len(shi)
-            kept.append(spec)
-        t_read = time.monotonic() - t_read
-        if bad_total:
-            print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
+                kept.append(spec)
+            t_read = time.monotonic() - t_read
+            if bad_total:
+                print(f"# segtable {family}: skipped {bad_total} unparseable old-format rows")
 
-        if not kept:
-            # F3:没有任何有记录的源(空数据目录 / 纪元被重建)在合并前明确报错,
-            # 不崩在 IndexError;空纪元目录由 except 分支拆掉。
-            raise ValueError(
-                f"segtable {family}: no enabled source has records; nothing to build"
-            )
+            if not kept:
+                # F3 同口径(注释见 v4 分支)。
+                raise ValueError(
+                    f"segtable {family}: no enabled source has records; nothing to build"
+                )
 
-        if family == "v4":
-            pos = _merge_v4_starts(v4_st, v4_en, np)
-            per_src = [
-                (np.frombuffer(st_arr, dtype=np.uint32), np.frombuffer(en_arr, dtype=np.uint32), True, s)
-                for s, (st_arr, en_arr) in enumerate(zip(v4_st, v4_en))
-            ]
-        else:
+            import numpy as np
             pos, per_src, wrapped = _v6_pos_and_ranges(v6_shi, v6_slo, v6_ehi, v6_elo, np)
             if wrapped:
                 print(
@@ -373,40 +881,36 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                     " painted to axis end"
                 )
 
-        t_paint = time.monotonic()
-        if family == "v4":
-            starts_path = target / "starts.u32"
-            np.ascontiguousarray(pos, dtype="<u4").tofile(starts_path)
-            data_files = [starts_path]
-        else:
+            t_paint = time.monotonic()
             # v6:hi / lo 两个 u8 数组,加载器 bisect 用
             hi_path = target / "starts.hi.u64"
             lo_path = target / "starts.lo.u64"
             np.ascontiguousarray(pos["hi"], dtype="<u8").tofile(hi_path)
             np.ascontiguousarray(pos["lo"], dtype="<u8").tofile(lo_path)
             data_files = [hi_path, lo_path]
-        bitmap_path = target / "bitmap.u8"
-        nseg, nb = _paint(pos, per_src, bitmap_path, np)
-        t_paint = time.monotonic() - t_paint
+            bitmap_path = target / "bitmap.u8"
+            nseg, nb = _paint(pos, per_src, bitmap_path, np)
+            t_paint = time.monotonic() - t_paint
 
-        meta = {
-            "family": family,
-            "names": [s.name for s in kept],
-            "epochs": [s.epoch_label for s in kept],
-            "nseg": int(nseg),
-            "nb": int(nb),
-            "disjoint": [bool(s.disjoint) for s in kept],
-            "category": [s.category for s in kept],
-            "is_threat": [bool(s.is_threat) for s in kept],
-            "is_private": [bool(s.is_private) for s in kept],
-        }
-        # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush 都不保证
-        # inode 落盘,断电可能留下零长或全零 starts;§4.1「数据 fsync → .ptr 最后」)
-        for p in (*data_files, bitmap_path):
-            with open(p, "rb") as f:
-                os.fsync(f.fileno())
-        _write_fsync(target / "meta.json", (json.dumps(meta, ensure_ascii=False) + "\n").encode())
-        _fsync_dir(target)
+            meta = {
+                "family": family,
+                "names": [s.name for s in kept],
+                "epochs": [s.epoch_label for s in kept],
+                "nseg": int(nseg),
+                "nb": int(nb),
+                "disjoint": [bool(s.disjoint) for s in kept],
+                "category": [s.category for s in kept],
+                "is_threat": [bool(s.is_threat) for s in kept],
+                "is_private": [bool(s.is_private) for s in kept],
+            }
+            # F2:写 .ptr 前对数据文件逐一 fsync(ndarray.tofile / memmap.flush
+            # 都不保证 inode 落盘,断电可能留下零长或全零 starts;
+            # §4.1「数据 fsync → .ptr 最后」。v4 的同款顺序在 _build_format2 里)
+            for p in (*data_files, bitmap_path):
+                with open(p, "rb") as f:
+                    os.fsync(f.fileno())
+            _write_fsync(target / "meta.json", (json.dumps(meta, ensure_ascii=False) + "\n").encode())
+            _fsync_dir(target)
         _lmdb._write_staged(_lmdb.ptr_path(base), str(epoch))
         committed = True
         # 提交完成,裁掉旧纪元目录(仿 _hashretention/_index 切换后清理;只删本表自己的;
@@ -417,10 +921,19 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
 
         total = time.monotonic() - t0
         rss = peak_rss_mb()
-        print(
-            f"# segtable {family}: sources={len(kept)} records={n_records} segments={nseg}"
-            f" read={t_read:.1f}s merge+paint={t_paint:.1f}s total={total:.1f}s peak_rss={rss:.0f}MB"
-        )
+        if family == "v4":
+            print(
+                f"# segtable {family}: format={meta['format']} sources={len(kept)}"
+                f" records={n_records} segments={nseg} n_dense={meta['n_dense']}"
+                f" n_tseg={meta['n_tseg']} n_members={meta['n_members']}"
+                f" read={t_read:.1f}s buckets+build={t_build:.1f}s total={total:.1f}s"
+                f" peak_rss={rss:.0f}MB"
+            )
+        else:
+            print(
+                f"# segtable {family}: sources={len(kept)} records={n_records} segments={nseg}"
+                f" read={t_read:.1f}s merge+paint={t_paint:.1f}s total={total:.1f}s peak_rss={rss:.0f}MB"
+            )
         print(f"# committed epoch {epoch} -> {target}")
         return meta
     except BaseException:
@@ -758,8 +1271,7 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
 
     升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
     照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
-    接线随写侧 PR(本票无调用方;写侧未换格式前接上等于每次启动
-    白建一次格式 1 → 格式 1 的重建)。
+    调用方 = schedule_upgrade_rebuild(启动侧升级钩子,P2-4 订正)。
     """
     from ipdb import _paths
     from ipdb._sources import _lmdb
@@ -1287,23 +1799,77 @@ def _timer_loop(stop_ev: threading.Event,
                 pass
 
 
+def schedule_upgrade_rebuild(family: str, root: Path | None = None) -> bool:
+    """启动侧格式升级重建入口(#2221 §4.2):格式不符的族登记进待刷新集合
+    并起去抖计时,走与终态钩子同一条 _timer_loop 路(到点串行建两族;
+    _pending 装的是登记标记,建表本身不看内容)。写侧建表开关关
+    (IP_RADAR_SEGTABLE_BUILD != "1",缺省关)或 ptr 缺(表从未建过;
+    首建留给终态钩子,同样受开关门控)→ False,不排(review-T16-writer-r1
+    P1-2 / P2-5)。格式已是当前 → False;已登记只顺延去抖截止,二次调用
+    回 False 不重复排(P2-2)。异常不出本函数(启动装配不该被段表拖死),
+    打日志吞掉;计时线程起不来同样吞(P2-1,登记留在 _pending 里无害,
+    与 on_task_terminal 同口径)。"""
+    if family not in _FAMILIES:
+        raise ValueError(f"unknown family: {family!r}")
+    if not segtable_build_enabled():
+        return False
+    try:
+        from ipdb import _paths
+        from ipdb._sources import _lmdb
+
+        root = Path(root) if root else _paths.data_dir()
+        if _lmdb.read_ptr(table_base(family, root)) is None:
+            return False
+        if not needs_rebuild(family, root):
+            return False
+    except Exception:
+        logger.exception("segtable %s: needs_rebuild check failed", family)
+        return False
+    global _pending_since, _debounce_deadline
+    now = time.monotonic()
+    with _pending_lock:
+        if _pending_since is None:
+            _pending_since = now
+        _debounce_deadline = now + TUNING["debounce_s"]
+        already = family in _pending
+        _pending.add(family)
+        try:
+            _ensure_timer_locked()
+        except Exception:
+            logger.exception("segtable %s: timer start failed; rebuild not scheduled", family)
+            return False
+    _timer_wake.set()
+    return not already
+
+
 def on_task_terminal(task: dict) -> None:
     """终态钩子(吃 Task.to_dict() 快照,形状同 _warm.on_task_terminal):
     源任务 done 只登记进待刷新集合并起/顺延去抖计时(评审 F1:钩子不取
     阀门、不起子进程;阀门在计时线程到点建表时等)。failed / cancelled /
-    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;开关关时
-    整个不做事(钩子根本不注册,这里再判一道防直调)。异常不出钩子
+    queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;读面总门
+    IP_RADAR_SEGTABLE 关时整个不做事(钩子根本不注册,这里再判一道防直
+    调);写侧建表开关 IP_RADAR_SEGTABLE_BUILD 缺省关(review-T16-writer-r1
+    P1-2)只挡「登记建表」——mark_source_stale 在建表门**之前**(r2 修,
+    review-T16-writer-r2 P0:过期集是读侧守卫裁决 1a,不依赖写侧开关,
+    否则生产 SEGTABLE=1 + BUILD 缺省关时刷新过的源不进过期集,主进程
+    单凭旧表把它跳过)。异常不出钩子
     (终态钩子契约:单钩异常被 _settle 隔离,这里自己的错自己吞)。进程
     重启计时全丢(集合与计时都在内存):重启前完成、未建进表的源要等
     下一次终态重新计时,可接受(见模块头注释)。"""
     try:
         if not segtable_enabled():
+            # 读面总门关:读面钩子不做事。这里再判一道防直调。
             return
         source = task.get("source")
         if task.get("state") != "done" or not source:
             return
         from ipdb._task_state import OPS_ROUND_SOURCE
         if source == OPS_ROUND_SOURCE:
+            return
+        mark_source_stale(source)   # a2 裁决 1a:终态入集,建表窗口直问(r2 修:在建表门之前)
+        if not segtable_build_enabled():
+            # 写侧建表开关缺省关(review-T16-writer-r1 P1-2):登记了也建
+            # 不出表,过期标记已记,不排建表。
             return
         now = time.monotonic()
         global _pending_since, _debounce_deadline
@@ -1312,21 +1878,113 @@ def on_task_terminal(task: dict) -> None:
                 _pending_since = now
             _debounce_deadline = now + TUNING["debounce_s"]
             _pending.add(source)
-            mark_source_stale(source)   # a2 裁决 1a:终态入集,建表窗口直问
             _ensure_timer_locked()
         _timer_wake.set()
     except Exception:
         logger.exception("segtable terminal hook error")
 
 
+def _cmd_equiv(argv: list[str]) -> int:
+    """equiv 子命令(#2221 §4.2):真数据表对拍,只读不写。暴力真值 =
+    ``_read_records`` 现读各源库当前纪元(不是 meta.json 的旧读数);
+    抽样法(§4.4 第 2 条):段轴边界 ±1 按步长抽到一半,其余随机地址
+    补到 --n。尾行 ``segtable-format2: equiv rows=<N> diff=<n>``,
+    diff=0 才退 0。源纪元在建表后漂移过会先打一行提示再继续(开放
+    风险 ④:对拍的是表,不是源的现在)。"""
+    import random
+
+    import numpy as np
+    from ipdb import _registry
+    from ipdb._sources import _lmdb
+
+    p = argparse.ArgumentParser(
+        prog="python -m ipdb._segtable equiv",
+        description="segtable format-2 equivalence check against source LMDBs (read-only)")
+    p.add_argument("--table", required=True, help="纪元目录(内含 meta.json)")
+    p.add_argument("--n", type=int, default=1_000_000, help="抽测地址数")
+    p.add_argument("--seed", type=int, default=2216)
+    args = p.parse_args(argv)
+    tdir = Path(args.table)
+    meta = json.loads((tdir / "meta.json").read_text(encoding="utf-8"))
+    family = meta.get("family", "v4")
+    if family != "v4":
+        raise ValueError("segtable equiv: only v4 supported (v6 is T17)")
+    names = list(meta["names"])
+    attr = "_lmdb_base"
+
+    def _epoch_dir(name: str) -> Path:
+        src = _registry.default.find_source(name)
+        base = getattr(src, attr, None)
+        if not base:
+            raise ValueError(f"segtable equiv: source {name!r} has no {family} store")
+        epoch = _lmdb.read_ptr(Path(base))
+        if epoch is None:
+            raise ValueError(f"segtable equiv: source {name!r} has no committed epoch")
+        return _lmdb.env_dir(Path(base), epoch)
+
+    for name, label in zip(names, meta["epochs"]):
+        try:
+            src = _registry.default.find_source(name)
+            base = getattr(src, attr, None)
+            cur = _lmdb.read_ptr(Path(base)) if base else None
+            if cur is not None and str(cur) != str(label):
+                print(f"# segtable equiv: {name} epoch {label} -> {cur} drifted; diff may be nonzero")
+        except Exception:
+            pass
+
+    starts = np.fromfile(tdir / "starts.u32", dtype="<u4")
+    nseg = len(starts)
+    t = SegTable(family, meta, tdir)
+    try:
+        rng = random.Random(args.seed)
+        half = max(1, args.n // 2)
+        probes: set[int] = set()
+        stride = max(1, (2 * nseg) // half)
+        for i in range(0, nseg, stride):
+            a = int(starts[i])
+            if a:
+                probes.add(a - 1)
+            probes.add(min(a + 1, 0xFFFFFFFF))
+        while len(probes) < args.n:
+            probes.add(rng.getrandbits(32))
+        probe_list = sorted(probes)
+        # 暴力真值:逐源独立排序的起点/终点做覆盖计数(starts ≤ a 的条数
+        # − ends < a 的条数 > 0),与段表 members 逐地址比
+        pa = np.asarray(probe_list, dtype=np.uint64)
+        truth = np.zeros((len(names), len(probe_list)), dtype=bool)
+        for j, name in enumerate(names):
+            st_arr, en_arr, _bad = _read_records(_epoch_dir(name), 4)
+            sts = np.sort(np.frombuffer(st_arr, dtype=np.uint32).astype(np.uint64))
+            ens = np.sort(np.frombuffer(en_arr, dtype=np.uint32).astype(np.uint64))
+            cnt = np.searchsorted(sts, pa, side="right") - np.searchsorted(ens, pa, side="left")
+            truth[j] = cnt > 0
+        diff = 0
+        for k in range(len(probe_list)):
+            a = int(probe_list[k])
+            got = set(t.members(a))
+            want = {names[j] for j in range(len(names)) if truth[j, k]}
+            if got != want:
+                diff += 1
+                if diff <= 5:
+                    print(f"# segtable equiv: {a} table={sorted(got)} truth={sorted(want)}")
+    finally:
+        t.close()
+    print(f"segtable-format2: equiv rows={len(probe_list)} diff={diff}")
+    return 0 if diff == 0 else 1
+
+
 def main(argv: list[str] | None = None, *, _set_io_priority=None,
          _set_cpu_priority=None) -> int:
-    """CLI:``python -m ipdb._segtable --family v4 --out <data_dir>``。
+    """CLI:``python -m ipdb._segtable --family v4 --out <data_dir>``建表;
+    ``equiv --table <纪元目录> [--n N] [--seed S]`` 真数据对拍(只读)。
 
     独立子进程跑(纪律 2:py-lmdb 同路径同进程单句柄)。IO / CPU 优先级
     在这里(子进程入口)设,与源重建 _rebuild_child 同口径(评审 F3:
     不用 preexec_fn,多线程父进程 fork 后跑 Python 代码不安全;两项都受
     IP_RADAR_REBUILD_NICE / IP_RADAR_REBUILD_IONICE 门控)。"""
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "equiv":
+        return _cmd_equiv(argv[1:])
     p = argparse.ArgumentParser(prog="python -m ipdb._segtable", description=__doc__.splitlines()[0])
     p.add_argument("--family", choices=_FAMILIES, required=True)
     p.add_argument("--out", required=True, help="数据根目录(与 IP_RADAR_DATA_DIR 同义)")

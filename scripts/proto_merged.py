@@ -77,7 +77,7 @@ synth:读本地现有 v4 源的区间记录,按合成口径(solution-brief「现
 选记录独立掷骰、可复现;缺省 1.0 = 旧口径全覆盖,产物逐字节一致。
 
 读记录与基线段轴复用 backend/ipdb/_segtable.py 现成的 collect_sources() /
-_read_records() / _merge_v4_starts()(readonly + lock=False 打开),不重写;
+_read_records()(readonly + lock=False 打开),不重写;
 置位数点用 numpy 的 np.bitwise_or.at 位图法。ipdb 的 import 放在函数里,
 模块顶层不 import,测试才能替换 load_base_sources。
 """
@@ -360,8 +360,15 @@ def _merge_axis_base(base: list[SourceRecords]) -> int:
             e1h, e1l = _v6_en1(s.en[~wrap], s.en_lo[~wrap])
             en_pts.append(_v6_struct(e1h, e1l))
         return len(_segtable._merge_v6_starts(st_pts, en_pts, np))
-    return len(_segtable._merge_v4_starts(
-        [s.st for s in base], [s.en for s in base], np))
+    # v4 合并内联(review-T16-writer-r1 P1-1 删了 _segtable._merge_v4_starts;
+    # 逻辑与其原实现逐值等价——u64 加一再转回 u32,2^32−1 同样回绕,
+    # 返回 ndarray 而非 list,与原逐行写法已有出入):全部起点 ∪ (终点+1,回绕成 0 的丢弃) →
+    # 排序去重 → 段起点数
+    en1 = (np.concatenate([s.en for s in base]).astype(np.uint64) + 1).astype(np.uint32)
+    en1 = en1[en1 != 0]   # 终点 = 2^32−1 时回绕成 0,丢弃
+    ev = np.concatenate([np.concatenate([s.st for s in base]), en1])
+    ev.sort()
+    return int((np.concatenate(([True], ev[1:] != ev[:-1]))).sum())
 
 
 @dataclass(frozen=True, slots=True)
