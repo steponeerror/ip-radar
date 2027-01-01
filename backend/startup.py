@@ -209,6 +209,38 @@ def _ensure_segtable(*, _reset_flag: bool = False) -> None:
     _segtable_installed = True
 
 
+_keytable_installed = False
+
+
+def _ensure_keytable(*, _reset_flag: bool = False) -> None:
+    """键表终态触发装配(#2221 T26;照 _ensure_segtable 模式,幂等)。
+
+    开关 IP_RADAR_KEYTABLE 缺省关:不注册钩子,与未装本功能完全一样
+    (import 零激活)。开着时注册一个终态钩子:源任务 done → 该源入过期
+    直问集 + 去抖计时 → 计时线程到点等内存阀门 → 子进程建表
+    (python -m ipdb._keytable build,任务书 T26 §4)→ ptr 两段提交 =
+    原子换表 → get_view() 换视图。needs_rebuild 为真(ptr 缺 / 格式不符)
+    时启动即排一次建表(request_build("__startup__"),任务书 §8 R2:
+    不拿假任务字典骗钩子;__startup__ 不在表 meta.names 里,无副作用)。
+    装配在 lifespan 的 _ensure_segtable 之后;注册序在段表钩子之后,
+    终态钩子按注册序调用、互不影响(各自异常隔离)。
+    """
+    global _keytable_installed
+    if _reset_flag:
+        _keytable_installed = False
+        return
+    if _keytable_installed:
+        return
+    from ipdb import _keytable
+    if not _keytable.keytable_enabled():
+        return
+    from ipdb._registry import manager
+    manager.register_terminal_hook(_keytable.on_task_terminal)
+    if _keytable.needs_startup_build():
+        _keytable.request_build("__startup__")
+    _keytable_installed = True
+
+
 def _ensure_hash_retention_seed() -> None:
     """#1043 H2:启动加载完成后起后台守护线程,对未归档且已有证据索引纪元的
     启用带证据索引的源做一次首次播种(设计稿 §3.4 用例 15)。空数据目录 / 冷启动
@@ -581,6 +613,7 @@ async def lifespan(app: FastAPI):
     _ensure_refresh_scheduler()
     _ensure_ssd_cache_warm()
     _ensure_segtable()
+    _ensure_keytable()
     cpu, ram = _batch_pool.detect_host()
     env = os.environ
     # 公共后缀表预热(#678 B3,B1 评审 E):首次用表约 20ms 加载窗,

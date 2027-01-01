@@ -52,11 +52,36 @@
 # ValveCeiling」的抽象本就覆盖任意真实调用方)。调用方是段表建表
 # (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
 # PASS 后推进。
-edeeb338ba55ec3c0983dfbbf8949c118d91671c
-backend/ipdb/_tasks.py 62d4fa31a1cd1a65c0de0b5d09da024711b884bd
+bfbf74227d975e292ac3420c9ec09e8728253f27
+backend/ipdb/_tasks.py d30a9d9110272e5be3c5804c67ba78d1f3d28844
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
 # 只改本 spec 的 Promise 6 头注(补一句「开关开时 Promise 6 只对 worker 侧
 # 成立:段表建表是模型之外的外部持槽方」)与本说明;三个覆盖文件零变化,
 # 建模动作与锁边界零变化。
+# Advance note edeeb338… → b4958df5(#2287):
+# _tasks.py 新增登记动作 _shutdown/_join + _stop_event:①_worker 循环顶
+# 与 _queue_cv 等待谓词里看 _stop_event(置位即 return)——模型永不置位
+# 该事件(只在登记的停止动作里置,调度面 pause/resume/_go 不碰),故所有
+# 建模动作的前置/锁边界/步序不变,这层卫兵在模型里是死分支,不入模;
+# ②_shutdown = cancel_all + set + notify_all(锁外补 notify 同款,
+# cancel_all 的建模边界不变);③_join 只读线程对象,不动锁与任务状态。
+# wait_idle/cancel_all 建模不变(仍被模型用)。repro_findings 6/6 OK +
+# --passing 三不变量 PASS 后推进;--all 见门尾。
+# Advance note b4958df5 → 本票修复轮(OCR-2294-1 重启路径):
+# _tasks.py 新增 _restart_if_stopped(公有 enqueue 入口清 _stop_event 并把
+# 线程池补回 _concurrency)。不入模:模型永不置位 _stop_event,重启只把状态
+# 还原回模型恒有 worker 的不变式,建模动作/锁边界不变;重启只拿 _queue_cv
+# 且不在持 _lock 时调,锁序与既有单锁段同层。
+
+
+# Advance note 上一提交 → bfbf74227d975e292ac3420c9ec09e8728253f27(#2287 修复轮 2:OCR-2294-1/2 重启路径收口):
+# _tasks.py:① _stopping 旗(_shutdown 与 _stop_event 同段在 _queue_cv 内置;
+# _restart_if_stopped 同锁内双查——关停轮在飞时拒绝重启,消掉调度器 scan 尾
+# 在 _shutdown 与 _join 之间入队把停位清掉的窗口);② _join 入口在 _queue_cv
+# 内快照 self._workers,收口同锁复查停位(被清=中途发生过重启,如实回 False
+# 不给假成功),成功收口才清 _stopping。全部是登记动作(模型不建模
+# _shutdown/_join/_restart,_stop_event 模型永不置位),建模动作的
+# 前置/锁边界/步序零变化;_worker 一行未动。check.sh --passing 三结构不变量
+# PASS + repro_findings 6/6 OK + check.sh --all 9 不变量 PASS(见门尾)后推进。
