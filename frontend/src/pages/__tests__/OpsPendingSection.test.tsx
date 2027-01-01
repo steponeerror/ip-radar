@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import OpsPendingSection from "../OpsPendingSection";
 import { renderWithI18n } from "../../test/i18nTestUtils";
-import { getOpsItems, decideOpsItem, closeRecoveredOpsItems } from "../../api";
+import { getOpsItems, decideOpsItem, closeRecoveredOpsItems, postOpsReview } from "../../api";
 
 // #1218 前端切片:待处理面三件——① digest_ignore 分 tab「需裁决 / 低危已
 // 消化」(主树不再吃 active-but-digested 条目);② watch 天数档位下拉
@@ -15,6 +15,7 @@ vi.mock("../../api", async () => {
     getOpsItems: vi.fn(),
     decideOpsItem: vi.fn(),
     closeRecoveredOpsItems: vi.fn(),
+    postOpsReview: vi.fn(),
   };
 });
 
@@ -125,6 +126,43 @@ describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
     renderSection();
     fireEvent.click(await screen.findByRole("button", { name: "Watch for 7 more days" }));
     expect(vi.mocked(decideOpsItem)).toHaveBeenCalledWith("2026-12-10-item-aaaa000001", "watch", { days: 7 });
+  });
+});
+
+describe("OpsPendingSection — #2324 容量条目「关」键", () => {
+  const CAPACITY_ITEM = mkItem({
+    action: "review_disk_ledger",
+    cause_group: "capacity",
+    severity: "medium",
+    args: { ratio: 0.85, headroom_bytes: 100 },
+    dedup_key: { source: "disk_ledger", probe_class: "disk_usage", error_signature: "data_gt_80pct" },
+  });
+
+  it("点「关」→ postOpsReview(id, ignore, 固定 reason),行移除 + 节级回执", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([CAPACITY_ITEM]);
+    vi.mocked(postOpsReview).mockResolvedValue({
+      item: CAPACITY_ITEM.id, verdict: "ignore", status: "dismissed",
+      executed: false, proposal_only: false, precedent: null,
+      created: null, superseded: null, queue_appended: null, wake_at: null,
+    });
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+    expect(vi.mocked(postOpsReview)).toHaveBeenCalledWith(
+      CAPACITY_ITEM.id, "ignore", { reason: expect.stringContaining("容量条目") },
+    );
+    // 裁完即消:行移除 + role=status 回执(不随行消失,#156)
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Ignore" })).toBeNull());
+    const notice = screen.getByRole("status");
+    expect(notice.textContent).toContain("Capacity item closed (recorded as a precedent)");
+  });
+
+  it("关单失败 → role=alert 错误行,行不移除", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([CAPACITY_ITEM]);
+    vi.mocked(postOpsReview).mockRejectedValue(new Error("boom"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Ignore" })).not.toBeNull();
   });
 });
 

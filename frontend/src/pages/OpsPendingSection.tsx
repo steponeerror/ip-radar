@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { useI18n } from "../i18n";
 import {
-  getOpsItems, decideOpsItem, closeRecoveredOpsItems,
+  getOpsItems, decideOpsItem, closeRecoveredOpsItems, postOpsReview,
   isUnauthorized,
   type OpsItem, type OpsItemDecision,
 } from "../api";
@@ -19,7 +19,8 @@ import { useArrivalNow } from "./useArrivalNow";
 // 直裁与页面同一入口 _ops_review.decide,保证「Lark 点了停用,横幅同时消」
 // 是同一份状态);点完行即时移除(裁完即消)+ 弹提示(role=status)+
 // onDecided 通知横幅重拉。旧四键(同意/修改/忽略/稍后)不做——所有者裁的
-// 卡片两键就是全部;review 接口保留不显示(#739 §7 不做清单)。
+// 卡片两键就是全部;review 接口唯一的页面出口是容量条目的「关」键(#2324,
+// verdict=ignore 落判例,后端 review_item 既有校验兜底)。
 //
 // #1218 痛点3:digest_ignore(active 但健康轮已 refuted 消化)分进「低危
 // 已消化」tab,主树只留真要人裁的。tab 交互照本页既有风格(OpsPage 台账
@@ -55,6 +56,10 @@ function fmtDate(iso: string): string {
 }
 
 const WATCH_DAY_OPTIONS = [7, 30, 90] as const;
+// #2324 容量条目「关」键的固定人读理由:review ignore 必填 reason,这里
+// 不问人,判例里落一句能对账的话(为什么不用 watch:容量条目没有源可
+// 停用,唯一出口就是关单,理由写明是运营页人工关闭)。
+const CAPACITY_IGNORE_REASON = "运营页人工关闭:容量条目";
 type PendingTab = "needs" | "digest";
 
 export default function OpsPendingSection({ onUnauthorized, onDecided }: {
@@ -76,6 +81,26 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
   // tone: good = emerald(动作成功的正向回执);neutral = zinc(如「无可关
   // 条目」这类非错误非成功的如实反馈,评审 P1-2:不配成功绿)
   const [notice, setNotice] = useState<{ key: string; vars: Record<string, string>; tone: "good" | "neutral" } | null>(null);
+  // #2324 容量条目「关」:走 review ignore(关单落判例,不是 disable——
+  // 伪源没有可停用的源);成功回执同 decide 的节级 role=status。
+  const ignoreCapacity = (it: OpsItem) => {
+    if (busyId) return;
+    setBusyId(it.id); setError(null); setNotice(null);
+    postOpsReview(it.id, "ignore", { reason: CAPACITY_IGNORE_REASON })
+      .then(() => {
+        setNotice({ key: "ops.pending.done.ignore", vars: {}, tone: "good" });
+        setItems((m) => (m ?? []).filter((x) => x.id !== it.id));
+        onDecided();
+      })
+      .catch((e) => {
+        if (isUnauthorized(e)) { onUnauthorized(); return; }
+        setError(t("ops.pending.failed", {
+          msg: opsErrorText(t, e, t("ops.pending.loadFailed")),
+        }));
+      })
+      .finally(() => setBusyId(null));
+  };
+
   // #1245 一键关:确认弹层开关 + 请求在飞(防双击)
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -288,6 +313,18 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                       >
                         {t("ops.pending.disable")}
                       </button>
+                      )}
+                      {/* #2324 容量条目(disk_usage 伪源)唯一的关单出口:
+                          review ignore 落判例,行即时移除 */}
+                      {noDisable && (
+                        <button
+                          type="button"
+                          disabled={busyId != null}
+                          onClick={() => ignoreCapacity(it)}
+                          className="rounded-md border border-zinc-700 px-4 py-1.5 text-xs text-zinc-300 transition-colors hover:border-red-400/50 hover:text-red-400 disabled:opacity-40"
+                        >
+                          {t("ops.pending.ignore")}
+                        </button>
                       )}
                       <select
                         value={watchDays}
