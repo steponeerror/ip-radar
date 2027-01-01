@@ -118,7 +118,7 @@ class SourceRecords:
     v4 只用 st/en(u32);v6 另带 st_lo/en_lo(u64),st/en 装起点/终点的
     高 64 位(hi)——字段名沿用 v4 的以复用下游管道,hi/lo 对由调用方成对
     使用。闭终点原值(2^128−1 不拆,拆回绕归 build_table,与生产
-    _v6_pos_and_ranges 的 F1 同口径)。
+    _v6_pos_and_ranges 的 F1 同口径;该函数已随 #2308 删除,见 T17 工作日志)。
     """
 
     name: str
@@ -320,7 +320,7 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
             pts.append(_v6_struct(s.st, s.st_lo))
             eh, el = s.en, s.en_lo
             wrap = (eh == np.uint64(_MASK64)) & (el == np.uint64(_MASK64))
-            # F1(生产 _v6_pos_and_ranges 同口径):终点 = 2^128−1 的记录
+            # F1(生产已删的 _v6_pos_and_ranges 同口径,#2308 删,见 T17 工作日志):终点 = 2^128−1 的记录
             # 保留起点(已在 pts 里)、涂到轴尾闭区间,轴上不造 2^128−1
             # 合成点;en1 只收未回绕的(+1 后不回绕)
             e1h, e1l = _v6_en1(eh[~wrap], el[~wrap])
@@ -1162,7 +1162,8 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     n_items = write_sparse_idx(out / "starts.u32", out / "sparse.idx", _SPARSE_EVERY)
     with open(out / "sparse.idx", "rb") as f_sparse:
         # write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;docstring
-        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync)
+        # 「七个数据文件各 fsync」的口径在这里补齐(先例 _segtable._write_fsync,
+        # #2308 已删,见 T17 工作日志)
         os.fsync(f_sparse.fileno())
     if (out / "tseg.u32").stat().st_size // 4 != n_tseg:
         raise ValueError("proto-merged: tseg.u32 item count self-check mismatch")

@@ -904,8 +904,9 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     if len(names) > 65536:
         raise ValueError(
             f"segtable: {len(names)} sources exceed u16 source ids (65536)")
-    # R8/R9 生产口径与 v4 同一助手(#2308 修复轮;回退时 nb_dense = 0,
-    # enrich.u8 空文件,dense-only 桶事件流自然全滤空)
+    # R8/R9 生产口径与 v4 同一助手(#2308 修复轮)。回退时 dense_idx 为空,
+    # nb_dense = 0、enrich.u8 空文件(不滤空);若密集源占满整桶,桶内
+    # 全部成员都属密集位图,稀疏事件流对它们自然全滤空。
     dense_idx, fallback, max_dense = _dense_set_with_fallback(names)
     dense = len(dense_idx)
     nb_dense = (dense + 7) // 8

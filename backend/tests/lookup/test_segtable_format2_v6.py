@@ -354,8 +354,9 @@ def test_build_family_v6_dense_only_bucket_survives(tmp_path):
 # --------------------------------------- v6 写侧 R8/R9 密集口径(#2308 r1)----
 
 def _v6_dense_specs(root, dense=("dbip_city", "rir_org"),
-                    sparse=("bsrc",)):
-    """三源夹具:两个封闭名单内(密集)+ 一个名单外(稀疏),各一条 v6 记录。"""
+                    sparse=("bsrc",), sparse_extra=None):
+    """三源夹具:两个封闭名单内(密集)+ 一个名单外(稀疏),各一条 v6 记录;
+    sparse_extra 给稀疏源追加一条记录(如 8000::1/128 钉同桶密集+稀疏混合)。"""
     specs = []
     for name in dense + sparse:
         d = root / f"{name}.lmdb.1"
@@ -363,6 +364,8 @@ def _v6_dense_specs(root, dense=("dbip_city", "rir_org"),
         env = _make_env(d)
         net = "8000::/1" if name in dense else "2001:db8::/32"
         _put(env, *_v6_new_cidr(net))
+        if name in sparse and sparse_extra:
+            _put(env, *_v6_new_cidr(sparse_extra))
         env.close()
         specs.append(st.SourceSpec(
             name=name, epoch_dir=d, epoch_label="1",
@@ -408,12 +411,23 @@ def test_v6_dense_over_limit_falls_back_with_rule(tmp_path, monkeypatch):
 
 def test_v6_dense_at_limit_does_not_fall_back(tmp_path, monkeypatch):
     """边界钉子:len(dense_idx) == max_dense 不回退(>)不(≥);
-    meta 不写 fallback 键。"""
+    meta 不写 fallback 键;同桶密集+稀疏混合走真写侧,成员级断言。"""
     monkeypatch.setitem(st.TUNING, "max_dense", 2)
     root = tmp_path / "segdata"
     root.mkdir()
-    specs = _v6_dense_specs(root)
+    specs = _v6_dense_specs(root, sparse_extra="8000::1/128")
     meta = st.build_family("v6", root, sources=specs)
     assert "fallback" not in meta
     assert meta["dense_names"] == ["dbip_city", "rir_org"]
     assert meta["nb_dense"] == 1
+    target = Path(meta.get("dir", root / "segtable.v6.1"))
+    if not target.exists():
+        target = sorted(root.glob("segtable.v6.*"))[-1]
+    t = st.SegTable("v6", meta, target)
+    try:
+        probe = int(ipaddress.ip_address("8000::1"))
+        assert set(t.members(probe)) == {"dbip_city", "rir_org", "bsrc"}
+        assert set(t.members(int(ipaddress.ip_address("8000::2")))) == {
+            "dbip_city", "rir_org"}
+    finally:
+        t.close()
