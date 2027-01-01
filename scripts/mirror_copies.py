@@ -322,7 +322,7 @@ def report(vol: list[dict], mirrors: list[dict], *, data_dir: Path) -> dict:
         "offvolume_mirrors": mirrors,
         "offvolume_total_bytes": sum(m["bytes"] for m in mirrors),
         "sources_scanned": len(vol),
-        "entries_scanned": sum(len(r["kinds"]) and 0 for r in vol) or None,
+        "entries_scanned": None,  # main 里填主实扫值(纯函数不扫目录)
     }
 
 
