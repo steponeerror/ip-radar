@@ -267,6 +267,10 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
         lines.append(_canonical({"type": rec["type"], "key": rec["key"],
                                  "result": result}))
     epochs, epochs_md5 = _epochs_fingerprint(registry)
+    fullskip = _segtable_fullskip()
+    if any(fullskip.values()):
+        print(f"equiv dump: segtable fullskip sentinel fired {fullskip} "
+              "(#2337: 本进程里有查询被退全源直问)", file=sys.stderr)
     summary = {"schema": SCHEMA, "kind": "equiv-dump-summary",
                "n": len(records), "sha256": _sha256_of_lines(lines),
                "per_type": per_type, "seed": seed,
@@ -275,12 +279,28 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
                "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
                "keys_n": keys_n if only != "ip" else 0,
                "miss_keys": 3 * (miss_keys // 3) if only != "ip" else 0,
-               "only": only}
+               "only": only,
+               "segtable_fullskip": fullskip}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
     print(f"equiv dump: {len(records)} 样本 → {out}")
     print(f"per_type: {per_type}")
     print(f"sha256: {summary['sha256']}")
     return 0
+
+
+def _segtable_fullskip() -> dict[str, int]:
+    """段表全跳哨兵计数(#2337 加固):本次 dump 进程里 query_skip_names
+    按「表不可用」退全源直问的次数,按族记;读不到(开关关 / 无表 /
+    读数异常)记空 dict——bench 的等价门不因读数读不到而挂,异常打
+    stderr 一句留证据,不静默。"""
+    try:
+        from ipdb import _segtable
+        return {fam: n for fam, n in
+                _segtable.status()["fullskip_count"].items() if n}
+    except Exception as e:
+        print(f"equiv dump: segtable fullskip 读数失败({e!r}),摘要记空",
+              file=sys.stderr)
+        return {}
 
 
 def cmd_compare(a_path: Path, b_path: Path) -> int:
@@ -314,6 +334,15 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             and b_sum.get("pythonhashseed") is None):
         print("警告:两份 dump 都没设 PYTHONHASHSEED,键序可能不确定;"
               "重跑时统一 export PYTHONHASHSEED=0", file=sys.stderr)
+    # 全跳哨兵(#2337 加固):任一臂在 bench 里触发过「成员面回空 → 全源
+    # 直问」,该臂的段表跳过门对这次样本是瞎的(结果可能仍一致,但等价
+    # 没被验到)→ 退 1;老格式快照无此字段,照旧跳过检查。
+    a_fs = sum(a_sum.get("segtable_fullskip", {}).values())
+    b_fs = sum(b_sum.get("segtable_fullskip", {}).values())
+    if a_fs or b_fs:
+        print(f"segtable fullskip 哨兵触发:a={a_fs} b={b_fs}(#2337:"
+              "成员面回空退全源直问,段表跳过门未被验到)", file=sys.stderr)
+        return 1
     # (type, key) 序列检查先于长度检查:序列不同 = 样本集合不同,
     # 按型计数与长度报告都失去意义 → 退 2(P1-1)。两侧长度可不同,
     # 共同前缀一致时继续走到按型计数,尾部未配对记录单独报。

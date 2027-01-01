@@ -147,6 +147,8 @@ def _reset_segtable_state():
     st._long_deferred.clear()  # T21: 让路标记随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
+    st._fullskip_warned.clear()   # #2337 加固:全跳哨兵状态随降级态一起复位
+    st._fullskip_counts.clear()
 
 
 def _run_arm(arm, ip):
@@ -248,7 +250,9 @@ def test_reconcile_after_table_swap_removes_stale(seg_env):
     _registry.lookup_with_input("8.8.8.8")   # 这次 get_view 才换视图并对账
     with st._stale_lock:
         assert ("v4", "blocklist_de") not in st._stale
-    assert calls2 == []                  # 出集 → 非成员恢复跳过
+    # #2337 加固:8.8.8.8 无覆盖 → 成员面回空,全跳哨兵按表不可用退全源
+    # 直问;「出集恢复跳过」由上面的 stale 集合断言验证
+    assert sorted(calls2) == sorted(SOURCES)
 
 
 def test_startup_reconcile_puts_lagging_source_in_set(seg_env):
@@ -346,6 +350,36 @@ def test_members_bug_warns_once_across_queries(seg_env, caplog, monkeypatch):
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert st._degrade_counts.get("v4") == 3
+
+
+def test_fullskip_sentinel_empty_member_face_asks_all(seg_env, caplog,
+                                                     monkeypatch):
+    """#2337 加固:members() 静默回空(不抛,正是 #2337 bench 全空的
+    形态)→ 全跳哨兵:本次查询不跳任何源退全源直问,WARNING 每族每
+    进程一次、fullskip_count 累计;不置降级态(_degrade_counts 不动,
+    两态不混)。载入成功的 INFO(view loaded)单独断言,让 on 臂日志
+    能证明「表加载过」。"""
+    root, insts = seg_env
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        _registry.lookup_with_input("5.6.7.8")   # 首取:真实载入 + INFO
+        assert any("view loaded" in r.getMessage() for r in caplog.records)
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        calls = _query_spy(insts)
+        _registry.lookup_with_input("5.6.7.8")
+        assert sorted(calls) == sorted(SOURCES)   # 全源直问
+        assert st._fullskip_counts.get("v4") == 1
+        assert not st._degrade_counts             # 不混入降级态
+        assert len([r for r in caplog.records
+                    if r.levelno == logging.WARNING]) == 1
+        for _ in range(2):                        # 计数累计,告警不刷屏
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")
+            assert sorted(calls) == sorted(SOURCES)
+        assert st._fullskip_counts.get("v4") == 3
+        assert len([r for r in caplog.records
+                    if r.levelno == logging.WARNING]) == 1
+    assert st.status()["fullskip_count"] == {"v4": 3}
 
 
 # ------------------------------------------------- r2 修复用例(4 条)----

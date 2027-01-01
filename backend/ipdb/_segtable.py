@@ -2032,6 +2032,11 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     t = load(family, root)
     if t is None:
         return None
+    # #2337 加固:载入成功留一条 INFO,让 on 臂日志能证明「表加载过」
+    # (03:39 bench 全空时 on 臂日志无加载行,加载与否无法取证)。
+    logger.info("segtable %s: view loaded (format=%d, nseg=%d, names=%d, "
+                "face_pages=%s, face_rows=%s)", family, t.format, t.nseg,
+                len(t.names), t.meta.get("n_face_pages"), t.meta.get("n_rows"))
     # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次;先对账后发布
     # (r2 修,review-2192-r1 ③)——对账抛错时视图不入缓存,不会滞留。
     reconcile_view(t)
@@ -2307,6 +2312,11 @@ def _bloom_says_absent(family: str, name: str, block: int) -> bool:
 _degrade_lock = threading.Lock()
 _degraded: set[str] = set()
 _degrade_counts: dict[str, int] = {}
+# 全跳哨兵状态(#2337 加固,口径同 _degrade_*):query_skip_names 发现可
+# 跳集覆盖表内全部源时按表不可用处理退全源直问;计数进 status() 供运营
+# 轮与 bench 读。
+_fullskip_warned: set[str] = set()
+_fullskip_counts: dict[str, int] = {}
 
 
 def mark_source_stale(name: str) -> None:
@@ -2395,6 +2405,21 @@ def _note_recovered(family: str) -> None:
                 family)
 
 
+def _note_fullskip(family: str, n_names: int) -> None:
+    """全跳哨兵记账(#2337 加固):warning 每族每进程一次、计数每触发
+    累一(同 _note_degrade 口径)。只堵「回空不抛」,不置 _degraded——
+    抛错降级走 _note_degrade,两态不混。"""
+    with _degrade_lock:
+        _fullskip_counts[family] = _fullskip_counts.get(family, 0) + 1
+        first = family not in _fullskip_warned
+        _fullskip_warned.add(family)
+    if first:
+        logger.warning("segtable %s: query would skip all %d table sources "
+                       "(member face empty); table unusable for this "
+                       "address, all sources asked directly (#2337 sentinel)",
+                       family, n_names)
+
+
 def scan_view(family: str) -> "SegTable | None":
     """扫描接线的取视图(#2193 a3):开关关 / 无表 → None;load 抛错按族
     降级(_note_degrade,warning 每族每进程一次)返回 None。与 query_skip_names
@@ -2469,7 +2494,16 @@ def query_skip_names(addr) -> "frozenset[str] | None":
             except Exception:
                 logger.exception("segtable %s: bloom consult raised for %s", family, n)
                 return False
-        return frozenset(n for n in view.names if n not in member and _absent(n))
+        skip = frozenset(n for n in view.names if n not in member and _absent(n))
+    if skip and len(skip) == len(view.names):
+        # 全跳哨兵(#2337 加固):可跳集盖住表内全部源 = 成员面回空且无
+        # stale 可问——本次查询对源零敏感,读路径静默坏掉(成员面全空
+        # 正是 #2337 bench 的形态)也看不出。按「表对这个地址不可用」
+        # 处理:不跳任何源退全源直问(宁少算),计数照记、warning 每族
+        # 每进程一次(与 _degrade 同一套口径,见 _note_fullskip)。
+        _note_fullskip(family, len(view.names))
+        return None
+    return skip
 
 
 def _get_valve():
@@ -3130,17 +3164,20 @@ if __name__ == "__main__":
 
 def status(root: Path | None = None) -> dict:
     """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
-    [族], "degrade_count": {族: n}, "stale": n, "stale_bloom_n": n,
-    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。"""
+    [族], "degrade_count": {族: n}, "fullskip_count": {族: n}, "stale": n,
+    "stale_bloom_n": n, "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,
+    同 ``ptrs`` 精神)。fullskip_count = 全跳哨兵触发次数(#2337 加固)。"""
     with _degrade_lock:
         degraded = sorted(_degraded)
         counts = dict(_degrade_counts)
+        fullskip = dict(_fullskip_counts)
     with _stale_lock:
         stale_n = len(_stale)
         bloom_n = len(_stale_blooms)
         bloom_bytes = _bloom_bytes_locked()
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
-            "degraded": degraded, "degrade_count": counts, "stale": stale_n,
+            "degraded": degraded, "degrade_count": counts,
+            "fullskip_count": fullskip, "stale": stale_n,
             "stale_bloom_n": bloom_n, "stale_bloom_bytes": bloom_bytes}
 
 

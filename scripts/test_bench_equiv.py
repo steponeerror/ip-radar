@@ -374,6 +374,7 @@ def test_dump_keys_only_has_no_ip_rows_and_follows_keys_n(monkeypatch,
         assert sum(1 for r in recs if r["type"] == t) == 100
     s = _summary(out)
     assert s["only"] == "keys" and s["keys_n"] == 300 and s["miss_keys"] == 0
+    assert s["segtable_fullskip"] == {}   # #2337 加固:无段表环境记空 dict
 
 
 def test_dump_miss_keys_are_canonical_and_counted(monkeypatch, tmp_path):
@@ -431,6 +432,24 @@ def test_default_dump_keeps_today_key_quota(monkeypatch, tmp_path):
     assert cap["per_type"] == max(1, 60 // 3)
     s = _summary(out)
     assert s["only"] == "all" and s["keys_n"] == 60 and s["miss_keys"] == 0
+
+
+def test_compare_exits_1_when_segtable_fullskip_fired(tmp_path):
+    """#2337 加固:任一臂摘要 segtable_fullskip 非空 → 该臂在本次样本
+    里退过全源直问(成员面回空),跳过门没被验到 → 退 1;两边都是 0
+    / 字段缺席(老格式快照)照旧退 0。"""
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    recs = [_rec("1.1.1.1", 1)]
+    _write_dump(a, recs)
+    _write_dump(b, recs)
+    rc, out = _run_compare(a, b)
+    assert rc == 0 and "fullskip" not in out
+    s = _summary(a)
+    s["segtable_fullskip"] = {"v4": 5}
+    a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                           + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 1 and "a=5 b=0" in out
 
 
 def test_compare_reports_diffs_by_type(tmp_path):

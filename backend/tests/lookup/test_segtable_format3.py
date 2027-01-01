@@ -369,3 +369,43 @@ def test_warm_format2_list_unchanged(tmp_path, monkeypatch):
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
     assert got == {"starts.u32", "sparse.idx", "enrich.u8", "sbloom.bin"}
+
+
+def test_multipage_format3_matches_format2(tmp_path):
+    """#2337 盲区堵口:段数超过一页(PAGE_SEGS = 1024)的格式 3 表,成员
+    面跨页解码读侧与格式 2 逐地址等价(03:39 bench 全空的疑点之一就是
+    经 SegTable 的多页路径)。合成夹具:稀疏单点区间把 axis 撑到 2600+
+    段(3 页),密集源整段覆盖;探针钉每条间隔起/终两侧 + 三处页边界
+    两侧 + 固定种子随机 200 个;fmt2 / fmt3 members 全量一致,随机子样
+    再对暴力真值。"""
+    base = 100 * 2**24
+    ivs = [("abuseipdb", base + 3 * i, base + 3 * i) for i in range(1300)]
+    ivs += [("blocklist_de", base + 3 * i + 1, base + 3 * i + 1)
+            for i in range(0, 1300, 7)]
+    # 密集源一整条跨全表,富化位图行按段覆盖(页界两侧都有位)
+    ivs += [("danmeuk_tor", base - 500, base + 3 * 1299 + 500)]
+    d2, d3 = tmp_path / "f2", tmp_path / "f3"
+    meta2 = _write_format2_dir(d2, _NAMES, _DENSE, ivs)
+    _write_format2_dir(d3, _NAMES, _DENSE, ivs)
+    meta3 = _to_format3_inplace(d3)
+    assert meta2["nseg"] == meta3["nseg"] > 2 * 1024
+    assert meta3["n_face_pages"] >= 3      # 夹具自证:真的多页
+    t2 = st.SegTable("v4", meta2, d2)
+    t3 = st.SegTable("v4", dict(meta3), d3)
+    try:
+        rng = random.Random(2337)
+        probes: list[int] = []
+        for i in range(1300):
+            probes += [base + 3 * i - 1, base + 3 * i, base + 3 * i + 1]
+        # 轴上第 1024 / 2048 / 2601 段两侧(页界)+ 夹具外的两侧
+        axis = sorted({s for _, s, _ in ivs} | {e + 1 for _, _, e in ivs})
+        probes += [axis[1023], axis[1024], axis[2047], axis[2048],
+                   axis[2600], axis[2601], axis[0] - 1, axis[-1] + 1]
+        probes += [rng.randrange(base - 600, base + 4500) for _ in range(200)]
+        for a in probes:
+            assert t2.members(a) == t3.members(a), f"addr {a}"
+        for a in rng.sample(probes, 100):
+            assert t3.members(a) == _brute_members(_NAMES, ivs, a), f"addr {a}"
+    finally:
+        t2.close()
+        t3.close()
