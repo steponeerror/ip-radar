@@ -9,7 +9,25 @@
 - ``blk.off``:u32 × (页数 + 1),每页块起点,末项 = 文件长度。
 
 页号口径 = ``segno >> 10``,与 _segtable.py 的 ``_SPARSE_EVERY_DEFAULT = 1024`` 轴页一致。
-本模块只被测试、建表写侧(_segtable._build_v4/_build_v6)与开发子命令调用。
+写侧页宽写死 PAGE_SEGS 不收参数,读侧 ``_init_member_face``(_segtable.py)核
+meta.sparse_every == 1024(T41 起格式 3 是唯一读格式,读侧入參更名,转码子命令删)。
+
+生产现状(review-T38-r1 P2-D):生产读侧 ``_member_ids_at``(_segtable.py)调本模块
+``_decode_row`` 解行字典;建表写侧(_segtable._build_v4/_build_v6)直接调
+``write_member_face``;``verify`` 是自检入口(开发子命令,见 ``__main__``)。
+
+内存预算(实测 base67 7,609,473 段 / 13,798,987 成员,dev/2221-T38-bench/
+bench_write_face.py → bench_face_write.json,每相独立子进程取 VmHWM):
+- 分项读数用「相邻相减法」(各相 VmHWM 相减,load 相含 np.fromfile 瞬时峰),
+  只定上界,不是该相的真实占用(review-T38-r2 P3-A);指纹输出理论值
+  16 B/段 ≈ 122 MB(7,609,473 段)。311,832 KB 按二进制 = 304 MiB
+  (千进制写法 312 MB,两者勿混);
+- 输入三件 ≈ 304 MiB(基线);指纹相 ≈ +87 MiB(上界,含单块成员临时);
+- 分组相 ≈ +676 MiB(np.unique 结构化键 + inverse/rep 全表一次,峰值大头——
+  分块流式后仍随全表线性涨的是这一项);
+- face 写 ≈ +117 MiB(位图 reduceat + 行字典编码缓冲;rows.bin 实测 202,473 B)。
+全程峰值 ≈ 1.21 GB(写入器 + verify 合计的旧读数 1,469,124 KB,T37 门 2)。
+该读数是子进程实测,可用;分项相减只当上界读,分组相是大头这个结论成立。
 """
 from __future__ import annotations
 
@@ -24,6 +42,10 @@ PRES_BYTES = PAGE_SEGS // 8  # 128 B 存在位图
 WORDS = PRES_BYTES // 8  # 每页 16 个 u64 字
 # 双多项式指纹的基底(公开名,测试可注入缩小基底构造真撞车,r2 P2-B)
 HASH_BASES = (np.uint64(1099511628211), np.uint64(1469598103934665603))
+
+# 指纹 / 精确比对的段块大小(T38 分块流式):块内成员临时 ≈ 块段数 ×
+# 均宽 × 24 B,262,144 段 × 均宽 10 ≈ 60 MB 量级,足够向量化又不随全表涨
+_CHUNK_SEGS = 1 << 18
 
 def _leb128(x: int) -> bytes:
     if x < 0:
@@ -78,49 +100,89 @@ def _decode_row(buf: bytes, a: int, b: int) -> list[int]:
     return out
 
 
+def _fingerprints(members: np.ndarray, st: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """每段双 64 位多项式指纹,分块流式(T38,review-T37-r1 P2-B):
+    旧实现一条式建 q / pos / cs 全表临时数组(≈ 40 B/成员,2 亿成员
+    = 8 GB 级),改成按段块流式——成员侧临时数组只活一块,峰值 =
+    2 × 8 B/段(输出指纹)+ 单块成员临时(块内成员数 × ≈ 24 B;
+    _CHUNK_SEGS 段/块,成员侧 ≈ _CHUNK_SEGS × 均宽 × 24 B)。
+    公式与旧实现逐项同(cs0 领零前缀代替 where 哨兵,u64 溢出回绕同);
+    基底用模块常量 HASH_BASES(并 T37 终头后单一来源,测试同缝注入)。"""
+    n = len(st)
+    out = np.empty((2, n), dtype=np.uint64)
+    # 幂表只依赖 base 与最大位宽,与段块内容无关:提到块循环外按全表
+    # wmax 一次算好(OCR-2334-1 r3:块内重算每块 × 每基底一轮标量循环,
+    # 宽段多时累计到秒级;pos 上界 < w.max(),全表长度索引必安全)
+    wmax = int(w.max()) + 1 if n else 1
+    pws = []
+    for base in HASH_BASES:
+        pw = np.ones(wmax, dtype=np.uint64)
+        with np.errstate(over="ignore"):
+            for j in range(1, wmax):
+                pw[j] = pw[j - 1] * base
+        pws.append(pw)
+    for c0 in range(0, n, _CHUNK_SEGS):
+        c1 = min(c0 + _CHUNK_SEGS, n)
+        s = st[c0:c1]
+        ww = w[c0:c1]
+        a0 = int(s[0])
+        a1 = int(s[-1] + ww[-1])
+        m = members[a0:a1]
+        sl0 = s - a0
+        pos = np.arange(len(m), dtype=np.int64) - np.repeat(sl0, ww)
+        for bi, pw in enumerate(pws):
+            with np.errstate(over="ignore"):
+                cs0 = np.zeros(len(m) + 1, dtype=np.uint64)
+                np.cumsum(m.astype(np.uint64) * pw[pos], out=cs0[1:])
+                out[bi, c0:c1] = cs0[sl0 + ww] - cs0[sl0]
+    return out[0], out[1]
+
+
 def _group_rows(
     members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int
 ) -> tuple[np.ndarray, np.ndarray]:
-    """每段的行组号(0..G-1)及每行首次出现的段下标,按**内容**判等。
+    """每段的行组号(0..G-1)及每组首次出现的段下标,按**内容**判等。
 
     返回 ``(inv, first)``:inv = 每段行组号;first = 每组首次出现的段下标。
 
-    主路径:双 64 位多项式指纹分桶(np.unique,向量化);分桶后对每段与组代表
-    做逐成员精确比对(宽度已在键里,这里只比全部成员,向量化的 rep 法,
-    出处同原型 proto_f.py 的 segment_vs_class_rep_mismatch 核对)。指纹只在
-    桶间起速作用,最终判等一律是内容——所以多项式对「尾零」之类的结构性
-    碰撞(如行 [x] vs [x,0])不会漏成一行。指纹真撞车(不同内容同键)时
-    精确比对不过,响亮 raise,不退路不写错表(评审 r2 P2-B,主会话裁选修法 1)。
+    主路径:双 64 位多项式指纹分桶(np.unique,向量化;指纹按段块流式算,
+    见 _fingerprints);分桶后对每段与组代表做逐成员精确比对(宽度 +
+    全部成员,同样按段块流式),出处同原型 proto_f.py 的
+    segment_vs_class_rep_mismatch 核对。指纹只在桶间起速作用,最终判等
+    一律是内容;结构化键带宽度,尾零类结构性碰撞([x] vs [x,0])在键层
+    即分开(T37 评审 P3-D)。指纹真撞车(不同内容同键)时精确比对不过,
+    响亮 raise,不退路不写错表(T37-r2 评审 P2-B,主会话裁选修法 1)。
     """
     if n == 0:
         e = np.empty(0, dtype=np.int64)
         return e, e
-    q = np.arange(len(members), dtype=np.int64)
-    pos = q - np.repeat(st, w)
-    pmax = int(pos.max()) + 1
-    h = []
-    for base in HASH_BASES:
-        pw = np.ones(pmax, dtype=np.uint64)
-        with np.errstate(over="ignore"):
-            for j in range(1, pmax):
-                pw[j] = pw[j - 1] * base
-            cs = np.cumsum(members.astype(np.uint64) * pw[pos])
-            e = st + w - 1
-            s0 = st - 1
-            hv = cs[e] - np.where(s0 >= 0, cs[np.maximum(s0, 0)], np.uint64(0))
-        h.append(hv)
+    h0, h1 = _fingerprints(members, st, w)
     # 结构化键带宽度:尾零类结构性碰撞([x] vs [x,0])在键层即分开
-    # (评审 P3-D)
     rec = np.empty(n, dtype=[("a", "<u8"), ("b", "<u8"), ("w", "<u8")])
-    rec["a"], rec["b"], rec["w"] = h[0], h[1], w
+    rec["a"], rec["b"], rec["w"] = h0, h1, w
     _, inv = np.unique(rec, return_inverse=True)
     inv = inv.ravel().astype(np.int64)
-    # 精确内容比对:每段 vs 其组代表(逐成员,宽度已在键里)
+    # 精确内容比对:每段 vs 其组代表(宽度 + 逐成员),按段块流式
     first = np.empty(int(inv.max()) + 1, dtype=np.int64)
     first[inv[::-1]] = np.arange(n)[::-1]  # 每组首次出现的段下标
     rep = first[inv]
-    expected = members[np.repeat(st[rep], w) + pos]
-    if (expected != members).any():
+    bad = 0
+    for c0 in range(0, n, _CHUNK_SEGS):
+        c1 = min(c0 + _CHUNK_SEGS, n)
+        s = st[c0:c1]
+        ww = w[c0:c1]
+        a0 = int(s[0])
+        a1 = int(s[-1] + ww[-1])
+        m = members[a0:a1]
+        same_w = ww == w[rep[c0:c1]]
+        q = np.arange(len(m), dtype=np.int64)
+        # 索引目标是全表 members(输入本身,不算临时);临时数组只按块内成员建
+        expected = members[
+            np.repeat(st[rep[c0:c1]], ww)
+            + ((a0 + q) - np.repeat(s, ww))
+        ]
+        bad += int((~same_w).sum() + (expected != m).sum())
+    if bad:
         raise ValueError("指纹撞车:不同内容同键,精确比对不过(键应分开它们)")
     return inv, first
 
@@ -134,13 +196,13 @@ def write_member_face(
 ) -> dict:
     """从格式 2 的 (tseg, toff, members, nseg) 写出格式 3 的 4 个文件。
 
-    tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数
+    tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数。
 
-    内存预算:对全表一次性建临时数组,约 100 B/成员(每成员 7 个以上
-    8 B 临时);实测 base67 1,379 万成员峰值 1,469,124 KB(出处
-    work-log-2221-T37.md 门 2),当前上限 ≈ 2.5 GB(ulimit -v 2500000)。
-    真千源 2 亿成员约 20 GB,会撞上限——分块流式写入是 T38 的票
-    (见 task-T38.md),本票不流式。
+    峰值内存:分项实测读数见模块 docstring(base67 全程 ≈ 1.21 GB,
+    峰值大头是 _group_rows 的 np.unique,不是本函数的 face 写相);
+    分块流式消的是指纹与单块成员临时,分组全表线性项仍在。写侧页宽
+    写死 PAGE_SEGS=1024 不收参数;接线方(建表 / 转码)核对轴页宽与
+    它一致,_segtable 读侧已核(meta.sparse_every != 1024 拒载)。
     """
     tseg = np.asarray(tseg, dtype="<u4")
     toff = np.asarray(toff, dtype="<u4")

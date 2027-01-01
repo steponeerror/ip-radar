@@ -1411,18 +1411,25 @@ class SegTable:
                     f"starts count mismatch: hi={len(self._starts_hi)}"
                     f" lo={len(self._starts_lo)} != nseg {self.nseg}"
                 )
-        # nb_dense == 0 时 enrich.u8 是合法的 0 字节文件,mmap 不了,置 None
-        self._enrich = self._mm("enrich.u8") if self.nb_dense else None
-        if self._enrich is not None and self._enrich.size() != self.nseg * self.nb_dense:
+        # nb_dense == 0 时 enrich.u8 不存在,置 None;nseg == 0(nseg *
+        # nb_dense = 0)时它是合法的 0 字节文件,mmap 不了,置 None
+        # (review-T38-r1 P3-E 对齐)。allow_empty 放行的「恰 0 字节」
+        # 也要过同一条长度自检(review-T38-r2 P2-A:nb_dense > 0 且
+        # nseg > 0 而 enrich.u8 为 0 字节是半写产物,不能挪到查询路径)
+        self._enrich = self._mm("enrich.u8", allow_empty=True) if self.nb_dense else None
+        enrich_size = 0 if self._enrich is None else self._enrich.size()
+        if self.nb_dense and enrich_size != self.nseg * self.nb_dense:
             raise ValueError(
-                f"enrich size mismatch: {self._enrich.size()}"
+                f"enrich size mismatch: {enrich_size}"
                 f" != nseg {self.nseg} * nb_dense {self.nb_dense}"
             )
         # sparse.idx 读侧按族分派:v4 每项 8 B(起点 u32 + 段号 u32),
         # 拆两个 Python 列表预算好,查询只做 bisect;v6 每项 24 B,键是
         # (hi, lo) 二元组,尾项是段号 = nseg 的哨兵(v4 无哨兵)
         if family == "v4":
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype="<u4")
+            # nseg = 0 时 sparse.idx 是合法 0 字节文件(n_expect = 0;
+            # review-T38-r1 P3-E 对齐:与 members / strec 同语义)
+            sparse = self._arr("sparse.idx", "<u4")
             n_expect = (self.nseg + self._every - 1) // self._every
             if len(sparse) % 2 or len(sparse) // 2 != n_expect:
                 raise ValueError(
@@ -1432,7 +1439,7 @@ class SegTable:
             self._sparse_starts = sparse[0::2].tolist()
             self._sparse_segnos = sparse[1::2].tolist()
         else:
-            sparse = np.frombuffer(self._mm("sparse.idx"), dtype=_dt_sparse_v6())
+            sparse = self._arr("sparse.idx", _dt_sparse_v6())
             n_expect = (self.nseg + self._every - 1) // self._every
             if len(sparse) != n_expect + 1 or int(sparse[-1]["seg"]) != self.nseg:
                 raise ValueError(
@@ -1468,14 +1475,21 @@ class SegTable:
             raise ValueError(
                 f"segtable: sparse_every {self._every} != member-face page"
                 f" {_memberface.PAGE_SEGS}")
-        # 成员面四件(T37 写入器的布局;读法见 _member_ids_at)
-        self._strec = self._mm("strec.bin")
+        # 成员面四件(T37 写入器的布局;读法见 _member_ids_at3)
+        # strec.bin 0 字节合法(全密集族没有任何稀疏段,与格式 2 的
+        # members.u16 / tseg.u32 同语义):mmap 不了 0 字节文件,给空
+        # bytes,位图判读 int.from_bytes(b"") == 0 天然全未命中
+        strec_m = self._mm("strec.bin", allow_empty=True)
+        self._strec = b"" if strec_m is None else strec_m
         self._rows = self._mm("rows.bin", allow_empty=True)
+        # rows.bin 0 字节合法(全密集族 n_tseg = 0,行字典空;review-T38-r1 P1-A):
+        # 校验与错误消息都用 rows_len,不直接 len(None)
+        rows_len = 0 if self._rows is None else len(self._rows)
         self._rows_off = np.frombuffer(self._mm("rows.off"), dtype="<u4")
         self._blk_off = np.frombuffer(self._mm("blk.off"), dtype="<u4")
-        if len(self._rows_off) < 1 or int(self._rows_off[-1]) != len(self._rows):
+        if len(self._rows_off) < 1 or int(self._rows_off[-1]) != rows_len:
             raise ValueError(
-                f"segtable: rows.bin size {len(self._rows)}"
+                f"segtable: rows.bin size {rows_len}"
                 f" != rows.off tail "
                 f"{int(self._rows_off[-1]) if len(self._rows_off) else 'none'}")
         n_pages = (self.nseg + _memberface.PAGE_SEGS - 1) // _memberface.PAGE_SEGS
@@ -1589,9 +1603,10 @@ class SegTable:
                 if row[pos >> 3] >> (pos & 7) & 1:
                     out.add(did)
         self._row_pages += 1
-        page, loc = idx >> 10, idx & (_memberface.PAGE_SEGS - 1)
+        page, loc = divmod(idx, _memberface.PAGE_SEGS)
         a = int(self._blk_off[page])
-        # 存在位图整页 128 B 当一个大端序整数判:j = 整页里 loc 之前的
+        # 存在位图整页 128 B 当一个小端序整数判(写侧 pres 为 <u8 字、
+        # verify 同口径 bitorder="little"):j = 整页里 loc 之前的
         # 1 计数(不是当前 u64 字内的——记录是页全局按段号升序,首版只
         # 数本字内的前缀,位图跨字时行号错位、静默答错别的行,#2221 T38
         # 自测 v6 小表 66/130 两段踩实;T37 verify 页内 unpackbits 同口径)
@@ -1684,6 +1699,9 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
     if epoch is None:
         return True
     meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+    # 字面比 != FORMAT(T41 起 FORMAT = 3,唯一读格式):旧格式表读侧
+    # 拒载,用 != 而不是区间比较,任何偏差(旧两代或未来更高代)都排
+    # 一次重建升级
     return int(meta.get("format", 1)) != FORMAT
 
 
@@ -1761,6 +1779,13 @@ TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "night_tz": _NIGHT_TZ,
           "long_build_wall_mult": _LONG_BUILD_WALL_MULT}
 
+# 全跳探针阈值(#2337 r2,所有者裁决 2027-01-02):同一族连续这么多条
+# 查询全跳(可跳集盖住表内全部源)才做一次全源直问探针。先拍 256,
+# 出处 #2337(评审 P0:逐条「全跳 = 表不可用」判据会把合法无覆盖地址
+# 误降级);后续按运营轮读数校准。公开测试缝:测试从这里换小值
+# (同 GET_VALVE / SPAWN_BUILD 的缝口径,少记私有 patch)。
+FULLSKIP_PROBE_STREAK = 256
+
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
 _pending_lock = threading.Lock()
@@ -1816,6 +1841,13 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次;先对账后发布
     # (r2 修,review-2192-r1 ③)——对账抛错时视图不入缓存,不会滞留。
     reconcile_view(t)
+    # #2337 加固:载入成功留一条 INFO,让 on 臂日志能证明「表加载过」
+    # (03:39 bench 全空时 on 臂日志无加载行,加载与否无法取证);
+    # r2 修(review-2337-harden P2):挪到对账之后——对账抛错时视图没
+    # 入缓存,不能先写「loaded」。
+    logger.info("segtable %s: view loaded (format=%d, nseg=%d, names=%d, "
+                "face_pages=%s, face_rows=%s)", family, t.format, t.nseg,
+                len(t.names), t.meta.get("n_face_pages"), t.meta.get("n_rows"))
     with _view_lock:
         _views[family] = (epoch, t)
     # 恢复记账(OCR-2192-3):只在真正载入新视图的这里清降级;缓存命中
@@ -2088,6 +2120,16 @@ def _bloom_says_absent(family: str, name: str, block: int) -> bool:
 _degrade_lock = threading.Lock()
 _degraded: set[str] = set()
 _degrade_counts: dict[str, int] = {}
+# 全跳连续计数(#2337 r2,所有者裁决 2027-01-02:逐条「全跳 = 表不可
+# 用」判据作废——地址本就可以无任何源覆盖,8.8.8.8 既有断言即钉此;
+# 改成「连续全跳 → 探一次 → 真有源才降级」)。streak = 当前连续全跳数
+# (任一查询有成员或有可问源即清零);streak_max = 本进程最大连续值
+# (bench 摘要取证用);info_done = 探针无命中(合法无覆盖)的 INFO
+# 每进程每族一次。与 _degrade_* 同锁(_degrade_lock)。查询行为在探针
+# 之外与改动前完全一致:全跳照跳,零直问。
+_fullskip_streak: dict[str, int] = {}
+_fullskip_streak_max: dict[str, int] = {}
+_fullskip_info_done: set[str] = set()
 
 
 def mark_source_stale(name: str) -> None:
@@ -2154,15 +2196,17 @@ def reconcile_all_sources() -> None:
                              family)
 
 
-def _note_degrade(family: str, err: Exception) -> None:
-    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读。"""
+def _note_degrade(family: str, err: Exception, *,
+                  reason: str = "load failed") -> None:
+    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读;
+    reason = 日志里的原因短语(load 失败缺省 / #2337 r2 探针命中)。"""
     with _degrade_lock:
         _degrade_counts[family] = _degrade_counts.get(family, 0) + 1
         first = family not in _degraded
         _degraded.add(family)
     if first:
-        logger.warning("segtable %s: load failed (%s: %s); family falls "
-                       "back to direct queries", family,
+        logger.warning("segtable %s: %s (%s: %s); family falls "
+                       "back to direct queries", family, reason,
                        type(err).__name__, err)
 
 
@@ -2174,6 +2218,77 @@ def _note_recovered(family: str) -> None:
         _degraded.discard(family)
     logger.info("segtable %s: view recovered; member-skip path resumed",
                 family)
+
+
+def _note_fullskip(family: str) -> int:
+    """全跳连续计数(#2337 r2):本查询照旧全跳(零直问,行为与哨兵
+    引入前一致),只记账——streak 累一并返回新值、max 刷新;不清零、
+    不告警(告警在探针命中后的 _note_degrade / 无命中后的 INFO)。"""
+    with _degrade_lock:
+        n = _fullskip_streak.get(family, 0) + 1
+        _fullskip_streak[family] = n
+        if n > _fullskip_streak_max.get(family, 0):
+            _fullskip_streak_max[family] = n
+        return n
+
+
+def _note_fullskip_clear(family: str) -> None:
+    """任一查询有成员或有可问源 → 连续计数清零(#2337 r2 裁决 ①)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+
+
+def _note_fullskip_legit(family: str) -> None:
+    """探针无命中 = 合法无覆盖:INFO 每进程每族一次、连续计数清零,
+    不改行为(#2337 r2 裁决 ②)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+        first = family not in _fullskip_info_done
+        _fullskip_info_done.add(family)
+    if first:
+        logger.info("segtable %s: fullskip streak reached probe threshold "
+                    "but direct ask of table sources had no hits — "
+                    "addresses likely uncovered, skip path unchanged "
+                    "(#2337)", family)
+
+
+def _fullskip_probe(family: str, view: "SegTable", addr,
+                    skip: "frozenset[str]") -> "frozenset[str] | None":
+    """全跳探针(#2337 r2,所有者裁决):连续 FULLSKIP_PROBE_STREAK 条
+    全跳后对该地址真问一次表内非 stale 源——有命中 = 成员面静默回空
+    (正是 #2337 bench 形态)→ 走既有降级(_note_degrade,本查询返回
+    None、之后全源直问);无命中 = 合法无覆盖 → INFO 一次、连续计数
+    清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
+    过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
+    (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
+    = 证据不足,按无命中继续(宁少算,不降级)。"""
+    hits = False
+    try:
+        from ipdb import _registry
+        enabled = {s.name: s for s in _registry.default.enabled_sources()}
+        with _stale_lock:
+            askable = [n for n in view.names
+                       if (family, n) not in _stale and n in enabled]
+        for name in askable:
+            try:
+                if enabled[name].query(str(addr)):
+                    hits = True
+                    break
+            except Exception:
+                logger.exception("segtable %s: fullskip probe query failed "
+                                 "for %s; counted as no hit", family, name)
+    except Exception:
+        logger.exception("segtable %s: fullskip probe setup failed; "
+                         "counted as no hit", family)
+    if hits:
+        _note_fullskip_clear(family)
+        _note_degrade(family,
+                      ValueError("direct ask hit after fullskip streak"),
+                      reason="member face fullskip streak probed, direct "
+                             "ask has hits (#2337)")
+        return None
+    _note_fullskip_legit(family)
+    return skip
 
 
 def scan_view(family: str) -> "SegTable | None":
@@ -2209,11 +2324,14 @@ def scan_degrade(family: str, err: Exception) -> None:
 
 def query_skip_names(addr) -> "frozenset[str] | None":
     """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
-    源名集合(表收录 − 成员 − 过期源);None = 全源直问。
+    源名集合(表收录 − 成员 − 过期源);None = 全源直问(开关关 /
+    无表 / 该族已降级 / #2337 r2 探针命中)。
 
     每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
     逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
-    一律不跳。"""
+    一律不跳。可跳集盖住表内全部源(地址无任何源覆盖的合法全跳)不再
+    退全源直问:只记连续计数,达 FULLSKIP_PROBE_STREAK 才真问一次表内
+    源,有命中才降级(#2337 r2,出处 review-2337-harden P0)。"""
     if not segtable_enabled():
         return None
     family = "v4" if addr.version == 4 else "v6"
@@ -2228,13 +2346,19 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         return None
     if view is None:
         return None
+    with _degrade_lock:
+        if family in _degraded:
+            # 已降级(load 失败未恢复 / #2337 r2 探针命中成员面回空):
+            # 跳过门关闭,全源直问;恢复 = 载入新视图时的 _note_recovered。
+            return None
     try:
         member = frozenset(view.members(int(addr)))
     except (ValueError, KeyError, TypeError, IndexError):
         # 保留地址早被 lookup_with_input 守卫拦走,不该到这里;按族降级
         # 并留 bug 证据(任务书要点 3:不许吞)。
         logger.exception("segtable %s: members() raised for %s; bug", family, addr)
-        _note_degrade(family, ValueError("members() on collect path"))
+        _note_degrade(family, ValueError("members() on collect path"),
+                      reason="members() raised on collect path")
         return None
     block = _block_of(int(addr), family)
     with _stale_lock:
@@ -2250,7 +2374,18 @@ def query_skip_names(addr) -> "frozenset[str] | None":
             except Exception:
                 logger.exception("segtable %s: bloom consult raised for %s", family, n)
                 return False
-        return frozenset(n for n in view.names if n not in member and _absent(n))
+        skip = frozenset(n for n in view.names if n not in member and _absent(n))
+    if len(skip) == len(view.names):
+        # 全跳(可跳集盖住表内全部源,含 stale 里布隆说「不在」的)
+        # = 本次查询对源零敏感。#2337 r2 裁决:不再按「表不可用」退
+        # 全源直问——地址本就可以无任何源覆盖,逐条误降级(P0 已证);
+        # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
+        # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
+        if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
+            return _fullskip_probe(family, view, addr, skip)
+        return skip
+    _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
+    return skip
 
 
 def _get_valve():
@@ -2480,6 +2615,15 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
                     out = extra
             except Exception:
                 pass
+            # #2329:SIGTERM / SIGKILL 不经过子进程 build_family 的 except
+            # 兜底,暂存纪元目录(segtable.<族>.<纪元>/、buckets-tmp)由
+            # 父进程回收——确认到就等到死;等不到也清,残缺由下一次
+            # 成功提交的尾清与启动清扫兜底。ptr 仍指旧纪元,清理不动
+            # 现役目录。
+            removed = _cleanup_stale_family(family, root)
+            if removed:
+                logger.info("segtable %s: cleaned up interrupted build "
+                            "staging: %s", family, ", ".join(removed))
             tail = (out or b"")[-400:].decode(errors="replace").strip()
             if timed_out:
                 logger.warning("segtable %s: build timed out after %.0f s; old table kept: %s",
@@ -2903,17 +3047,24 @@ if __name__ == "__main__":
 
 def status(root: Path | None = None) -> dict:
     """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
-    [族], "degrade_count": {族: n}, "stale": n, "stale_bloom_n": n,
-    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。"""
+    [族], "degrade_count": {族: n}, "fullskip_streak": {族: n},
+    "fullskip_streak_max": {族: n}, "stale": n, "stale_bloom_n": n,
+    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。
+    fullskip_streak = 当前连续全跳数、fullskip_streak_max = 本进程最大
+    连续值(#2337 r2;探针见 _fullskip_probe)。"""
     with _degrade_lock:
         degraded = sorted(_degraded)
         counts = dict(_degrade_counts)
+        streak = dict(_fullskip_streak)
+        streak_max = dict(_fullskip_streak_max)
     with _stale_lock:
         stale_n = len(_stale)
         bloom_n = len(_stale_blooms)
         bloom_bytes = _bloom_bytes_locked()
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
-            "degraded": degraded, "degrade_count": counts, "stale": stale_n,
+            "degraded": degraded, "degrade_count": counts,
+            "fullskip_streak": streak, "fullskip_streak_max": streak_max,
+            "stale": stale_n,
             "stale_bloom_n": bloom_n, "stale_bloom_bytes": bloom_bytes}
 
 
@@ -2956,82 +3107,93 @@ def cleanup_stale(root: Path | None = None) -> list[str]:
     本函数若在别的进程建表途中跑,会把在途建表当孤儿删掉。这只在开
     IP_RADAR_SEGTABLE_BUILD 或多 worker 后才可能发生——补暂存名 + 探活
     之前不许开那两个开关(键表先例 _keytable.build_table +
-    test_opponent_cleanup_during_build_spares_inflight)。"""
+    test_opponent_cleanup_during_build_spares_inflight)。
+    单族规则本体在 _cleanup_stale_family(#2329 打断路径同规则复用:
+    父进程 terminate 后子进程的 except 兜底不跑,由父进程回收)。"""
     if os.environ.get("IP_RADAR_POOL_CHILD"):
         return []
     if root is None:
         from ipdb import _paths
         root = _paths.data_dir()
-    from ipdb._sources import _lmdb
 
     removed: list[str] = []
     for family in _FAMILIES:
-        base = table_base(family, root)
-        if not base.parent.is_dir():
+        removed.extend(_cleanup_stale_family(family, root))
+    return removed
+
+
+def _cleanup_stale_family(family: str, root: Path) -> list[str]:
+    """cleanup_stale 的单族本体(#2329 从中提出,打断路径复用):规则与
+    「宁少删」口径见 cleanup_stale docstring。返回删掉的名字(升序)。"""
+    from ipdb._sources import _lmdb
+
+    base = table_base(family, root)
+    removed: list[str] = []
+    if not base.parent.is_dir():
+        return removed
+    try:
+        cur = _lmdb.read_ptr(base)
+        ptr_present = _lmdb.ptr_path(base).exists()
+    except OSError as exc:
+        # ptr 读不出(EACCES / EIO 等):现役纪元不明,整族跳过,
+        # 不许把启动拖死(P2-2;任务书 §3.2「含 OSError」)
+        logger.warning("cleanup_stale %s: ptr read failed (%s); "
+                       "family skipped", base.name, exc)
+        return removed
+    if cur is not None:
+        keep = f"{base.name}.{cur}"
+    elif ptr_present:
+        # ptr 文件在、读不出:现役纪元不明,宁少删(_keytable 同款)
+        keep = "*"
+        logger.warning("cleanup_stale %s: ptr file present but unreadable; "
+                       "epoch dirs left untouched", base.name)
+    else:
+        keep = None
+    for child in sorted(base.parent.iterdir()):
+        name = child.name
+        if not name.startswith(base.name + "."):
             continue
+        suffix = name[len(base.name) + 1:]
         try:
-            cur = _lmdb.read_ptr(base)
-            ptr_present = _lmdb.ptr_path(base).exists()
-        except OSError as exc:
-            # ptr 读不出(EACCES / EIO 等):现役纪元不明,整族跳过,
-            # 不许把启动拖死(P2-2;任务书 §3.2「含 OSError」)
-            logger.warning("cleanup_stale %s: ptr read failed (%s); "
-                           "family skipped", base.name, exc)
-            continue
-        if cur is not None:
-            keep = f"{base.name}.{cur}"
-        elif ptr_present:
-            # ptr 文件在、读不出:现役纪元不明,宁少删(_keytable 同款)
-            keep = "*"
-            logger.warning("cleanup_stale %s: ptr file present but unreadable; "
-                           "epoch dirs left untouched", base.name)
-        else:
-            keep = None
-        for child in sorted(base.parent.iterdir()):
-            name = child.name
-            if not name.startswith(base.name + "."):
-                continue
-            suffix = name[len(base.name) + 1:]
-            try:
-                if suffix == "buckets-tmp":
-                    # 形状闸(P2-1):普通文件 / 符号链接交给不了 rmtree,
-                    # 静默空操作再报 removed 就是说谎
-                    if not (child.is_dir() and not child.is_symlink()):
-                        continue
+            if suffix == "buckets-tmp":
+                # 形状闸(P2-1):普通文件 / 符号链接交给不了 rmtree,
+                # 静默空操作再报 removed 就是说谎
+                if not (child.is_dir() and not child.is_symlink()):
+                    continue
+                if not _rmtree_gone(child):
+                    logger.warning(
+                        "cleanup_stale %s: failed to remove %s "
+                        "completely; left on disk", base.name, name)
+                    continue
+            elif suffix.isdigit() and suffix.isascii() and child.is_dir():
+                # isascii 闸(P3-1):isdigit 对 "²" 也 True,int() 却抛
+                # ValueError(非 OSError)会穿透;_lmdb.cleanup_stale 用 [0-9]+
+                if keep is None or (keep != "*" and name != keep):
                     if not _rmtree_gone(child):
                         logger.warning(
                             "cleanup_stale %s: failed to remove %s "
                             "completely; left on disk", base.name, name)
                         continue
-                elif suffix.isdigit() and suffix.isascii() and child.is_dir():
-                    # isascii 闸(P3-1):isdigit 对 "²" 也 True,int() 却抛
-                    # ValueError(非 OSError)会穿透;_lmdb.cleanup_stale 用 [0-9]+
-                    if keep is None or (keep != "*" and name != keep):
-                        if not _rmtree_gone(child):
-                            logger.warning(
-                                "cleanup_stale %s: failed to remove %s "
-                                "completely; left on disk", base.name, name)
-                            continue
-                    else:
-                        continue
-                elif (suffix.startswith("ptr.new.")
-                      and suffix[len("ptr.new."):].isascii()
-                      and suffix[len("ptr.new."):].isdigit()
-                      and child.is_file()):
-                    pid = int(suffix[len("ptr.new."):])
-                    if _pid_dead(pid):
-                        child.unlink(missing_ok=True)
-                    else:
-                        logger.warning("cleanup_stale %s: staged ptr %s owned "
-                                       "by live pid %d, skipping",
-                                       base.name, name, pid)
-                        continue
                 else:
                     continue
-            except OSError as exc:
-                logger.warning("cleanup_stale %s: failed to remove %s: %s",
-                               base.name, name, exc)
+            elif (suffix.startswith("ptr.new.")
+                  and suffix[len("ptr.new."):].isascii()
+                  and suffix[len("ptr.new."):].isdigit()
+                  and child.is_file()):
+                pid = int(suffix[len("ptr.new."):])
+                if _pid_dead(pid):
+                    child.unlink(missing_ok=True)
+                else:
+                    logger.warning("cleanup_stale %s: staged ptr %s owned "
+                                   "by live pid %d, skipping",
+                                   base.name, name, pid)
+                    continue
+            else:
                 continue
-            removed.append(name)
-            logger.info("cleanup_stale %s: removed %s", base.name, name)
+        except OSError as exc:
+            logger.warning("cleanup_stale %s: failed to remove %s: %s",
+                           base.name, name, exc)
+            continue
+        removed.append(name)
+        logger.info("cleanup_stale %s: removed %s", base.name, name)
     return removed

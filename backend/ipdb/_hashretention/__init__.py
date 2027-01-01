@@ -46,6 +46,8 @@ from ipdb._hashretention._hook import (
     seed_unarchived_sources,
     start_seed_background,
     stop_seed,
+    TUNING,                 # #2327:盘忙让路阈值(公开测试缝)
+    wait_disk_quiet,        # #2327:播种开轮前盘忙让路
 )
 
 __all__ = [
@@ -76,6 +78,8 @@ __all__ = [
     "catchup_candidates",     # #1989:补播名单(纪元等式,.count 升序)
     "catchup_enabled",        # #1989 R5:补播开关读数
     "seed_thread_alive",      # #1989:播种线程在跑与否(调度器重拉前看)
+    "TUNING",                # #2327:盘忙让路阈值
+    "wait_disk_quiet",       # #2327:播种开轮前盘忙让路
     "LagState",
     # ── H3(#1044)查询面 ──
     "apply_retention",

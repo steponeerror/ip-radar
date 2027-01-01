@@ -268,6 +268,9 @@ def test_query_skip_names_unchanged_semantics(tmp_path, monkeypatch):
             st._stale_blooms.clear()
         st._degraded.clear()
         st._degrade_counts.clear()
+        st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态复位
+        st._fullskip_streak_max.clear()
+        st._fullskip_info_done.clear()
 
 
 def test_close_still_branch_and_retry(big_table):

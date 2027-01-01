@@ -147,6 +147,9 @@ def _reset_segtable_state():
     st._long_deferred.clear()  # T21: 让路标记随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
+    st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
+    st._fullskip_streak_max.clear()
+    st._fullskip_info_done.clear()
 
 
 def _run_arm(arm, ip):
@@ -248,7 +251,9 @@ def test_reconcile_after_table_swap_removes_stale(seg_env):
     _registry.lookup_with_input("8.8.8.8")   # 这次 get_view 才换视图并对账
     with st._stale_lock:
         assert ("v4", "blocklist_de") not in st._stale
-    assert calls2 == []                  # 出集 → 非成员恢复跳过
+    # 8.8.8.8 无任何源覆盖 → 合法全跳照跳、零直问(#2337 r2:地址可以
+    # 无覆盖,哨兵旧语义已废);「出集恢复跳过」契约恢复原样。
+    assert calls2 == []
 
 
 def test_startup_reconcile_puts_lagging_source_in_set(seg_env):
@@ -345,7 +350,76 @@ def test_members_bug_warns_once_across_queries(seg_env, caplog, monkeypatch):
             assert sorted(calls) == sorted(SOURCES)
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 1
-        assert st._degrade_counts.get("v4") == 3
+        # #2337 r2 后第一次 members 抛错即降级,后续查询走降级门
+        # (query_skip_names 开头直接 None,不再到 members)→ 计数只 1;
+        # calls 断言不变(两态都是全源直问)。
+        assert st._degrade_counts.get("v4") == 1
+
+
+def test_fullskip_streak_probe_hits_degrades(seg_env, caplog, monkeypatch):
+    """#2337 r2 裁决 ②探针命中支:members() 静默回空(不抛,正是
+    #2337 bench 全空的形态)+ 直问真有源(9.9.9.9)→ 达阈值前的查询
+    照旧全跳零直问(行为与哨兵引入前一致);达阈值探针问表内源,有
+    命中 → 走既有降级(本查询退全源直问,WARNING 一条带原因),之后
+    查询走降级门全源直问。"""
+    root, insts = seg_env
+    monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        _registry.lookup_with_input("5.6.7.8")   # 首取:载入 + INFO
+        assert any("view loaded" in r.getMessage() for r in caplog.records)
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        for _ in range(2):                        # 未达阈值:全跳零直问
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("9.9.9.9")
+            assert calls == []
+        assert st._fullskip_streak.get("v4") == 2
+        calls = _query_spy(insts)                 # 第 3 条:探针 + 降级
+        _registry.lookup_with_input("9.9.9.9")
+        assert "abuseipdb" in calls               # 探针真问过且命中
+        assert sorted(set(calls)) == sorted(SOURCES)  # 本查询退全源直问
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "fullskip streak" in warnings[0].getMessage()
+    assert st._degraded == {"v4"}
+    assert st._degrade_counts == {"v4": 1}
+    assert st.status()["degrade_count"] == {"v4": 1}
+    # 之后查询:降级门关闭跳过,全源直问
+    calls = _query_spy(insts)
+    _registry.lookup_with_input("9.9.9.9")
+    assert sorted(calls) == sorted(SOURCES)
+    assert st._fullskip_streak_max == {"v4": 3}   # 本进程最大连续值留档
+
+
+def test_fullskip_streak_probe_misses_legit(seg_env, caplog, monkeypatch):
+    """#2337 r2 裁决 ②探针无命中支:members() 恒回空 + 地址无任何源
+    覆盖(8.8.8.8)→ 合法无覆盖:不降级、INFO 每进程每族一次、连续
+    计数清零,查询行为与哨兵引入前完全一致(每条都零直问;探针那一条
+    只有探针自己的表内源问询,collect 不多问)。"""
+    root, insts = seg_env
+    monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
+    _registry.lookup_with_input("5.6.7.8")   # 首取视图
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        for _ in range(2):                        # 未达阈值:零直问
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("8.8.8.8")
+            assert calls == []
+        calls = _query_spy(insts)                 # 第 3 条:探针无命中
+        _registry.lookup_with_input("8.8.8.8")
+        # 探针问过表内源(真问了一次),但 collect 不多问:探针问的源名
+        # 就是 spy 记下的全部调用
+        assert sorted(calls) == sorted(SOURCES)
+        legit = [r for r in caplog.records
+                 if r.levelno == logging.INFO
+                 and "probe threshold" in r.getMessage()]
+        assert len(legit) == 1
+        assert not st._degraded and not st._degrade_counts
+    assert st._fullskip_streak == {}              # 计数清零
+    assert st._fullskip_streak_max == {"v4": 3}
+    calls = _query_spy(insts)                     # 行为不变:又全跳零直问
+    _registry.lookup_with_input("8.8.8.8")
+    assert calls == []
 
 
 # ------------------------------------------------- r2 修复用例(4 条)----

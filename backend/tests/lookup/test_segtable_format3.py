@@ -169,3 +169,51 @@ def test_load_dispatches_format3(tmp_path, monkeypatch):
         ref.close()
         t.close()
     monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: target)
+
+
+# ---------------------------------------------------------------- T40-A 加固钉子移植(合并 origin/scale1000/T40-format3-default 时随读侧进来;
+# 原测试用格式 2 合成夹具,T41 删格式 2 后改真建表夹具重写)
+
+def test_sparse_every_mismatch_rejected(tmp_path):
+    """sparse_every 闸(review-T38-r1 P2-A):meta.sparse_every != 成员面
+    页宽 1024 → ValueError 点名 sparse_every,不静默错位读位图。"""
+    t, meta, target = _built_pair(tmp_path)
+    t.close()
+    bad = dict(meta, sparse_every=2048)
+    with pytest.raises(ValueError, match="sparse_every"):
+        st.SegTable("v4", bad, target)
+
+
+def test_zero_byte_enrich_u8_rejected(tmp_path):
+    """enrich.u8 恰 0 字节且 nb_dense > 0、nseg > 0(review-T38-r2 P2-A):
+    allow_empty 折成 0 后仍要过同一条长度自检,加载期拒载。"""
+    root = tmp_path / "seg"
+    target, meta = _build_table(root, _NAMES,
+                                {n: [(s, e)] for n, s, e in _INTERVALS}, _DENSE)
+    assert meta["nseg"] > 0 and meta["nb_dense"] > 0
+    (target / "enrich.u8").write_bytes(b"")
+    with pytest.raises(ValueError, match="enrich"):
+        st.SegTable("v4", meta, target)
+
+
+def test_dense_only_table_loads_zero_byte_face(tmp_path):
+    """全密集源表(全部源在封闭名单,n_tseg = 0)的格式 3 读侧
+    (review-T40-r1 P2-C / OCR-2336-1):write_member_face 在 n = 0 时写
+    rows.bin 0 字节,读侧 rows_len 按 0 校验,members() 回密集源集合,
+    不得在 _rows is None 上抛 TypeError(降级违约)。"""
+    names = ("dbip_city", "rir_org")
+    root = tmp_path / "seg"
+    blocks = {"dbip_city": [(2**16, 2**17 - 1)],
+              "rir_org": [(2**20, 2**20 + 2**12 - 1)]}
+    target, meta = _build_table(root, names, blocks, names)
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    assert (target / "rows.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta, target)
+    try:
+        assert t.members(2**16 + 5) == ["dbip_city"]
+        assert t.members(2**20 + 8) == ["rir_org"]
+        assert t.members(2**20 + 5) == ["rir_org"]
+        assert t.members(2**24) == []
+        assert t.row_pages_read() == 4  # 每查一次成员面 + 1(命中或未命中)
+    finally:
+        t.close()
