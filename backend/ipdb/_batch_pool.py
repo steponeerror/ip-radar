@@ -171,6 +171,14 @@ def _epoch_fingerprint():
         for fam, epoch in sorted(_segtable.ptrs().items()):
             if epoch is not None:
                 fp = fp + ((f"__segtable_{fam}__", str(epoch)),)
+    # #2221 T28:键表纪元入指纹——同段表口径(换表后成员名单可能变,
+    # 批池缓存须随换表失效)。开关关 / 没建过(ptr 缺)不入键,
+    # 指纹与旧口径逐字相同,也不多付 ptr 读。
+    from ipdb import _keytable
+    if _keytable.keytable_enabled():
+        epoch = _keytable.current_epoch()
+        if epoch is not None:
+            fp = fp + (("__keytable__", str(epoch)),)
     fp = fp + (int(now) // 300,)
     _fp_cache["entry"] = (now, _registry.default, _registry.default.version(), fp)
     return fp
@@ -455,6 +463,7 @@ def _ensure_fresh_registry():
     (_stream._lookup_key_chunk)开头同样调用,键行批查不再停在旧代。"""
     from ipdb import _registry
     from ipdb import _segtable
+    from ipdb import _keytable
     global _POOL_EPOCH_FP
     fp = _epoch_fingerprint()
     if fp != _POOL_EPOCH_FP:
@@ -465,6 +474,10 @@ def _ensure_fresh_registry():
         # 分支内做一次全源对账,再更新指纹锚(失败则下次变化重试)。
         if _segtable.segtable_enabled():
             _segtable.reconcile_all_sources()
+        # #2221 T28:键表同一分支一并对账(两步不许拆,注释同上);
+        # reconcile_all_sources 内部异常只日志,不拖累调用方。
+        if _keytable.keytable_enabled():
+            _keytable.reconcile_all_sources()
         _POOL_EPOCH_FP = fp
 
 

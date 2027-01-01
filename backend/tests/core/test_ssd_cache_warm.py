@@ -198,6 +198,30 @@ def test_round_all_includes_retention_index(tmp_path, monkeypatch):
     assert captured and root / "index.lmdb.5" / "data.mdb" in captured[0]
 
 
+def test_round_all_includes_keytable_files(tmp_path, monkeypatch):
+    """整读轮名单拼上键表三件(#2221 T28;review-T28-r1 P2 变异:
+    _round_all 漏拼 keytable_files() → 本条红)。清单构造不替身——
+    只桩掉文件发现,真走 _round_all 的拼接与保温消费。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    v4 = tmp_path / "v4.mdb"
+    v4.write_bytes(b"x")
+    monkeypatch.setattr(warm, "v4_data_files", lambda *a, **k: [v4])
+    kt_files = [tmp_path / "kt" / n for n in
+                ("kbloom.bin", "sparse.idx", "ebloom.bin")]
+    monkeypatch.setattr(warm, "keytable_files", lambda: kt_files)
+    captured = []
+    monkeypatch.setattr(warm, "warm_files", lambda paths, **k: captured.append(list(paths)))
+    warm._round_all()
+    assert captured
+    for p in kt_files:
+        assert p in captured[0]
+    # 没建过表(ptr 缺 → [])也不拦整读轮。
+    monkeypatch.setattr(warm, "keytable_files", lambda: [])
+    captured.clear()
+    warm._round_all()
+    assert captured
+
+
 def test_switch_off_retention_never_read(tmp_path, monkeypatch):
     """开关关着(IP_RADAR_DISK_CACHE_TIER≠1):不起线程,留档相关入口
     都不碰索引(变异:任何入口在关态摸 retention_index_files → 本条红)。"""
