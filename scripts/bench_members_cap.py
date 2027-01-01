@@ -810,7 +810,10 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
                 doc = None
         row["json_written"] = doc is not None
         if doc is None:
-            row["error"] = "run 退了但臂 JSON 没写出来(探针进程可能被 OOM 杀)"
+            # OCR-2343-1:按退码分开写,不把拒跑(2)和 OOM(137 常见)混成一句
+            row["error"] = (f"run 退码 {rc},臂 JSON 没写出来"
+                            if rc != 0 else
+                            "run 退 0 但臂 JSON 没写出来")
             # scope 一退 cgroup 就删了,oom_kill 读不到是真的(任务书 §3.6
             # 要记 systemd-run 退码和 oom_kill):写明 null 与取证途径,
             # 不留「可能」给读数人猜(评审 r1 P2-4)
@@ -882,9 +885,10 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
     print(f"bench-members-cap: run-all wall_s={run_doc['wall_s']} "
           f"skipped={len(skipped)} shrunk={len(shrunk)} "
           f"stop_reason={stop_reason}")
-    # 评审 r1 P2-3:全跳 / 中途停不许报 0(调度方看退码以为跑完);
-    # 退 1 = 有臂被跳或停,2 留给预检不过
-    return 1 if (skipped or stop_reason) else 0
+    # 评审 r1 P2-3 + OCR-2343-1(high):全跳 / 中途停 / 臂没落盘都不许报 0
+    # (调度方看退码以为跑完);退 1 = 有臂被跳、停或 JSON 没写出,2 留给预检不过
+    not_written = [r["spec"] for r in arm_rows if not r.get("json_written")]
+    return 1 if (skipped or stop_reason or not_written) else 0
 
 
 # ── summarize(任意处)─────────────────────────────────────────────

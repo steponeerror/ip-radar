@@ -206,6 +206,9 @@ def test_run_all_shrinks_window_over_budget(tmp_path, monkeypatch):
         unit = next(a for a in argv if a.startswith("--unit="))
         name = unit[len("--unit=t43-"):].rsplit("-", 1)[0]
         wall = 900.0 if name == "rebuild-f3-c1500" else 10.0
+        # 真 run 落盘臂 JSON;假 runner 也写,不然 OCR-2343-1 的新退码口径
+        # (臂没落盘 = 退 1)会把这条「收缩非失败」测试误红
+        (out / f"{name}.json").write_text(json.dumps({"empty_members": 0}))
         return 0, wall
 
     rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
@@ -259,8 +262,9 @@ def test_run_all_oom_row_notes_scope_gone(tmp_path, monkeypatch):
     def _runner(argv):
         return 137, 1.0  # OOM 杀典型退码;scope 退了,臂 JSON 没写出来
 
-    bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
-                    runner=_runner)
+    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                         runner=_runner)
+    assert rc == 1  # OCR-2343-1:臂 JSON 没落盘也不许退 0,调度方要能看出没跑完
     doc = json.loads((out / "run-all.json").read_text())
     row = doc["arms"][0]
     assert row["json_written"] is False
