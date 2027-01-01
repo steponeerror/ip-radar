@@ -1718,6 +1718,133 @@ def test_v6_verify_ok_and_red_on_corruption(tmp_path):
     assert rc == 1
 
 
+# ── 格式 3 verify(cmd_verify face 分支;T39 一审 P2-B)────────────
+
+
+def _make_face_table(tmp_path, family):
+    """格式 2 小表 → transcode 出成员面 → 删成员三件 → meta format=3 +
+    按登记处重算 digest(过渡期目录里 sbloom.bin 暂留但不在 digest 名单)。
+    返回 (表目录, 桶目录)。两个源:段上成员集合有 {a} / {b} / {a,b} 三种,
+    行字典 ≥ 2 行且存在单源行(seg_mismatch 变异用)。"""
+    from ipdb import _memberface
+    from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
+    b = 1 << 56
+    if family == "v6":
+        sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+                   _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x20 + 0x200, 0)])]
+        extra = ["--family", "v6"]
+    else:
+        sources = [_src("a", [(0x20, 0x4000)]), _src("b", [(0x100, 0x200)])]
+        extra = []
+    bdir = tmp_path / "bkt"
+    proto_merged.write_buckets(sources, bdir, family=family)
+    out = tmp_path / "tbl"
+    assert proto_merged.main(["build", "--buckets", str(bdir),
+                              "--out", str(out)] + extra) == 0
+    _memberface.transcode(out, out)
+    for f in ("members.u16", "tseg.u32", "toff.u32"):
+        (out / f).unlink()
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    meta["format"] = 3
+    files = _FORMAT3_FILES_V6 if family == "v6" else _FORMAT3_FILES
+    meta["content_digest"] = proto_merged.content_digest(out, files)
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                   encoding="utf-8")
+    return out, bdir
+
+
+def _face_verify_args(out, bdir, family):
+    extra = ["--family", family] if family == "v6" else []
+    return (["verify", "--table", str(out), "--buckets", str(bdir),
+             "--sample", "100000"] + extra)
+
+
+def _rewrite_meta(out, mut):
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    mut(meta)
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                   encoding="utf-8")
+
+
+@pytest.mark.parametrize("family", ["v4", "v6"])
+def test_verify_format3_face_ok_then_structure_red(tmp_path, capsys, family):
+    out, bdir = _make_face_table(tmp_path, family)
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
+    assert rc == 0
+    assert "face=1" in capsys.readouterr().out
+    # meta n_tseg 虚报 +1 → popcount 核对红(变异把 popcount 核对删掉则此例转绿)
+    _rewrite_meta(out, lambda m: m.__setitem__("n_tseg", m["n_tseg"] + 1))
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
+    assert rc == 1
+    assert "verify structure" in capsys.readouterr().err
+    # meta n_members 虚报 +1(同时把 n_tseg 改回去,单独打这条核对;
+    # 变异把核对删掉则此例转绿)
+    def _bump_n_members(m):
+        m["n_members"] += 1
+        m["n_tseg"] -= 1
+    _rewrite_meta(out, _bump_n_members)
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
+    assert rc == 1
+    assert "verify structure" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("family", ["v4", "v6"])
+def test_verify_format3_row_content_red_is_seg_mismatch(tmp_path, capsys, family):
+    out, bdir = _make_face_table(tmp_path, family)
+    from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
+    # 改行字典里一条单源行的来源号字节(等长改写,长度与计数不变):
+    # 该行映射的段成员表变 → 对拍 seg_mismatch,结构自证仍绿
+    roff = np.fromfile(out / "rows.off", dtype="<u4")
+    data = bytearray((out / "rows.bin").read_bytes())
+    flipped = False
+    for r in range(len(roff) - 1):
+        pos = int(roff[r])
+        if data[pos] == 1 and data[pos + 1] != 1:  # k=1 的单源行,来源号 != 1
+            data[pos + 1] = 1
+            flipped = True
+            break
+    assert flipped, "夹具应有 k=1 且来源号 != 1 的行"
+    (out / "rows.bin").write_bytes(bytes(data))
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    files = _FORMAT3_FILES_V6 if family == "v6" else _FORMAT3_FILES
+    meta["content_digest"] = proto_merged.content_digest(out, files)
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                   encoding="utf-8")
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
+    assert rc == 1
+    assert "seg_mismatch=" in capsys.readouterr().err
+
+
+def test_verify_format3_empty_off_file_is_structure_error(tmp_path, capsys):
+    # rows.off 截成 0 字节 → 干净的 structure 行,不回溯(一审 P3-B)
+    out, bdir = _make_face_table(tmp_path, "v4")
+    from ipdb._segtable import _FORMAT3_FILES
+    (out / "rows.off").write_bytes(b"")
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    meta["content_digest"] = proto_merged.content_digest(out, _FORMAT3_FILES)
+    (out / "meta.json").write_text(json.dumps(meta, ensure_ascii=False),
+                                   encoding="utf-8")
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, "v4"))
+    assert rc == 1
+    assert "verify structure" in capsys.readouterr().err
+
+
+def test_verify_format3_meta3_but_face_files_missing(tmp_path, capsys):
+    # meta.format=3 但成员面缺件 → 结构错,不靠文件嗅探(一审 P3-A)
+    out, bdir = _make_face_table(tmp_path, "v4")
+    (out / "rows.bin").unlink()
+    (out / "strec.bin").unlink()
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, "v4"))
+    assert rc == 1
+    assert "缺成员面文件" in capsys.readouterr().err
+
+
 def test_v6_equiv_against_production_view(tmp_path, monkeypatch):
     # equiv v6 管道:抽样(随机 128 位 / 桶记录中点 / 每源首条)对拍;
     # 生产段表用替身实现(真库要 LMDB 纪元,由 #2288 读数 PR 用真表对拍)
