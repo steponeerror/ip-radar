@@ -88,6 +88,7 @@ import argparse
 import bisect
 import collections
 import concurrent.futures
+import concurrent.futures.process  # BrokenProcessPool 在懒加载属性里,except 子句现取会 AttributeError
 import hashlib
 import ipaddress
 import json
@@ -1477,12 +1478,21 @@ def cmd_build(args) -> int:
               file=sys.stderr)
         return 2
     try:
-        # family 参数单一入口(task-T13 §4.2):v4/v6 的分派收在
-        # build_table 里,调用方不自己选函数
-        stats, _n_items = build_table(bdir, out_dir, dense_names,
-                                      args.max_dense,
-                                      n_buckets_bits=args.bucket_bits,
-                                      jobs=args.jobs, family=family)
+        try:
+            # family 参数单一入口(task-T13 §4.2):v4/v6 的分派收在
+            # build_table 里,调用方不自己选函数
+            stats, _n_items = build_table(bdir, out_dir, dense_names,
+                                          args.max_dense,
+                                          n_buckets_bits=args.bucket_bits,
+                                          jobs=args.jobs, family=family)
+        except concurrent.futures.process.BrokenProcessPool as e:
+            # OCR 二轮评论 1:--jobs > 1 时 worker 被看门狗杀
+            # (BrokenProcessPool,RuntimeError 子类)不在下面的
+            # (OSError, ValueError) 里,会把半成品留在 --out 里让重跑撞
+            # 「out dir not empty」;转 OSError 走下面同一套清理契约,
+            # 文案带上原始异常
+            raise OSError(
+                f"build worker pool broken: {e}") from e
     except (OSError, ValueError) as e:
         # 缺键 / 桶文件长度不是记录宽的倍数 / 桶内记录越界 / 来源数超 u16 硬界
         # = 坏输入退 1;目录读不到走上面的 2。中途失败清掉本次新建的输出件,
@@ -2365,7 +2375,8 @@ def main(argv=None) -> int:
     pd.add_argument("--jobs", type=_bounded_int(1), default=1,
                     help="桶级并行度(2286):每桶片段各自算、按桶序拼接,"
                          "产物与 --jobs 1 逐字节相同;并行度上限由内存锁口径定"
-                         "(单路峰值 × jobs 要在 8 GB 内)")
+                         "(单路峰值 × jobs 要在 8 GB 内);仅 v4 生效,"
+                         "--family v6 时忽略")
     pd.set_defaults(fn=cmd_build)
 
     pq = sub.add_parser("query", help="读侧:打一个地址该问哪些源(段号 + 成员名单)")
