@@ -1292,7 +1292,7 @@ def test_pace_sleep_counted_outside_timings(scan_env, monkeypatch):
 
 def test_early_break_does_not_pace(scan_env, monkeypatch):
     """提前中止不停(任务书 §4 口径 2):消费者 break 后 _pace 不再睡。
-    先全量数清完整扫描会睡几次,再提前 break:break 后未读完的源不再补睡
+    提前 break:break 后未读完的源不再补睡
     (变异:finally 里不看 done 就 _pace → 关生成器时逐源补睡,红)。"""
     monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", "0.01")
     import time as _time
@@ -1330,7 +1330,10 @@ def test_pace_knob_parsing(scan_env, monkeypatch, caplog):
         # 非有限值也拦(OCR-2315-1):inf 经 time.sleep 抛 OverflowError,
         # nan 比较恒假静默不停;"1e999" 经 float() 得 inf,同一条分支。
         # 有限巨值走上限分支(二审 OCR-2315-1):1e10 过 isfinite,
-        # time.sleep(1e10) 抛 OverflowError 炸扫描;= 上限的值合法。
+        # time.sleep(1e10) 抛 OverflowError 炸扫描;= 上限的值合法,
+        # 恰好越界的不行(三审 P3:判据变异成 >= 时此断言会红)。
+        monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", "3600")
+        assert scan_pace_s() == 3600.0
         for bad in ("inf", "1e999", "nan", "1e10", "3600.01"):
             caplog.clear()
             monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", bad)

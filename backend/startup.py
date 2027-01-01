@@ -208,6 +208,14 @@ def _ensure_segtable(*, _reset_flag: bool = False) -> None:
     from ipdb import _segtable
     if not _segtable.segtable_enabled():
         return
+    # 启动孤儿清扫(设计 §5.4;T22):建表链路接起来之前先清一次段表
+    # 孤儿(非现役纪元目录 / buckets-tmp / 死 pid 暂存 ptr;命名规则认不
+    # 出的一律不碰,宁少删)。只在装配时调一次,幂等靠 _segtable_installed。
+    removed = _segtable.cleanup_stale()
+    if removed:
+        logging.getLogger(__name__).info(
+            "segtable: startup cleanup removed %d orphan path(s): %s",
+            len(removed), ", ".join(removed))
     from ipdb._registry import manager
     manager.register_terminal_hook(_segtable.on_task_terminal)
     # 格式 2 升级重建(#2221 §4.2):注册钩子后按 needs_rebuild 排一次
