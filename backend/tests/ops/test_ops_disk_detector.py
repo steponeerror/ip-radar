@@ -9,7 +9,10 @@
 - 幂等由条目库保证:同 dedup_key 在飞不双开,第二次 created is False;
 - capacity 在 CAUSE_GROUPS 且不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS
   (只报 = 人裁终局);
-- 只写 ops 树,不碰数据目录其它任何文件(只报自证);
+- 账本量不全(complete=false,r1 评审 P1):线下不开条目但 warning
+  留痕;过线条目标注「占用是下界」(原语 2);
+- 只写 ops 树,不碰数据目录其它任何文件(只报自证;通知链的
+  alerts.db 除外,测试 6 已移出);
 - 产条后经 _ops_notify.item_created 通知(带 dedup_key)。
 
 ledger_fn 用闭包返回固定字典(键照合入版 _disk_ledger.ledger);impact /
@@ -46,8 +49,9 @@ def _read_items(ops_env) -> list[dict]:
     return out
 
 
-def _fake_ledger(ratio, total_limit=60 << 30):
-    """固定账本字典闭包(键照合入版 _disk_ledger.ledger;数值只填探测器读的键)。"""
+def _fake_ledger(ratio, total_limit=60 << 30, complete=True, gaps=0):
+    """固定账本字典闭包(键照合入版 _disk_ledger.ledger;数值只填探测器读的键);
+    complete / gaps 是 r1 评审 P1 的缝(量不全面)。"""
     data_bytes = int(total_limit * ratio)
 
     def fn(limit_bytes=total_limit):
@@ -63,8 +67,8 @@ def _fake_ledger(ratio, total_limit=60 << 30):
             "fs_total_bytes": 100 << 30,
             "fs_used_bytes": 50 << 30,
             "fs_free_bytes": 50 << 30,
-            "complete": True,
-            "unmeasured": [],
+            "complete": complete,
+            "unmeasured": [f"/data/gone-{i}" for i in range(gaps)],
             "categories": {"source_v4": {"bytes": data_bytes, "entries": 3}},
             "residue": {"bytes": 0, "entries": 0, "top": []},
         }
@@ -137,8 +141,8 @@ def test_capacity_in_cause_groups_not_autoclose():
 # ── 6. 只写 ops 树(只报自证) ────────────────────────────────
 
 def test_detector_touches_only_ops_tree(mod, ops_env, monkeypatch):
-    # alerts.db 指到数据目录外:_ops_notify 链会初始化它,那是既有通知
-    # 基建的写,不是探测器的;本测试只看探测器自己的写面(ops 树)。
+    # alerts.db 指到数据目录外:除通知链的 alerts.db(本测试移出,
+    # 那是既有通知基建的写)之外,探测器自己的写面只有 ops 树。
     monkeypatch.setenv("IP_RADAR_ALERTS_DB", str(ops_env.parent / "state.db"))
     (ops_env / "a.csv").write_bytes(b"x" * 65536)
     lmdb = ops_env / "a.csv.lmdb.1"
@@ -172,3 +176,42 @@ def test_notify_called_with_dedup_key(mod, ops_env, monkeypatch):
     assert len(seen) == 1
     assert seen[0]["dedup_key"]["probe_class"] == "disk_usage"
     assert seen[0]["dedup_key"]["source"] == "disk_ledger"
+
+
+# ── 8. 账本量不全 · 线下:不开条目但不静默(r1 评审 P1,先红) ──
+
+def test_below_line_with_gaps_warns_no_item(mod, ops_env, caplog):
+    """complete=false 且线下:无证据不开条目(无证据即无话),但打
+    warning 留痕(原语 2「无证据 ≠ 清白」,T34 契约「不静默」)。"""
+    import logging
+    with caplog.at_level(logging.WARNING, logger="ipdb._ops_detectors"):
+        res = mod.run_disk_detector(
+            ledger_fn=_fake_ledger(0.08, complete=False, gaps=2))
+    assert res is None
+    assert _read_items(ops_env) == []
+    assert any("量不全" in r.getMessage() and "2" in r.getMessage()
+               for r in caplog.records), [r.getMessage() for r in caplog.records]
+
+
+# ── 9. 账本量不全 · 过线:条目标注「占用是下界」(r1 评审 P1,先红) ──
+
+def test_over_line_with_gaps_marks_lower_bound(mod, ops_env):
+    """complete=false 且过线:照开条目,但 evidence 带 complete /
+    unmeasured_count,summary 标注缺口与下界(原语 2)。"""
+    mod.run_disk_detector(ledger_fn=_fake_ledger(1.2, complete=False, gaps=3))
+    items = sorted((ops_env / "ops" / "items").glob("*.md"))
+    text = items[0].read_text(encoding="utf-8")
+    fm_text = text[text.find("\n---\n", 4) + 5:]
+    assert "complete: false" in text
+    assert "unmeasured_count: 3" in text
+    assert "缺口 3 项" in fm_text
+    assert "下界" in fm_text
+
+
+# ── 10. 过线 impact 写「已超」,不写负余量(r1 评审 OCR-2321-2,先红) ──
+
+def test_over_line_impact_says_exceeded(mod, ops_env):
+    mod.run_disk_detector(ledger_fn=_fake_ledger(1.2))
+    impact = _read_items(ops_env)[0]["impact"]
+    assert "已超 60 GB 线" in impact
+    assert "-3" not in impact and "离 60 GB 线 -" not in impact

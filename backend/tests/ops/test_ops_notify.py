@@ -17,6 +17,7 @@ from ipdb import _alerts, _ops_items, _ops_notify, _ops_store
 
 KEY403 = "spamhaus_drop|download|http_403"
 KEYGEN = "uribl|probe|timeout"   # 要裁类(非缺 key 族)
+KEYDISK = "disk_ledger|disk_usage|data_gt_80pct"   # 盘账本条目(PR #2321)
 
 
 @pytest.fixture
@@ -168,6 +169,17 @@ def test_after_round_echo_round_zero_feed(ops_env, delivered):
     assert delivered == []
     assert _alerts.list_ops_keys(
         _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
+
+
+def test_render_event_disk_usage_plain_text_no_card(ops_env):
+    """PR #2321 评审 OCR-2321-3(#2178 R3 先例):盘账本条目不是
+    「源持续异常」,停用/继续观察文案不成立——纯文本指路,不带卡
+    (同缺 key 族,分叉 D)。"""
+    msg = _ops_notify._render_event(KEYDISK, "event", None)
+    assert msg["title"] == "ipradar: 待裁 disk_ledger(数据目录对 60 GB 线)"
+    assert "60 GB 线" in msg["body"]
+    assert "停用" not in msg["body"] and "持续异常" not in msg["body"]
+    assert msg.get("card") is None
 
 
 def test_render_event_copy_forks_on_card_leg(ops_env):

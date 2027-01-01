@@ -74,9 +74,11 @@ DOWNLOAD_FAIL_HIGH_THRESHOLD = 3
 # 闭集,新组须经 spec 裁决入此表,不许调用点散写字面。
 CAUSE_GROUPS = ("download_failure", "staleness", "redundancy", "capacity")
 CAUSE_DOWNLOAD_FAILURE, CAUSE_STALENESS, CAUSE_REDUNDANCY, CAUSE_CAPACITY = CAUSE_GROUPS
-# capacity(#2221 T35,所有者裁 R18):盘账本探测器专用——数据目录对 60 GB
-# 线的占用;不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局);
-# 待所有者裁(R18),裁定前不许别处复用;裁定不同只改这一处常量。
+# capacity(#2221 T35,待所有者裁 R18):盘账本探测器专用——数据目录对 60 GB
+# 线的占用;不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(只报,人裁终局)。
+# 名字取 capacity 的理由(任务书 T35 §8):复用 staleness 语义错且会被自动
+# 关;disk 太窄,内存线以后要再加一组。裁定前不许别处复用;裁定不同只改
+# 这一处常量。
 # redundancy(#2176,父票 #2150 乙2):独占率准入探针产条专用——
 # 不进 _ops_autoclose.AUTO_CLOSE_CAUSE_GROUPS(所有者裁:redundancy
 # 不进自动关,条目只能人裁关),探测与产条见 _admission_probe。
@@ -401,13 +403,20 @@ DISK_WARN_RATIO = 0.8    # 占用 / 60 GB 线 ≥ 0.8 开 medium
 DISK_OVER_RATIO = 1.0    # ≥ 1.0 开 high
 
 
-def run_disk_detector(now=None, *, ledger_fn=None, limit_bytes=None):
+def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
     """盘账本探测器(设计 §8,只报):数据目录已分配字节 / 60 GB 线
     ≥ DISK_WARN_RATIO 开 medium 条目,≥ DISK_OVER_RATIO 开 high 条目;
     线下 = 无证据不发声(回 None)。只读 + 开条目,永不自动删(测量建言,
     人裁终局)。ledger_fn 是测试缝(缺省 _disk_ledger.ledger);limit_bytes
     缺省走账本自己的 60 GB。幂等由条目库保证:同因在飞不双开。
     返回 create_item 的结果;没开条目回 None。
+
+    账本量不全(r1 评审 P1,T34 契约 complete=false):过线照开条目,但
+    evidence 带 complete / unmeasured_count、summary 标注「占用是下界」
+    (原语 2:无证据 ≠ 清白);线下不开条目(无证据即无话)但不静默,
+    打 warning 留痕。r1 评审顺手(OCR-2321-2):过线时 impact 写「已超」,
+    不写负余量。now 死形参已删(OCR-2321-1):observed_at 走
+    _utc_now_iso(),与另两个探测器签名对齐不构成留参理由。
 
     与 _alerts.check_disk_free 的分工:那条量「数据目录所在盘」可用占比、
     走 webhook(每集 24h 至多一条),本条量「数据目录离自己的 60 GB 预算
@@ -423,8 +432,14 @@ def run_disk_detector(now=None, *, ledger_fn=None, limit_bytes=None):
     t0 = time.perf_counter()
     reading = fn(limit_bytes=limit_bytes) if limit_bytes is not None else fn()
     ledger_seconds = round(time.perf_counter() - t0, 3)
+    complete = reading.get("complete", True)
+    n_gap = len(reading.get("unmeasured") or [])
     ratio = reading["ratio"]
     if ratio < DISK_WARN_RATIO:
+        if not complete:
+            # 原语 2「无证据 ≠ 清白」:线下且量不全不静默,warning 留痕。
+            logger.warning("盘账本量不全,余量未知(complete=false,缺口 %d 项),"
+                           "本轮不开条目", n_gap)
         return None
     over = ratio >= DISK_OVER_RATIO
     sig = "data_over_limit" if over else "data_gt_80pct"
@@ -456,10 +471,13 @@ def run_disk_detector(now=None, *, ledger_fn=None, limit_bytes=None):
             "fs_free_bytes": reading["fs_free_bytes"],
             "ledger_seconds": ledger_seconds,
             "observed_at": _utc_now_iso(),
+            "complete": complete,
+            "unmeasured_count": n_gap,
         },
-        impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,离 60 GB 线"
-               f" {headroom / (1 << 30):.1f} GiB;最大类别 {top_cat}"
-               f"({gib(top_bytes):.1f} GiB)",
+        impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,"
+               + (f"已超 60 GB 线 {gib(-headroom):.1f} GiB" if over
+                  else f"离 60 GB 线 {gib(headroom):.1f} GiB")
+               + f";最大类别 {top_cat}({gib(top_bytes):.1f} GiB)",
         rollback="探测器只读,无状态变更;清理由人按条目执行",
         severity="high" if over else "medium",
         cause_group=CAUSE_CAPACITY,
@@ -467,7 +485,8 @@ def run_disk_detector(now=None, *, ledger_fn=None, limit_bytes=None):
             f"# 待审:数据目录占用 {ratio:.0%} of 60 GB 线\n\n"
             + "".join(f"- {c}:{gib(b):.1f} GiB\n" for c, b in top3)
             + f"临时残留 {residue['entries']} 项({gib(residue['bytes']):.1f} GiB)。"
-            "清理顺序见设计 §8:① 临时残留与孤儿目录(段表清扫器 / 既有清扫器)"
+            + (f"账本有缺口 {n_gap} 项,占用是下界。" if not complete else "")
+            + "清理顺序见设计 §8:① 临时残留与孤儿目录(段表清扫器 / 既有清扫器)"
             "② 超龄旧纪元(cleanup_stale)③ 镜像副本先出清单(T36);"
             "机器不自动删。\n"
         ),

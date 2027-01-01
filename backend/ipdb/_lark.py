@@ -232,6 +232,18 @@ def decide_card(item: dict) -> dict:
     dk = item.get("dedup_key") or {}
     source = dk.get("source", "?")
     sig = dk.get("error_signature", "?")
+    if dk.get("probe_class") == "disk_usage":
+        # PR #2321 评审 OCR-2321-3:盘账本条目没有「停用源」语义
+        #(机器只报不删),卡片只陈述不带两键。
+        return {
+            "config": {"wide_screen_mode": True},
+            "header": {"template": "orange",
+                       "title": {"tag": "plain_text",
+                                 "content": f"待裁:{source} 数据目录对 60 GB 线"}},
+            "elements": [{"tag": "div", "text": {"tag": "lark_md",
+                          "content": (f"{item.get('impact', '')}\n"
+                                      "机器不自动删,去运营页看类别表再定。")}}],
+        }
     title = f"待裁:{source} 连续探测异常({sig})"
     body_text = (
         f"{item.get('impact', '')}\n"

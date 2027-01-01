@@ -348,7 +348,7 @@ def _ensure_refresh_scheduler(_thread_start=None) -> None:
         _ops_detectors.run_retire_line_detector(sources, now=now)
         # #2221 T35:盘账本探测器(只报)同一节律并排;不取 sources
         #(量的是数据目录,与源清单无关),经模块属性调用,同上。
-        _ops_detectors.run_disk_detector(now=now)
+        _ops_detectors.run_disk_detector()
 
     interval = int(os.environ.get("IPRADAR_REFRESH_INTERVAL_SEC", "1800"))
     _refresh_scheduler = RefreshScheduler(

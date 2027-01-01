@@ -190,7 +190,7 @@ def test_on_scan_calls_both_detectors(monkeypatch):
     def _fake_retire(sources, now=None):
         calls["retire"] += 1
 
-    def _fake_disk(now=None, **kw):
+    def _fake_disk():
         calls["disk"] += 1
 
     monkeypatch.setattr(ops_detectors, "run_staleness_detector", _fake_staleness)

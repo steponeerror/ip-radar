@@ -110,7 +110,7 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
     发得出去时说(partial 与通用两处一起改)。"""
     source = _source_of(key)
     item = _item_of_key(key)
-    sig = key.split("|")[2]
+    probe_class, sig = key.split("|")[1:3]
     card = _lark.decide_card(item) if item is not None else None
     # #1604 ③:卡片腿真在场 = 条目在飞 且 飞书应用凭据齐(缺凭据
     # _deliver 发不出卡,文案不能再承诺「Lark 卡片上裁」——文本里
@@ -131,6 +131,16 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
             "title": f"ipradar: {source} 源要 key",
             "body": (f"{source} 源连续返回 401/403(缺令牌)。"
                      "去设置→源 填 token。"),
+        }
+    if probe_class == "disk_usage":
+        # PR #2321 评审 OCR-2321-3(按 #2178 R3 先例,本 PR 同理由修):
+        # 盘账本条目不是「源持续异常」,停用/继续观察的按钮语义不成立
+        # (机器只报不删,测量建言人裁终局)。纯文本指路不带卡,同缺
+        # key 族(分叉 D)。
+        return {
+            "title": f"ipradar: 待裁 {source}(数据目录对 60 GB 线)",
+            "body": (f"数据目录对 60 GB 线的占用到预警档({sig})。"
+                     "机器不自动删,去运营页看类别表再定。"),
         }
     if sig == "exclusive_rate_low":
         # PR #2178 二轮评审 R3:exclusive_rate_low 不走「停用 / 继续观察」
