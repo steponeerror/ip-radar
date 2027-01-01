@@ -2469,7 +2469,8 @@ def _note_fullskip_legit(family: str) -> None:
 
 
 def _fullskip_probe(family: str, view: "SegTable", addr,
-                    skip: "frozenset[str]") -> "frozenset[str] | None":
+                    skip: "frozenset[str]",
+                    allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
     """全跳探针(#2337 r2,所有者裁决):连续 FULLSKIP_PROBE_STREAK 条
     全跳后对该地址真问一次表内非 stale 源——有命中 = 成员面静默回空
     (正是 #2337 bench 形态)→ 走既有降级(_note_degrade,本查询返回
@@ -2477,14 +2478,19 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
     清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
     过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
     (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
-    = 证据不足,按无命中继续(宁少算,不降级)。"""
+    = 证据不足,按无命中继续(宁少算,不降级)。探针源集再与本次请求
+    的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
+    名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
+    说没有」,证据同样成立且不越界。"""
     hits = False
     try:
         from ipdb import _registry
         enabled = {s.name: s for s in _registry.default.enabled_sources()}
         with _stale_lock:
             askable = [n for n in view.names
-                       if (family, n) not in _stale and n in enabled]
+                       if (family, n) not in _stale and n in enabled
+                       and (allowed_sources is None
+                            or n in allowed_sources)]
         for name in askable:
             try:
                 if enabled[name].query(str(addr)):
@@ -2535,13 +2541,16 @@ def scan_degrade(family: str, err: Exception) -> None:
     """members() 抛错的降级(任务书要点 3:留 bug 证据,不许吞)。"""
     logger.exception("segtable %s: members() raised on scan path; bug",
                      family)
-    _note_degrade(family, err)
+    _note_degrade(family, err,
+                  reason="members() raised on scan path")  # OCR-2336-3
 
 
-def query_skip_names(addr) -> "frozenset[str] | None":
+def query_skip_names(addr, allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
     """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
     源名集合(表收录 − 成员 − 过期源);None = 全源直问(开关关 /
-    无表 / 该族已降级 / #2337 r2 探针命中)。
+    无表 / 该族已降级 / #2337 r2 探针命中)。allowed_sources 从
+    collect 原样透传,仅供探针收敛直问源集(OCR-2336-2;跳过集本身
+    无需此参——collect 循环另行过滤,跳错只会多问不会泄)。
 
     每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
     逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
@@ -2598,7 +2607,7 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
         # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
         if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
-            return _fullskip_probe(family, view, addr, skip)
+            return _fullskip_probe(family, view, addr, skip, allowed_sources)
         return skip
     _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
     return skip

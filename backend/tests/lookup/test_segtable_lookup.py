@@ -422,6 +422,38 @@ def test_fullskip_streak_probe_misses_legit(seg_env, caplog, monkeypatch):
     assert calls == []
 
 
+def test_fullskip_probe_respects_allowed_sources(seg_env, caplog, monkeypatch):
+    """OCR-2336-2(r2 二跑):探针直问源集与本次请求 allowed_sources
+    求交——未授权请求不以它的名义对名单外源发起真问(名单外源零 IO);
+    命中判据 = 「本次请求本可问的源有数据而表说没有」。夹具三源都盖
+    9.9.9.9:名单只给 blocklist_de → 探针只问它、照样命中 → 降级
+    (授权门未绕过且证据仍成立);之后降级门全源直问也仍名单内。"""
+    root, insts = seg_env
+    monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
+    _registry.lookup_with_input("5.6.7.8")   # 首取视图
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    allowed = frozenset({"blocklist_de"})
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        for _ in range(2):                        # 未达阈值:零直问
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("9.9.9.9", allowed_sources=allowed)
+            assert calls == []
+        calls = _query_spy(insts)                 # 第 3 条:探针 + 降级
+        _registry.lookup_with_input("9.9.9.9", allowed_sources=allowed)
+        # 名单外源(abuseipdb / danmeuk_tor,同样真覆盖 9.9.9.9)探针
+        # 零问询——授权门未绕过;名单内 blocklist_de 有数据而表说没有
+        # → 命中 → 降级(探针 + collect 各问一次 blocklist_de)
+        assert "abuseipdb" not in calls and "danmeuk_tor" not in calls
+        assert calls.count("blocklist_de") == 2
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        assert "fullskip streak" in warnings[0].getMessage()
+    assert st._degraded == {"v4"}
+    calls = _query_spy(insts)                     # 之后:降级门,仍名单内直问
+    _registry.lookup_with_input("9.9.9.9", allowed_sources=allowed)
+    assert calls == ["blocklist_de"]
+
+
 # ------------------------------------------------- r2 修复用例(4 条)----
 
 def test_stale_keys_are_family_scoped(seg_env):

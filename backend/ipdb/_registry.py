@@ -1539,7 +1539,8 @@ class Registry:
         # segtable_enabled() 短路在最前面,下面的循环与接线前逐字相同。
         seg_skip = None
         if _segtable.segtable_enabled():
-            seg_skip = _segtable.query_skip_names(addr)
+            seg_skip = _segtable.query_skip_names(
+                addr, allowed_sources=allowed_sources)  # 探针源集授权求交(OCR-2336-2)
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
                 continue
