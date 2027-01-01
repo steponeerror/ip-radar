@@ -1232,7 +1232,7 @@ def test_scan_no_rearm_after_stop_event(tmp_path, monkeypatch):
 
 def test_scan_includes_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
     """#2327 换道(原 #1989 豁免「在途重建源不进补播名单」已摘):归档挪出
-    重建车道后,刚提交的键库由播种车道补归档——在途重建源也在名单里。"""
+    重建车道后,刚提交的证据索引由播种车道补归档——在途重建源也在名单里。"""
     import ipdb._hashretention as hr
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     src = _CatchupSrc("busy", tmp_path)
@@ -1240,7 +1240,9 @@ def test_scan_includes_sources_with_rebuild_in_flight(tmp_path, monkeypatch):
     _plant_meta(tmp_path)
     sch, mgr = _make_scheduler([src])
     sch._last_task["busy"] = "t0"
-    mgr._states["t0"] = "running"
+    # 源任务在飞态用 downloading(#2335 一审 P3:running 是运营轮态,
+    # 不贴生产;TASK_STATES_RUNNING_SOURCE = {downloading, loading})
+    mgr._states["t0"] = "downloading"
     # 基线 = 当前 mtime:_reconcile 才不会把「文件被重写」误判成任务完成而
     # pop 掉 _last_task(生产上基线在入队时记,running 任务不会被 pop)
     sch._baseline_mtime["busy"] = sch._read_mtime(src)

@@ -505,7 +505,8 @@ class RefreshScheduler:
         # ── #1989 R2:留档按纪元补播的第二触发点(裁决 2026-12-25 04:45:
         # 启动 + 调度器扫描两处都按「留档 meta 纪元 ≠ 键库 ptr 纪元」触发)。
         # 有落后源且播种线程没在跑时重拉(start_seed_background),一个扫描
-        # 周期内自愈;有在途重建任务的源不进名单(子进程提交后自己会归档)。
+        # 周期内自愈;#2327 换道后「在途重建源不进名单」的豁免已摘——
+        # 归档不再占重建车道,在途源也要补归档。
         # 独立兑错:补播面故障只 log,调度行为零影响(同告警周期兑错律)。
         try:
             self._rearm_retention_catchup()
@@ -536,7 +537,7 @@ class RefreshScheduler:
         # #2327 换道(裁决 rulings-2027-01-02-0126 Q1 / facts-archive-
         # codelake §3 候选 1):在途重建任务的源不再豁免——归档已挪出
         # 重建车道(rebuild_with_keys 只在 catchup 关时兜底就地归档),
-        # 刚提交的键库由本播种车道补归档,重建名额不再被归档占住。
+        # 刚提交的证据索引由本播种车道补归档,重建名额不再被归档占住。
         cands = _hashretention.catchup_candidates(
             self._enabled_offline_sources())
         if cands:

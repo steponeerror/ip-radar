@@ -14,7 +14,6 @@ wait_disk_quiet / _disk_busy 的 probe / rebuild_in_flight 参数缝
 wait_disk_quiet 本身(播种接线用例 monkeypatch 公开名)。
 """
 
-import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -25,7 +24,6 @@ from ipdb import _revindex
 from ipdb._hashretention import _hook
 from ipdb._hashretention._layout import read_meta
 from ipdb._hashretention._hook import (
-    archive_in_subprocess,
     archive_source_keys,
     seed_unarchived_sources,
     wait_disk_quiet,
@@ -101,40 +99,6 @@ def test_archive_product_identical_across_lanes(tmp_path, monkeypatch):
     assert _raw_text(root_a) == _raw_text(root_b)
     ma, mb = read_meta(root_a), read_meta(root_b)
     assert ma["sources"]["fakekeys"] == mb["sources"]["fakekeys"]
-
-
-# ── 名额阀:归档在跑,重建不等 ───────────────────────────────
-
-def test_rebuild_gets_slot_while_archive_child_running(tmp_path):
-    """子进程归档(慢,假命令 sleep)在跑时,rebuild_with_keys 照常完成,
-    不排在归档后面;归档与重建互不占对方名额。"""
-    (tmp_path / "A").mkdir()
-    src_a = _RebuildingSrc(tmp_path / "A", CASE10_ROWS)
-    _commit_store(src_a)
-    root_a = tmp_path / "A" / "hash-retention"
-    stop = threading.Event()
-    done = threading.Event()
-
-    def _archive():
-        archive_in_subprocess(
-            src_a, root=root_a, round_at=FIXED_NOW, stop_event=stop,
-            argv=[sys.executable, "-c", "import time; time.sleep(60)"])
-        done.set()
-
-    th = threading.Thread(target=_archive, daemon=True)
-    th.start()
-    try:
-        (tmp_path / "B").mkdir()
-        src_b = _RebuildingSrc(tmp_path / "B", CASE10_ROWS)
-        t0 = time.monotonic()
-        assert rebuild_with_keys(src_b) > 0
-        elapsed = time.monotonic() - t0
-        assert elapsed < 30            # 重建没等归档(sleep 还挂着)
-        assert th.is_alive()           # 归档子进程仍在跑
-    finally:
-        stop.set()
-        assert done.wait(30)
-        th.join(30)
 
 
 # ── 盘忙让路(wait_disk_quiet)──────────────────────────────
@@ -238,3 +202,77 @@ def test_iowait_sample_reads_proc_stat():
     assert sample is not None
     total, iowait = sample
     assert total > 0 and 0 <= iowait <= total
+
+
+def test_iowait_sample_reads_iowait_column(tmp_path):
+    """列号钉子(#2335 一审 P0-A;变异回 vals[5]=irq 必红):
+    cpu user nice system idle iowait irq softirq steal …
+    分母只取前 8 列 = 100+0+100+700+50+5+45+0 = 1000(guest /
+    guest_nice 已含在 user 里,不重复计,P3-1);iowait = vals[4] = 50。"""
+    f = tmp_path / "stat"
+    f.write_bytes(b"cpu  100 0 100 700 50 5 45 0 0 0 0 0\n")
+    assert _hook._iowait_sample(path=str(f)) == (1000, 50)
+
+
+def test_stop_exit_does_not_stamp_last_quiet(monkeypatch, caplog):
+    """stop 出口不盖「盘闲」章(#2335 一审 P1-B):旧线程在让路中被 stop
+    拉停,LAST_QUIET_AT 不推进;换手后的新线程不能拿旧判定短路掉开轮
+    前的盘检。变异「循环后无条件盖章」必红:那样新线程在 busy_poll_s
+    内直接回,盘检零调用。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.05)
+    probe_calls = []
+    probe2_calls = []
+    rif_calls = []
+
+    def probe():
+        probe_calls.append(1)
+        k = len(probe_calls)
+        return (1000.0 + 100.0 * k, 300.0 + 30.0 * k)   # 窗口比值 0.3 > 0.25:忙
+
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    try:
+        th = threading.Thread(
+            target=wait_disk_quiet,
+            kwargs=dict(stop_event=stop, probe=probe,
+                        rebuild_in_flight=lambda: False),
+            daemon=True)
+        th.start()
+        th.join(5)
+        assert not th.is_alive()
+    finally:
+        stop.set()
+    assert _hook.LAST_QUIET_AT == 0.0   # stop 出口不盖章
+
+    # 换手:新线程不得被旧判定短路,盘检要真跑——重建只在途一发
+    # (逼出 rif 分支),之后探针接力并哑火(回 None = 不忙)收尾,
+    # wait_disk_quiet 自然返回。
+    def rif_once():
+        rif_calls.append(1)
+        return len(rif_calls) == 1
+
+    def probe_dead():
+        probe2_calls.append(1)
+        return None
+
+    with caplog.at_level("INFO"):
+        wait_disk_quiet(stop_event=None, probe=probe_dead,
+                        rebuild_in_flight=rif_once)
+    assert len(rif_calls) >= 2     # 新线程真跑了盘检(短路则 0 调用)
+    assert len(probe2_calls) >= 1  # 探针也被调用
+
+
+def test_yield_logs_start_and_resume(monkeypatch, caplog):
+    """让路起点 / 恢复各一行 INFO(#2335 一审 P2-B):运营要能分清
+    「在让路」还是「卡死」。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.05)
+    samples = [(1000.0, 0.0), (1001.0, 500.0),     # 第一看:比值 0.5 > 0.25 忙
+               (2000.0, 0.0), (2001.0, 0.0)]       # 重看:闲 → 放行
+    with caplog.at_level("INFO"):
+        wait_disk_quiet(probe=lambda: samples.pop(0) if samples else None,
+                        rebuild_in_flight=lambda: False)
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any("yielding" in m and "iowait" in m for m in msgs)
+    assert any("resumed" in m and "re-checks" in m for m in msgs)
