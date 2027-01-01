@@ -54,6 +54,19 @@ def _no_revindex(monkeypatch):
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")   # 照 64MB 用例口径,关反查索引
 
 
+def _wait_registered(deadline_s):
+    """#2340(评审 review-2345 抽取):轮询等子进程登记进 _archive_children
+    (锁内查非空,步 0.05 秒)。到 deadline 直接返回;调用方自行决定登记
+    没出现怎么处置。只服务本 diff 新增的等待;存量两份(c4 下半段、c9)
+    写法不同,不动(评审候选清单)。"""
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        with _hook._archive_children_lock:
+            if _hook._archive_children:
+                return
+        time.sleep(0.05)
+
+
 def test_c1_write_env_blocks_same_process_lookup(tmp_path):
     """对照:写环境开着时同进程 lookup_all 抛 RetentionUnavailable;关了再查成功。"""
     src = _stage(tmp_path, _hash_rows(5))
@@ -100,7 +113,17 @@ def test_c4_stop_event_terminates_child(tmp_path):
     src = _stage(tmp_path, _hash_rows(1))
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     stop_event = threading.Event()
-    threading.Timer(0.5, stop_event.set).start()
+
+    # #2340:停发不再用 Timer(0.5) 赌固定冷启时长;停发等登记 = 与生产
+    # 关停同前提(生产 stop_seed 只 terminate 登记过的子进程)。改等子进程
+    # 登记进 _archive_children 再停——与下半段同一明确信号;deadline
+    # 10 秒防挂死(登记没出现照样置停,用例红在 rep is None,暴露的
+    # 正是「登记没发生」)。
+    def _stop_when_registered():
+        _wait_registered(10)
+        stop_event.set()
+
+    threading.Thread(target=_stop_when_registered, daemon=True).start()
     t0 = time.monotonic()
     rep = _hook.archive_in_subprocess(
         src, root=tmp_path / "rr", argv=argv, stop_event=stop_event)
@@ -191,7 +214,7 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
                 and src.name in meta["in_progress"] \
                 and progress_path(root).exists():
             break
-        time.sleep(0.1)
+        time.sleep(0.05)   # #2340:轮询步压到 0.05(信号本身已确定性)
     else:
         pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     stop_event.set()
@@ -242,7 +265,7 @@ def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
                 and src.name in meta["in_progress"] \
                 and progress_path(root).exists():
             break
-        time.sleep(0.1)
+        time.sleep(0.05)   # #2340:轮询步压到 0.05(信号本身已确定性)
     else:
         pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     # 生产关停路:stop_seed 先置 _seed_stop(此处同一 Event)再 terminate
@@ -349,7 +372,19 @@ def test_r11_stderr_heartbeat_does_not_hit_quiet_line(tmp_path, monkeypatch,
             "    time.sleep(0.3)\n",
             str(root)]
     stop_event = threading.Event()
-    threading.Timer(3.0, stop_event.set).start()
+    # #2340:停发不再用 Timer(3.0) 与断言 elapsed>=2.5 赛跑(余量只有
+    # 0.5 秒,CI 2 核高载下 terminate+收尸可吃掉余量 = 假红)。改 deadline
+    # 轮询(步 0.05 秒)到 3×静默线才置 stop_event:「活过静默线」由构造
+    # 保证(停发不早于 3.6 秒),断言只钉真性质(无静默误杀 + stop 收尾)。
+    stop_after_s = 0.02 * 60 * 3
+
+    def _stop_later():
+        deadline = time.monotonic() + stop_after_s
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+        stop_event.set()
+
+    threading.Thread(target=_stop_later, daemon=True).start()
     with caplog.at_level(logging.ERROR,
                          logger="ipdb._hashretention._hook"):
         t0 = time.monotonic()

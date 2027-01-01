@@ -1096,3 +1096,22 @@ def test_md_face_lines_appended_schema_stable():
     md = compose_monthly_md(_readout(), [], [], [], [], _header_meta(),
                             face_lines=render_face_note(None))
     assert "## 采样面口径(#1674)" in md
+
+
+def test_md_face_shift_note_in_header_only_with_face_lines():
+    """#2017(#1674 T6 收尾, rulings-20261225 Q9): 采样面换挡说明 = 头块静态披露行:
+    翻面提交与日期、键集样本量级与出处、跨换挡点环比是口径变化, 并指向文末
+    「采样面口径」节。只在那一节出现时出(不传 face_lines 的调用方输出不变);
+    落点 = 锚读数族可操纵面注记之后(同为静态披露行)、正文之前。"""
+    md0 = compose_monthly_md(_readout(), [], [], [], [], _header_meta())
+    assert "采样面换挡" not in md0
+    md = compose_monthly_md(_readout(), [], [], [], [], _header_meta(),
+                            face_lines=render_face_note(None))
+    head = md.split("\n## ", 1)[0]
+    note = [line for line in head.splitlines() if "采样面换挡" in line]
+    assert len(note) == 1, head
+    for needle in ("b23dbdd6", "2026-12-23", "1362 万 → 2071 万", "+52%",
+                   "facts-1674-face-diff", "口径", "「采样面口径」"):
+        assert needle in head, (needle, head)
+    assert head.index("可操纵面注记") < head.index("采样面换挡")
+    assert md.index("采样面换挡") < md.index("## 采样面口径(#1674)")

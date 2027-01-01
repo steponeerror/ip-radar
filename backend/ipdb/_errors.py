@@ -30,6 +30,7 @@ class ErrorCode(str, Enum):
     source_disabled = "source_disabled"      # 409 停用源的手动刷新被拒(#1747 评审 P2-7)
     admin_disabled = "admin_disabled"    # 503 fail-closed:admin 未配置
     rate_limited = "rate_limited"        # 429 限流
+    total_deadline = "total_deadline"    # done 事件收尾码:整条流超过总时长帽(#2243;只走流上 done-error,不走 HTTP 信封)
 
 
 # 语义码 → HTTP 状态(ApiError.status 的唯一真相)
@@ -50,6 +51,7 @@ _STATUS: dict = {
     ErrorCode.source_disabled: 409,
     ErrorCode.admin_disabled: 503,
     ErrorCode.rate_limited: 429,
+    ErrorCode.total_deadline: 503,   # 服务端主动收尾可重试;现役路径只出现在 done 事件,不出 HTTP 信封(#2243)
 }
 
 

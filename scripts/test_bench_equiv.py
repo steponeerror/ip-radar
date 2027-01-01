@@ -374,14 +374,17 @@ def test_dump_keys_only_has_no_ip_rows_and_follows_keys_n(monkeypatch,
         assert sum(1 for r in recs if r["type"] == t) == 100
     s = _summary(out)
     assert s["only"] == "keys" and s["keys_n"] == 300 and s["miss_keys"] == 0
-    # #2337 r2:无段表环境 status() 照读(enabled=False + 全零);读数
-    # 失败才是 None,单独在下一条直接测(_segtable_readings 的 except 支,
-    # OCR-2336-3 一跑)。enabled 字段 = 摘要自描述(OCR-2336-1 二跑:
-    # 开关关不许被当成「验过且零触发」)。
+    # #2337 r2:无段表环境 status() 照读(enabled=False + epochs 全 None
+    # + 全零);读数失败才是 None,单独在下一条直接测(_segtable_readings
+    # 的 except 支,OCR-2336-3 一跑)。enabled 字段 = 摘要自描述(OCR-2336-1
+    # 二跑:开关关不许被当成「验过且零触发」);epochs = ptr 缺自描述
+    # (OCR-2336-2 五跑:开关开但无表由 compare 侧验 epochs)。
     assert s["segtable"] == {"start": {"enabled": False,
+                                      "epochs": {"v4": None, "v6": None},
                                       "degrade_count": {},
                                       "fullskip_streak_max": {}},
                             "end": {"enabled": False,
+                                    "epochs": {"v4": None, "v6": None},
                                     "degrade_count": {},
                                     "fullskip_streak_max": {}}}
 
@@ -404,12 +407,14 @@ def test_segtable_readings_none_on_failure(monkeypatch):
 
 def test_compare_warns_on_disabled_segtable_arm(tmp_path):
     """OCR-2336-1 二跑:开关关(enabled=False)的臂不许被当成「验过
-    且零降级」——compare 警告一句、不退。"""
+    且零降级」——compare 警告一句、不退。夹具带 epochs 且断言钉住
+    「enabled=False」字样(评审 P2-A:不带 epochs 时删掉 enabled 分支
+    会落进 epochs 分支,仅验「跳过门未被验到」照样绿,钉不住)。"""
     a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
-    seg = {"start": {"enabled": False, "degrade_count": {},
-                     "fullskip_streak_max": {}},
-           "end": {"enabled": False, "degrade_count": {},
-                   "fullskip_streak_max": {}}}
+    seg = {"start": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                     "degrade_count": {}, "fullskip_streak_max": {}},
+           "end": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                   "degrade_count": {}, "fullskip_streak_max": {}}}
     for p in (a, b):
         recs = bench_equiv._sorted_records([_rec("1.1.1.1", 1)])
         lines = [bench_equiv._canonical(r) for r in recs]
@@ -421,7 +426,29 @@ def test_compare_warns_on_disabled_segtable_arm(tmp_path):
         p.write_text("\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
     rc, out = _run_compare(a, b)
     assert rc == 0
-    assert "跳过门未被验到" in out
+    assert "enabled=False" in out
+
+
+def test_compare_warns_on_missing_table_epochs(tmp_path):
+    """OCR-2336-2 五跑:开关开但 ptr 缺(enabled=True、epochs 全 None)
+    ——enabled 分支兑不住,需 epochs 分支警告「无表」,静默绿不许。"""
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    seg = {"start": {"enabled": True, "epochs": {"v4": None, "v6": None},
+                     "degrade_count": {}, "fullskip_streak_max": {}},
+           "end": {"enabled": True, "epochs": {"v4": None, "v6": None},
+                   "degrade_count": {}, "fullskip_streak_max": {}}}
+    for p in (a, b):
+        recs = bench_equiv._sorted_records([_rec("1.1.1.1", 1)])
+        lines = [bench_equiv._canonical(r) for r in recs]
+        summary = {"schema": bench_equiv.SCHEMA, "kind": "equiv-dump-summary",
+                   "n": len(recs), "sha256": bench_equiv._sha256_of_lines(lines),
+                   "per_type": {}, "seed": 2196, "git_head": "deadbee",
+                   "asof": _PIN_ASO, "epochs_md5": _PIN_EPOCHS,
+                   "pythonhashseed": "0", "segtable": seg}
+        p.write_text("\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0
+    assert "无表(ptr 缺,epochs 全 None)" in out
 
 
 def test_dump_miss_keys_are_canonical_and_counted(monkeypatch, tmp_path):
