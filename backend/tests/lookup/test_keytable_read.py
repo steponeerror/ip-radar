@@ -289,8 +289,6 @@ def test_sources_equivalent_to_sidecars(tmp_path):
     finally:
         t.close()
 
-
-# ── retention_skip + Registry 留档挂点(scale-1000 H3,#2221)─────────
 # 判法:开关开 + covered=true + 布隆说没有 → 本查不调 lookup_all;
 # 布隆说有 / covered=false / 开关关 → 今天路径原样(裁决 Q1「命中照旧
 # 走原键库」)。夹具照 tests/core/test_hashretention_query.py:
@@ -496,3 +494,25 @@ def test_retention_skip_bloom_false_positive_today_path(tmp_path,
                   _HKEY_MISS)
     assert calls["n"] == 1
     assert _retained_detail(res) is not None
+
+# ── bloom_miss 真表两答(review-T27-r1 P2-2:真表上不在的键回 True、
+#    在的键回 False;T27 留档免调 D3 消费)──────────────────────────
+
+def test_bloom_miss_real_table_answers(tmp_path, monkeypatch,
+                                       restore_registry_sources):
+    """真小表:在键 → False,不在键 → True(布隆无假阴性,但可多报——
+    多报走补调,不丢证据)。"""
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["a.csv"], [7], {"a.csv": ["alpha.test"]})
+    _install_key_sources(tmp_path, ["a.csv"], 7)
+    assert kt.bloom_miss(_k("alpha.test")) is False   # 在键
+    assert kt.bloom_miss(_k("nobody.test")) is True   # 不在键
+
+
+def test_bloom_miss_disabled_or_none(tmp_path, monkeypatch):
+    """开关关 → None;key_info=None → None(调用方不可断言,宁少算)。"""
+    monkeypatch.delenv(kt.ENV_VAR, raising=False)
+    assert kt.bloom_miss(_k("alpha.test")) is None
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    assert kt.bloom_miss(None) is None
