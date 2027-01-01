@@ -1861,3 +1861,26 @@ def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
         "synth", "--data", str(tmp_path), "--family", "v6",
         "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
     assert rc == 0
+def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
+    # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
+    # 分 512 MiB 位图再越界 IndexError(OCR-2292-2 同款回归);钉住 rc=0
+    # 且轴点数按 128 位口径(与 coverage<1 时 base 重数一致)。
+    hi = 0x20 << 56
+    small_base = [_src_v6("a", [(hi, i * 10, hi, i * 10 + 5)
+                                for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    rc = proto_merged.main([
+        "synth", "--family", "v6", "--data", str(tmp_path), "--n-sources", "3",
+        "--mode", "copy", "--coverage", "0.5"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    axis_base = int(next(l for l in out.splitlines()
+                         if "axis_points_base=" in l).split("axis_points_base=")[1].split()[0])
+    axis_synth = int(next(l for l in out.splitlines()
+                          if "axis_points_synth=" in l).split("axis_points_synth=")[1].split()[0])
+    # 128 位口径能算出轴点数(32 位位图会在 bitwise_or.at 越界 / 位图错位);
+    # 基源 50 条 → 100 点,coverage 0.5 子集后轴点只会少
+    assert axis_base == 100
+    assert axis_synth <= axis_base
