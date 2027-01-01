@@ -67,6 +67,9 @@ def test_classify_kinds(tmp_path):
     assert mirror_copies.classify("foo.csv.lmdb.3.new.123", "foo.csv", "2") == "residue"
     # ptr 缺 → 所有纪元目录记 epoch_old
     assert mirror_copies.classify("foo.csv.lmdb.2", "foo.csv", None) == "epoch_old"
+    # 扁平暂存 <base>.flat.<n>.new.<pid> 归 residue,不被 flat 分支吃掉(P3-3)
+    assert mirror_copies.classify("foo.csv.lmdb.flat.1.new.42", "foo.csv", "2") == "residue"
+    assert mirror_copies.classify("foo.csv.lmdb.4.new.7", "foo.csv", "2") == "residue"
 
 
 def test_read_ptr(tmp_path):
@@ -122,6 +125,68 @@ def test_entry_bytes_counts_allocated_and_dedups_inodes(tmp_path):
     blocks_a = a.stat().st_blocks * 512
     blocks_c = (sub / "c.bin").stat().st_blocks * 512
     assert total == blocks_a + blocks_c  # a/b 同 inode 只算一次
+    # 共享 seen:跨两次调用同 inode 只计一次(P2-2)
+    seen: set = set()
+    t1, _ = mirror_copies._entry_bytes(a, seen)
+    t2, _ = mirror_copies._entry_bytes(b, seen)
+    assert t1 == blocks_a and t2 == 0
+
+
+def test_offvolume_mirrors_dedups_across_targets(tmp_path):
+    """两个镜像目录共享硬链接文件 → 合计只计一次(P2-2)。"""
+    repo = tmp_path / "repo"
+    dev = tmp_path / "dev"
+    m1 = dev / "a-mirror"
+    m2 = dev / "b-mirror"
+    m1.mkdir(parents=True)
+    m2.mkdir(parents=True)
+    f = m1 / "shared.bin"
+    f.write_bytes(b"q" * 4096)
+    os.link(f, m2 / "shared.bin")
+    rows = mirror_copies.offvolume_mirrors(dev, repo)
+    assert sum(r["bytes"] for r in rows) == f.stat().st_blocks * 512
+
+
+def test_offvolume_monthly_manifest(tmp_path):
+    """月轮 manifest:读 files/bytes/epoch、坏 JSON 静默跳过、按 mtime 从旧到新排(P2-7)。
+
+    优先找 <data-dir>/eval/monthly/(P2-5),仓路径回退。apparent 行不计入合计(P2-1)。
+    """
+    repo = tmp_path / "repo"
+    dev = tmp_path / "dev"
+    dev.mkdir()
+    d = tmp_path / "data"
+    d.mkdir()
+    monthly = d / "eval" / "monthly"
+    monthly.mkdir(parents=True)
+    (monthly / "mirror-manifest.json").write_text('{"files": 5, "bytes": 12345, "epoch": "7"}')
+    oldmirror = dev / "old-mirror"
+    oldmirror.mkdir()
+    (oldmirror / "f.bin").write_bytes(b"x" * 100)
+    import os as _os
+    _os.utime(oldmirror, (1_000_000_000, 1_000_000_000))  # 目录与子文件 mtime 都拨老
+    _os.utime(oldmirror / "f.bin", (1_000_000_000, 1_000_000_000))  # _dir_mtime 取顶层最新含子文件
+    rows = mirror_copies.offvolume_mirrors(dev, repo, d)
+    assert len(rows) == 2
+    assert rows[0]["path"] == str(oldmirror)  # 旧 mtime 在前
+    man = rows[1]
+    assert man["entries"] == 5 and man["bytes"] == 12345
+    assert man["apparent"] is True  # 清单记录值,不计入卷外合计(P2-1)
+    assert "epoch=7" in man["note"]
+    rep = mirror_copies.report([], rows, data_dir=d)
+    assert rep["offvolume_total_bytes"] == (oldmirror / "f.bin").stat().st_blocks * 512  # 只加目录行
+    assert rep["offvolume_manifest_bytes"] == 12345
+    # 仓路径回退:data-dir 下没有,找 <repo>/backend/data/...
+    fallback = repo / "backend" / "data" / "eval" / "monthly"
+    fallback.mkdir(parents=True)
+    (fallback / "mirror-manifest.json").write_text('{"files": 1, "bytes": 2, "epoch": "1"}')
+    (monthly / "mirror-manifest.json").unlink()
+    rows2 = mirror_copies.offvolume_mirrors(dev, repo, d)
+    assert any(r["path"] == str(fallback / "mirror-manifest.json") for r in rows2)
+    # 坏 JSON 静默跳过
+    (fallback / "mirror-manifest.json").write_text("not json")
+    rows3 = mirror_copies.offvolume_mirrors(dev, repo, d)
+    assert not any("mirror-manifest.json" in r["path"] for r in rows3)
 
 
 def test_offvolume_mirrors_finds_keep_and_manifest(tmp_path):
@@ -152,21 +217,28 @@ def test_cli_json_and_markdown(tmp_path, capsys):
     make_data(d)
     dev = tmp_path / "dev"
     dev.mkdir()
+    repo = tmp_path / "repo"  # 不指主检出:开发机上不扫真实 .eval-prod-data(P2-6)
+    repo.mkdir()
     sj = make_sources_json(tmp_path, d)
     rc = mirror_copies.main(["--data-dir", str(d), "--dev-root", str(dev),
-                             "--sources-json", str(sj), "--json"])
+                             "--sources-json", str(sj), "--json"], repo=str(repo))
     assert rc == 0
     rep = json.loads(capsys.readouterr().out)
     for key in ("generated_at", "data_dir", "volume_rows", "volume_total_bytes",
-                "offvolume_mirrors", "offvolume_total_bytes",
+                "offvolume_mirrors", "offvolume_total_bytes", "offvolume_manifest_bytes",
                 "sources_scanned", "entries_scanned"):
         assert key in rep
     out = tmp_path / "x.md"
     rc = mirror_copies.main(["--data-dir", str(d), "--dev-root", str(dev),
-                             "--sources-json", str(sj), "--out", str(out)])
+                             "--sources-json", str(sj), "--out", str(out)], repo=str(repo))
     assert rc == 0
     text = out.read_text()
     assert "卷内转载副本" in text and "卷外整卷镜像" in text
+    # 列数对齐:表 1 每个数据行的 | 数 == 表头的 | 数(P1-1)
+    sec = text.split("## 卷内转载副本", 1)[1].split("## 卷外整卷镜像", 1)[0]
+    table = [ln for ln in sec.splitlines() if ln.startswith("|")]
+    assert len(table) >= 3
+    assert all(ln.count("|") == table[0].count("|") for ln in table), table
     rc = mirror_copies.main(["--data-dir", str(tmp_path / "nope"), "--dev-root", str(dev),
-                             "--sources-json", str(sj)])
+                             "--sources-json", str(sj)], repo=str(repo))
     assert rc == 2
