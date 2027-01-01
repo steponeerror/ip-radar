@@ -1,7 +1,12 @@
 """查询与上传的流式端点(/api/query/stream、/api/upload/stream)。"""
+import asyncio
 import csv
 import io
 import jiter
+import logging
+import os
+import time
+import uuid
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -9,10 +14,85 @@ from ipdb import _stream
 from ipdb._cidr import expand_inputs
 from ipdb import _ratelimit as _ipdb_ratelimit
 from ipdb._api_models import ErrorEnvelope
+from ipdb._errors import ErrorCode
 
 from .deps import _ERRS_READY, _QUERY_AUTH_DEPS, _scope_fset, MAX_UPLOAD_BYTES
 
 router = APIRouter()
+
+# ── 整条流总时长帽(#2243)─
+# 只罩 /api/query/stream;POST /api/upload/stream 共用 _stream_lookup 但
+# 票面只点名 query 流,不罩。10 分钟是上限不是目标:万行实测 25–27 秒,
+# 正常查询碰不到;这是对永不结束的流的兜底。
+
+
+STREAM_TOTAL_CAP_ENV = "IP_RADAR_STREAM_TOTAL_CAP_S"
+STREAM_TOTAL_CAP_S_DEFAULT = 600
+
+
+def _cap_from_env() -> int:
+    """env 覆盖帽秒数;缺 600;非整数或 ≤0 回缺省并记 WARNING(带 env 名,
+    #823 同款口径:配置错不 startup 也不静默)。"""
+    raw = os.environ.get(STREAM_TOTAL_CAP_ENV)
+    if raw is None:
+        return STREAM_TOTAL_CAP_S_DEFAULT
+    try:
+        val = int(raw)
+    except ValueError:
+        val = 0
+    if val <= 0:
+        logging.getLogger(__name__).warning(
+            "invalid %s=%r, falling back to default %ds",
+            STREAM_TOTAL_CAP_ENV, raw, STREAM_TOTAL_CAP_S_DEFAULT)
+        return STREAM_TOTAL_CAP_S_DEFAULT
+    return val
+
+
+# 公开测试缝(模块级名,测试 setattr,#557 口径不走私名 patch);
+# env 只在进程启动读一次,运行期改 env 不回头。
+STREAM_TOTAL_CAP_S = _cap_from_env()
+
+
+async def total_cap_guard(inner, expansion):
+    """整条流总时长帽(#2243):罩住 _stream_lookup 的迭代,墙钟超过
+    STREAM_TOTAL_CAP_S 就收尾 —— 发一片带 total_deadline 码的 done-error
+    后关闭流。实现:每步 anext 用 asyncio.timeout(剩余预算)罩住;
+    内层挂在永不完成的 await 上时,超时取消直接打断那个 await(其 finally
+    自会收掉在飞 future)。done-error 键口径与 _stream.py 四处内层异常发
+    射点一致(带 recognized / key_type_disabled,[OCR-2342-1]),复用
+    _done_error_line——本模块被 AST 闸禁 orjson,序列化住在 _stream.py。
+    客户端断开走 GeneratorExit/CancelledError,原样穿出,不算帽触发、
+    不打日志。到点日志一行带查询 id、已发出片数、总时长三要素(#2212),
+    日志行带 'code":"total_deadline' 子串可供 grep;健康轮尚未接这个
+    计数。"""
+    query_id = uuid.uuid4().hex[:12]
+    started = time.monotonic()
+    deadline = started + STREAM_TOTAL_CAP_S
+    events = 0
+    try:
+        while True:
+            try:
+                async with asyncio.timeout(deadline - time.monotonic()):
+                    evt = await inner.__anext__()
+            except StopAsyncIteration:
+                return
+            except TimeoutError:
+                break
+            events += 1
+            yield evt
+        # 只剩帽到点会落到这:内层 await 已被取消、生成器随之关闭。
+        logging.getLogger(__name__).warning(
+            'stream total deadline: {"code":"total_deadline", '
+            '"route": "/api/query/stream", "query_id": "%s", '
+            '"events": %d, "elapsed_s": %.1f}',
+            query_id, events, time.monotonic() - started)
+        yield _stream._done_error_line(
+            expansion, error="stream exceeded total time cap",
+            code=ErrorCode.total_deadline.value)
+    finally:
+        # 正常结束 = 已耗尽,幂等;帽到点 = 已取消关闭,幂等;
+        # 客户端断开 = 在此收掉未关的内层,GeneratorExit 原样穿出。
+        await inner.aclose()
 
 
 async def _read_upload_capped(file: UploadFile, cap: int) -> bytes:
@@ -110,8 +190,11 @@ async def query_ips_stream(request: Request):
         raise HTTPException(
             400, f"Expanded size {expansion.total:,} exceeds 500,000 limit")
     return StreamingResponse(
-        _stream._stream_lookup(expansion, _scope_fset(request),
-                               route="/api/query/stream"),
+        total_cap_guard(
+            _stream._stream_lookup(expansion, _scope_fset(request),
+                                   route="/api/query/stream"),
+            expansion,
+        ),
         media_type="application/x-ndjson",
     )
 
