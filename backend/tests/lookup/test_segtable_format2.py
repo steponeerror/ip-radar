@@ -572,6 +572,30 @@ def test_bad_bucket_record_rejected(tmp_path):
     with pytest.raises(ValueError, match="outside bucket"):
         st._build_format2("v4", target, specs, tmp_dir)
 
+    with pytest.raises(ValueError, match="outside bucket"):
+        st._build_format2("v4", target, specs, tmp_dir)
+
+
+def test_missing_written_bucket_rejected(tmp_path):
+    """第 1 遍写过的桶文件第 2 遍缺失 → ValueError(review-T16-writer-r1
+    P2-3):并发建表互删桶目录时不再静默当空桶提交缺记录的表。"""
+    from ipdb._segtable import SourceSpec
+
+    root = tmp_path / "seg"
+    target, _meta = _build_small_table(root)
+    specs = [SourceSpec(name="dbip_city", epoch_dir=root / "dbip_city.lmdb.1",
+                        epoch_label="1", disjoint=False, category=None,
+                        is_threat=True, is_private=False)]
+    tmp_dir = root / "segtable.v4.buckets-tmp"
+    tmp_dir.mkdir()
+    bstats = st._write_buckets(specs, tmp_dir)
+    assert bstats["buckets"]                      # 小表至少写过一个桶
+    victim = tmp_dir / "buckets" / f"b{sorted(bstats['buckets'])[0]:04d}.u32"
+    victim.unlink()
+    with pytest.raises(ValueError, match="missing"):
+        st._build_format2("v4", target, specs, tmp_dir,
+                          written_buckets=bstats["buckets"])
+
 
 def test_pass2_failure_keeps_old_table(tmp_path, monkeypatch):
     """第 2 遍中途炸(经公开名 st.Bloom 注入)→ 旧 ptr 不动、旧表能读、

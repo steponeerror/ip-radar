@@ -51,6 +51,13 @@ from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入
 # 环境开关名(设计 §7):值 = "1" 才启用;代码缺省关(compose 生效行缺省开,#2221 T24)。
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
+# 写侧建表开关(review-T16-writer-r1 P1-2,主会话裁):值 = "1" 才允许
+# schedule_upgrade_rebuild / on_task_terminal 排建表,缺省关。读侧不受
+# 影响(表不存在 = 开关关,T24 R3 口径)。缺省关的理由:开发机建一次
+# v4 要 1086 s,越过 _build_family_now 的 max_wait_s = 1800 s 预算线,
+# 生产(2 核 / 机械盘)时长未量——上线前先拿限核读数再由所有者裁开。
+BUILD_ENV_VAR = "IP_RADAR_SEGTABLE_BUILD"
+
 _FAMILIES = ("v4", "v6")
 
 FORMAT = 2
@@ -95,6 +102,11 @@ _FORMAT2_FILES = (
 def segtable_enabled() -> bool:
     """开关是否打开(缺省关)。"""
     return os.environ.get(ENV_VAR) == "1"
+
+
+def segtable_build_enabled() -> bool:
+    """写侧建表开关是否打开(缺省关;口径见 BUILD_ENV_VAR)。"""
+    return os.environ.get(BUILD_ENV_VAR) == "1"
 
 
 def table_base(family: str, root: Path) -> Path:
@@ -240,7 +252,9 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
     句柄惰性打开、建表期间常开;写完 flush + fsync 文件再 fsync 目录
     (§5.3 落盘顺序)。0 记录源剔除后的顺序即来源号(= names 顺序),
     ``_build_format2`` 必须用本函数返回的 kept 列表。v4 专用(width=4);
-    v6 的 16 字节切桶归 T17。"""
+    v6 的 16 字节切桶归 T17。返回 dict 另带 ``buckets`` = 实际写过记录的
+    桶号集合(review-T16-writer-r1 P2-3):第 2 遍对「应有而没有」的桶
+    文件报错,并发建表互删桶时不再静默提交缺记录的表。"""
     if width != 4:
         raise ValueError(f"segtable buckets: width {width} not supported (v6 is T17)")
     import numpy as np
@@ -255,6 +269,7 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
     kept: list[SourceSpec] = []
     bad_total = 0
     n_records = 0
+    written_buckets: set[int] = set()
     handles: dict[int, object] = {}
 
     def emit(src_id: int, st, en) -> None:
@@ -280,6 +295,7 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
         en2s = en2[order]
         for b in np.nonzero(np.diff(edges) > 0)[0]:
             lo, hi = int(edges[b]), int(edges[b + 1])
+            written_buckets.add(int(b))
             tri = np.stack([
                 st2s[lo:hi], en2s[lo:hi],
                 np.full(hi - lo, src_id, dtype=np.uint32),
@@ -315,7 +331,8 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
                 os.fsync(dfd)
             finally:
                 os.close(dfd)
-    return {"kept": kept, "records": n_records, "bad": bad_total}
+    return {"kept": kept, "records": n_records, "bad": bad_total,
+            "buckets": written_buckets}
 
 
 def _bloom_add_many(bloom, keys) -> None:
@@ -427,7 +444,8 @@ def _check_toff_u32(n_members: int) -> None:
 
 def _build_format2(family: str, target: Path, specs: list[SourceSpec],
                    tmp_dir: Path,
-                   n_buckets_bits: int = BUCKET_BITS_DEFAULT) -> dict:
+                   n_buckets_bits: int = BUCKET_BITS_DEFAULT,
+                   written_buckets: set[int] | None = None) -> dict:
     """第 2 遍(scripts/proto_merged.py 的 build_table 移植,§5.1 + §3.1):
     逐桶排序、事件去重算段轴,顺序追加写 starts.u32 与 enrich.u8(密集源
     位图,每段 ceil(密集数/8) 字节、位序低位在前 ``1 << (d & 7)``),再写
@@ -467,6 +485,11 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
             open(out / "toff.u32", "wb") as f_toff:
         for b in range(n_buckets):
             p = bdir / f"b{b:04d}.u32"
+            # P2-3(review-T16-writer-r1):第 1 遍写过的桶文件第 2 遍必须还在;
+            # 缺 = 并发建表互删 / 外部干扰,静默当空桶会提交缺记录的表,报错
+            if written_buckets is not None and b in written_buckets and not p.exists():
+                raise ValueError(
+                    f"segtable: bucket file written by pass 1 is missing: {p}")
             rec = None
             if p.exists():
                 flat = np.fromfile(p, dtype="<u4")
@@ -666,27 +689,6 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     return meta
 
 
-def _merge_v4_starts(st_arrays, en_arrays, np):
-    """全部起点 ∪ (终点+1,回绕成 0 的丢弃) → 排序去重 → 段起点 u32 数组。"""
-    n = sum(len(a) for a in st_arrays)
-    en1 = np.empty(sum(len(a) for a in en_arrays), dtype=np.uint32)
-    off = 0
-    for a in en_arrays:
-        src = np.frombuffer(a, dtype=np.uint32)
-        en1[off : off + len(src)] = src
-        off += len(src)
-    en1 += np.uint32(1)  # 终点 = 2^32−1 时回绕成 0,下一行丢弃
-    en1 = en1[en1 != 0]
-    ev = np.empty(n + len(en1), dtype=np.uint32)
-    off = 0
-    for a in st_arrays:
-        ev[off : off + len(a)] = np.frombuffer(a, dtype=np.uint32)
-        off += len(a)
-    ev[off:] = en1
-    ev.sort()
-    return ev[np.concatenate(([True], ev[1:] != ev[:-1]))]
-
-
 def _merge_v6_starts(st_arrays, en1_arrays, np):
     """v6 同 v4(入参 = 逐源的 structured array 列表;en1 已是终点+1 且回绕已由调用方拆走),
     128 位用 structured dtype 排序/去重。"""
@@ -830,7 +832,8 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                         f"segtable {family}: no enabled source has records; nothing to build"
                     )
                 t_build = time.monotonic()
-                meta = _build_format2(family, target, kept, tmp_dir)
+                meta = _build_format2(family, target, kept, tmp_dir,
+                                      written_buckets=bstats["buckets"])
                 t_build = time.monotonic() - t_build
                 nseg = int(meta["nseg"])
             finally:
@@ -1263,8 +1266,7 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
 
     升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
     照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
-    接线随写侧 PR(本票无调用方;写侧未换格式前接上等于每次启动
-    白建一次格式 1 → 格式 1 的重建)。
+    调用方 = schedule_upgrade_rebuild(启动侧升级钩子,P2-4 订正)。
     """
     from ipdb import _paths
     from ipdb._sources import _lmdb
@@ -1793,14 +1795,26 @@ def _timer_loop(stop_ev: threading.Event,
 
 
 def schedule_upgrade_rebuild(family: str, root: Path | None = None) -> bool:
-    """启动侧格式升级重建入口(#2221 §4.2;needs_rebuild 的接线随写侧 PR):
-    格式不符的族登记进待刷新集合并起去抖计时,走与终态钩子同一条
-    _timer_loop 路(到点串行建两族;_pending 装的是登记标记,建表本身
-    不看内容)。格式已是当前 / 已在本窗登记 → False,不重复排。
-    异常不出本函数(启动装配不该被段表拖死),打日志吞掉。"""
+    """启动侧格式升级重建入口(#2221 §4.2):格式不符的族登记进待刷新集合
+    并起去抖计时,走与终态钩子同一条 _timer_loop 路(到点串行建两族;
+    _pending 装的是登记标记,建表本身不看内容)。写侧建表开关关
+    (IP_RADAR_SEGTABLE_BUILD != "1",缺省关)或 ptr 缺(表从未建过;
+    首建留给终态钩子,同样受开关门控)→ False,不排(review-T16-writer-r1
+    P1-2 / P2-5)。格式已是当前 → False;已登记只顺延去抖截止,二次调用
+    回 False 不重复排(P2-2)。异常不出本函数(启动装配不该被段表拖死),
+    打日志吞掉;计时线程起不来同样吞(P2-1,登记留在 _pending 里无害,
+    与 on_task_terminal 同口径)。"""
     if family not in _FAMILIES:
         raise ValueError(f"unknown family: {family!r}")
+    if not segtable_build_enabled():
+        return False
     try:
+        from ipdb import _paths
+        from ipdb._sources import _lmdb
+
+        root = Path(root) if root else _paths.data_dir()
+        if _lmdb.read_ptr(table_base(family, root)) is None:
+            return False
         if not needs_rebuild(family, root):
             return False
     except Exception:
@@ -1814,9 +1828,13 @@ def schedule_upgrade_rebuild(family: str, root: Path | None = None) -> bool:
         _debounce_deadline = now + TUNING["debounce_s"]
         already = family in _pending
         _pending.add(family)
-        _ensure_timer_locked()
+        try:
+            _ensure_timer_locked()
+        except Exception:
+            logger.exception("segtable %s: timer start failed; rebuild not scheduled", family)
+            return False
     _timer_wake.set()
-    return True
+    return not already
 
 
 def on_task_terminal(task: dict) -> None:
@@ -1824,12 +1842,16 @@ def on_task_terminal(task: dict) -> None:
     源任务 done 只登记进待刷新集合并起/顺延去抖计时(评审 F1:钩子不取
     阀门、不起子进程;阀门在计时线程到点建表时等)。failed / cancelled /
     queued 不登记;ops 轮任务(F8,守卫实写)与无名任务不登记;开关关时
-    整个不做事(钩子根本不注册,这里再判一道防直调)。异常不出钩子
+    整个不做事(钩子根本不注册,这里再判一道防直调);写侧建表开关
+    IP_RADAR_SEGTABLE_BUILD 缺省关(review-T16-writer-r1 P1-2),关时
+    同样整个不做事。异常不出钩子
     (终态钩子契约:单钩异常被 _settle 隔离,这里自己的错自己吞)。进程
     重启计时全丢(集合与计时都在内存):重启前完成、未建进表的源要等
     下一次终态重新计时,可接受(见模块头注释)。"""
     try:
-        if not segtable_enabled():
+        if not segtable_enabled() or not segtable_build_enabled():
+            # 开关关:读面钩子不做事;写侧建表开关缺省关(review-T16-writer-r1
+            # P1-2):登记了也建不出表,整个不做事。这里再判一道防直调。
             return
         source = task.get("source")
         if task.get("state") != "done" or not source:

@@ -59,6 +59,9 @@ def v4_root(tmp_path):
 def reset_state(monkeypatch):
     """登记 / 计时状态复位 + 收尾停计时线程、清 _background 里的 segtable 名字。"""
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
+    # 写侧建表开关(review-T16-writer-r1 P1-2):登记/钩子用例要过建表门,
+    # 缺省开;开关关的专门用例自己 setenv 覆盖
+    monkeypatch.setenv("IP_RADAR_SEGTABLE_BUILD", "1")
     st._views.clear()
     _clear_pending()
     yield
@@ -607,6 +610,61 @@ def test_upgrade_rebuild_skips_current_format(v4_root):
     不登记、不起计时(启动不白建)。"""
     assert st.needs_rebuild("v4", v4_root) is False
     assert st.schedule_upgrade_rebuild("v4", v4_root) is False
+    with st._pending_lock:
+        assert not st._pending
+    assert st._timer_thread is None
+
+
+def test_upgrade_rebuild_build_switch_off(monkeypatch, tmp_path):
+    """写侧建表开关关(review-T16-writer-r1 P1-2):needs_rebuild 为真
+    也不排(回 False、不登记、不起计时);终态钩子同样整个不做事。"""
+    base = st.table_base("v4", tmp_path)
+    d = tmp_path / "segtable.v4.1"
+    d.mkdir()
+    (d / "starts.u32").write_bytes(b"\0\0\0\0")
+    (d / "bitmap.u8").write_bytes(b"\x01")
+    (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
+    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
+    assert st.needs_rebuild("v4", tmp_path) is True
+    monkeypatch.setenv("IP_RADAR_SEGTABLE_BUILD", "0")
+    assert st.segtable_build_enabled() is False
+    assert st.schedule_upgrade_rebuild("v4", tmp_path) is False
+    with st._pending_lock:
+        assert not st._pending
+    assert st._timer_thread is None
+    with st._stale_lock:
+        st._stale.clear()
+    st.on_task_terminal({"source": "alpha", "state": "done"})
+    with st._pending_lock:
+        assert not st._pending
+    with st._stale_lock:
+        assert not st._stale
+
+
+def test_upgrade_rebuild_second_call_false(monkeypatch, tmp_path):
+    """已登记只顺延截止:同族二次调用回 False 不重复排(P2-2);
+    登记与计时线程不受影响。"""
+    base = st.table_base("v4", tmp_path)
+    d = tmp_path / "segtable.v4.1"
+    d.mkdir()
+    (d / "starts.u32").write_bytes(b"\0\0\0\0")
+    (d / "bitmap.u8").write_bytes(b"\x01")
+    (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
+    _lmdb._write_staged(_lmdb.ptr_path(base), "1")
+    assert st.schedule_upgrade_rebuild("v4", tmp_path) is True
+    assert st.schedule_upgrade_rebuild("v4", tmp_path) is False
+    with st._pending_lock:
+        assert st._pending == {"v4"}
+    assert st._timer_thread is not None and st._timer_thread.is_alive()
+
+
+def test_upgrade_rebuild_no_ptr_not_scheduled(tmp_path):
+    """ptr 缺(表从未建过)→ 不排(review-T16-writer-r1 P2-5):
+    needs_rebuild 为真但 schedule_upgrade_rebuild 回 False,首建留给
+    终态钩子(同样受写侧建表开关门控);空数据部署不再每 10 分钟
+    起两个注定失败的建表子进程。"""
+    assert st.needs_rebuild("v4", tmp_path) is True
+    assert st.schedule_upgrade_rebuild("v4", tmp_path) is False
     with st._pending_lock:
         assert not st._pending
     assert st._timer_thread is None
