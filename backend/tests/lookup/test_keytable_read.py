@@ -378,7 +378,7 @@ def test_retention_skip_disabled_today_path(tmp_path, monkeypatch):
 
 def test_retention_skip_bloom_miss_skips_lookup_all(tmp_path, monkeypatch):
     """开关开 + covered=true + 布隆说没有 + 留档库也没有 → lookup_all
-    0 次;同键在开关关时的结果逐字节相同(两条路都是空手而归)。"""
+    0 次;同键在开关关时的结果相等(两条路都是空手而归)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
     _build_table(tmp_path, ["keysrc.csv"], [7],
