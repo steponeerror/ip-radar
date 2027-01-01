@@ -430,9 +430,15 @@ def test_retention_skip_covered_false_today_path(tmp_path, monkeypatch):
 
 def test_retention_skip_non_hash_untouched(tmp_path, monkeypatch):
     """非哈希键:开关开也不碰 retention_skip → lookup_all 0 次,结果与
-    开关关相同。"""
+    开关关相同。判法替身会抛:被调一次本条即红(摘 _registry 的
+    ``if is_hash:`` 要红)。"""
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+
+    def _boom(_key_info):
+        raise AssertionError("retention_skip 不该被非哈希键调到")
+
+    monkeypatch.setattr(kt, "retention_skip", _boom)
     _build_table(tmp_path, ["keysrc.csv"], [7],
                  {"keysrc.csv": ["alpha.test"]}, covered=True)
     src = _HashKeySrc(tmp_path)
@@ -445,6 +451,25 @@ def test_retention_skip_non_hash_untouched(tmp_path, monkeypatch):
     assert calls["n"] == 0
     assert res_on == res_off
     assert _retained_detail(res_on) is None
+
+
+def test_retention_skip_type_guard_non_hash(monkeypatch):
+    """判法自身的键型守卫(评审 r1 P3-2):非 "hash" 键型直接回 False,
+    不算摘要、不碰表视图(get_view 替身计数:被调一次本条即红——
+    摘掉键型判要红,except 会吞替身抛的异常,计数不吞)。"""
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    calls = {"n": 0}
+
+    def _boom():
+        calls["n"] += 1
+        raise AssertionError("非哈希键不该走到取视图")
+
+    monkeypatch.setattr(kt, "get_view", _boom)
+    assert kt.retention_skip(
+        SimpleNamespace(type="ip", value="1.2.3.4")) is False
+    assert kt.retention_skip(
+        SimpleNamespace(type="domain", value="alpha.test")) is False
+    assert calls["n"] == 0
 
 
 def test_retention_skip_bloom_false_positive_today_path(tmp_path,
