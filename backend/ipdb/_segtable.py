@@ -15,7 +15,7 @@
 3. 保留地址在 Registry 侧走短路线(``lookup_with_input`` 返回 ``inp=None``,
    不进 collect),本表不特判保留地址——``members()`` 对任意整数地址都按段轴回答。
 
-开关 ``IP_RADAR_SEGTABLE=1`` 才允许 ``load()`` 返回表,缺省关闭;关闭时返回
+开关 ``IP_RADAR_SEGTABLE=1`` 才允许 ``load()`` 返回表,缺省关闭(compose 生效行缺省开,#2221 T24);关闭时返回
 ``None``,开关关的执行路径与接线前逐字相同;开关开时的查询接线见
 ``query_skip_names``(a2 / 工单 #2188)。
 
@@ -46,7 +46,7 @@ from array import array
 from dataclasses import dataclass
 from pathlib import Path
 
-# 环境开关名(设计 §7):值 = "1" 才启用;缺省关。
+# 环境开关名(设计 §7):值 = "1" 才启用;代码缺省关(compose 生效行缺省开,#2221 T24)。
 ENV_VAR = "IP_RADAR_SEGTABLE"
 
 _FAMILIES = ("v4", "v6")
@@ -1349,3 +1349,22 @@ def main(argv: list[str] | None = None, *, _set_io_priority=None,
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ---------------------------------------------------------------------------
+# 只读读数(T24):开关、两族纪元、降级族与计数、过期源数;供运营轮与
+# `python -m ipdb._keytable status` 一行读数拼段,不进 /api/db-status
+# (模块头既有口径)。不新建任何状态,只把上面的只读计数读出来。
+# ---------------------------------------------------------------------------
+
+def status(root: Path | None = None) -> dict:
+    """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
+    [族], "degrade_count": {族: n}, "stale": n}``;不抛(ptr 缺 → None,
+    同 ``ptrs`` 精神)。"""
+    with _degrade_lock:
+        degraded = sorted(_degraded)
+        counts = dict(_degrade_counts)
+    with _stale_lock:
+        stale_n = len(_stale)
+    return {"enabled": segtable_enabled(), "epochs": ptrs(root),
+            "degraded": degraded, "degrade_count": counts, "stale": stale_n}
