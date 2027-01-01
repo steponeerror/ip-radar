@@ -22,6 +22,7 @@ from ipdb import _segtable as st
 from tests.lookup.test_segtable_format2 import (
     _BUILT_BLOCKS,
     _brute_members,
+    _build_small_table,
     _make_specs,
     _write_format2_dir,
 )
@@ -76,6 +77,68 @@ def _probe_addrs():
         out += [s, s + 1, e, e + 1, e + 2]
     out += [rng.randrange(2**32) for _ in range(300)]
     return out
+
+
+def test_default_build_is_format3(tmp_path):
+    """T40:缺省建表 = 格式 3(FORMAT = 3;CLI 没有 --format 旗子,
+    缺省即生效,任务书 §3 第 1 条)。digest 名单跟登记处走。"""
+    root = tmp_path / "seg"
+    target, meta = _build_small_table(root)
+    assert st.FORMAT == 3
+    assert meta["format"] == 3
+    assert meta["content_digest"] == st._seg_content_digest(target, st._FORMAT3_FILES)
+    t = st.SegTable("v4", meta, target)
+    try:
+        assert t.format == 3
+    finally:
+        t.close()
+
+
+def test_format2_table_readable_when_default_is_3(tmp_path):
+    """T40:FORMAT = 3 缺省下格式 2 旧表仍可读(读侧解耦,
+    _FORMATS_READ 字面 (2, 3);R3:格式 2 读路径 T41 才删),
+    成员查询与格式 3 表逐段相同;needs_rebuild 对格式 2 表为真
+    (升级判据 = != FORMAT,T40 起格式 2 表要排一次重建升级)、
+    对缺省建的格式 3 表为假。"""
+    import lmdb
+
+    from ipdb._sources import _lmdb
+
+    root3 = tmp_path / "r3"
+    d3, meta3 = _build_small_table(root3)
+    t3 = st.SegTable("v4", meta3, d3)
+
+    # 同规格显式 face_format=2 建一张(build_family 没有 face_format
+    # 参数,写侧低层入口直调,与 test_build_format2_face3_write_side 同搭法)
+    root2 = tmp_path / "r2"
+    for name, blocks in _BUILT_BLOCKS.items():
+        d = root2 / f"{name}.lmdb.1"
+        d.mkdir(parents=True)
+        env = lmdb.open(str(d), map_size=1 << 20, subdir=True)
+        with env.begin(write=True) as txn:
+            for s, e in blocks:
+                plen = 32 - ((e - s + 1).bit_length() - 1)
+                txn.put(s.to_bytes(4, "big") + bytes([plen]), b"")
+        env.close()
+    specs = _make_specs(root2)
+    tmp_dir = root2 / "segtable.v4.buckets-tmp"
+    tmp_dir.mkdir()
+    bstats = st._write_buckets(specs, tmp_dir)
+    d2 = root2 / "segtable.v4.1"
+    d2.mkdir()
+    meta2 = st._build_format2("v4", d2, specs, tmp_dir,
+                              written_buckets=bstats["buckets"], face_format=2)
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", root2)), "1")
+    assert meta2["format"] == 2
+    t2 = st.SegTable("v4", meta2, d2)
+    try:
+        for a in _probe_addrs():
+            assert t2.members(a) == t3.members(a), f"addr {a}"
+    finally:
+        t2.close()
+        t3.close()
+    assert st.needs_rebuild("v4", root2) is True
+    assert st.needs_rebuild("v4", root3) is False
 
 
 def test_format3_members_equivalent_to_format2(tmp_path):

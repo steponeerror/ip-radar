@@ -67,7 +67,11 @@ BUILD_ENV_VAR = "IP_RADAR_SEGTABLE_BUILD"
 
 _FAMILIES = ("v4", "v6")
 
-FORMAT = 2
+# 缺省建表格式(T40 起 = 3,#2221;格式 3 = 成员面四件取代成员表三件,
+# 热路径 CPU 4.67 → 3.16 µs,design-members-compress.md §5):CLI 没有
+# --format 旗子,缺省即全部新表生效;格式 2 旧表读侧仍认(T41 才删,
+# R3),needs_rebuild 据此排升级重建。
+FORMAT = 3
 
 # 格式 2 段轴页宽的兑底值:正常路径读 meta["sparse_every"],只在 meta
 # 缺键时用(与写侧 T08 的 _SPARSE_EVERY 同值;OCR-2277-1:读侧不写死
@@ -152,10 +156,11 @@ _FORMAT3_FILES_V6 = (
 # (格式 3 读者不读它们,T41 删)。
 _FORMAT3_FACE_FILES = ("strec.bin", "rows.bin", "rows.off", "blk.off")
 
-# 读侧认识的格式号:缺省 FORMAT 仍是 2(T40 才切),读者双格式认 2 和 3
-# (R3:格式 2 读路径留到 T41 删)。meta.format 高于这里最大值 →
-# ValueError,调用方按族降级(设计稿 §7)。
-_FORMATS_READ = (FORMAT, 3)
+# 读侧认识的格式号:字面 (2, 3),不跟 FORMAT 走(T40 把 FORMAT 切 3 后
+# 缺省仍要读格式 2 旧表——重建完成前拒读会把全部查询退回逐源直问;
+# R3:格式 2 读路径留到 T41 删,那时本常量收成 (3,))。meta.format 高于
+# 这里最大值 → ValueError,调用方按族降级(设计稿 §7)。
+_FORMATS_READ = (2, 3)
 _MASK64 = (1 << 64) - 1
 
 # v6 桶记录与稀疏索引项的 dtype(T13 的 _DT_REC_V6 / _DT_SPARSE_V6;
@@ -680,7 +685,9 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     TUNING["max_dense"] 时整体回退全稀疏,meta 写 fallback 与
     dense_rule(原型阶段的 fallback=1 不退出口径已被它取代)。
     返回 meta dict(已写盘)。"""
-    if face_format not in (FORMAT, 3):
+    # 字面 (2, 3):FORMAT 已是 3(T40),格式 2 夹具与回滚路径在 T41 之前
+    # 还要能显式建格式 2 表
+    if face_format not in (2, 3):
         raise ValueError(f"segtable: unsupported face_format {face_format}")
     if family != "v4":
         # v6 不共循环(T13 的 build_table / build_table_v6 同裁:事件归并
@@ -972,7 +979,8 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
 
     if n_buckets_bits == 0:
         raise ValueError("segtable: family v6 needs n_buckets_bits >= 1")
-    if face_format not in (FORMAT, 3):
+    # 字面 (2, 3),理由同 _build_format2(T40)
+    if face_format not in (2, 3):
         raise ValueError(f"segtable: unsupported face_format {face_format}")
     t0 = time.monotonic()
     names = [s.name for s in specs]
@@ -1554,9 +1562,12 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
 + lo u64 + 段号 u32 + 保留 u32,尾项为段号 = nseg 的哨兵)。
         """
         # 只认格式 2,不认假想的更高格式(self.format >= 2 会拿格式 2 的代码
-        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)
-        if self.format != FORMAT:
-            raise ValueError(f"segtable format {self.format} not supported (read side knows {FORMAT})")
+        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)。字面比 2
+        # 不比 FORMAT(T40 起 FORMAT = 3,比 FORMAT 会把格式 2 旧表全拒掉)
+        if self.format != 2:
+            raise ValueError(
+                f"segtable format {self.format} not supported "
+                f"(format-2 reader, read side knows {list(_FORMATS_READ)})")
         self._init_common(family, dir_)
         from ipdb import _bloom
 
@@ -1873,11 +1884,13 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
 
 
 def needs_rebuild(family: str, root: Path | None = None) -> bool:
-    """该族是否需要(重)建:ptr 没指到表,或指到的 meta 不是读侧认的
-    格式(_FORMATS_READ;T38 起 = 2 和 3,格式 3 表不触发重建;更高的
-    格式号照旧触发,调用方降级口径见设计稿 §7)。
+    """该族是否需要(重)建:ptr 没指到表,或指到的 meta 不是缺省格式
+    (字面比 != FORMAT,T40 起 FORMAT = 3:格式 2 旧表虽然读侧还认
+    (_FORMATS_READ),但要排一次重建升级到格式 3;格式 3 表不触发;更高的
+    格式号照旧触发,调用方降级口径见设计稿 §7)。不比 `not in
+    _FORMATS_READ`:读者认 2 之后那样写格式 2 表永远不会被判要升级。
 
-    升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
+    升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 / 2 表
     照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
     调用方 = schedule_upgrade_rebuild(启动侧升级钩子,P2-4 订正)。
     """
@@ -1890,7 +1903,7 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
     if epoch is None:
         return True
     meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
-    return int(meta.get("format", 1)) not in _FORMATS_READ
+    return int(meta.get("format", 1)) != FORMAT
 
 
 # ---------------------------------------------------------------------------

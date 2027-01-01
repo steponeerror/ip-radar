@@ -3,6 +3,8 @@
 本项目的所有重要变更记录于此。自 v1.0.0 起按版本分节，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
 ## Unreleased
+- **合并表缺省格式 3**:新表建成格式 3;格式 2 旧表照常可读,启动后自动排一次重建升级;查询结果逐字节不变(#2221,父票「提速 100 倍」#2195)。
+- "Segtable default format 3": new tables are built as format 3; existing format-2 tables stay readable and get one scheduled rebuild on startup; query results are byte-for-byte unchanged (#2221, parent "100x speedup" #2195).
 
 - **段表:长表夜间才整表重建 + `TUNING` 三阈值(#2221,父票 #2195)**:段表:meta 多记整表用时 `build_seconds_total`(含第 1 遍读源,与键表同名);上次建表超过 600 秒的长表只在过期源 ≥ 64、过期布隆合计 ≥ 32 MiB、或夜间窗口(缺省 02:00–06:00 Europe/Berlin)时整表重建,其余时候让路(复用重试标记,按去抖节奏复查);长表墙钟帽放宽为 `max(max_wait_s, 3 × 上次总用时)`;三阈值、窗口、时区与倍数进 `TUNING`。
 - "Long tables rebuild only in the night window; build_seconds_total in segtable meta; TUNING thresholds (#2221, parent #2195)": segtable: meta now records total build time (`build_seconds_total`, including the first read pass, same name as the key table); tables whose last build exceeded 600 s are rebuilt only when ≥ 64 stale sources, ≥ 32 MiB of stale blooms, or inside the night window (default 02:00–06:00 Europe/Berlin), otherwise deferred and re-checked every debounce period; the long-table wall-clock cap widens to `max(max_wait_s, 3 × last total)`; thresholds, window, timezone and multiplier live in `TUNING`.

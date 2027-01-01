@@ -564,8 +564,9 @@ def test_upgrade_rebuild_scheduled_for_format1(monkeypatch, tmp_path):
 
 
 def test_upgrade_rebuild_skips_current_format(v4_root):
-    """格式 2 表 → needs_rebuild False,schedule_upgrade_rebuild False,
-    不登记、不起计时(启动不白建)。"""
+    """缺省格式表(v4_root 由 build_family 建,T40 起即格式 3)→
+    needs_rebuild False,schedule_upgrade_rebuild False,
+    不登记、不起计时(启动不白建;格式 2 表要排升级,见 needs_rebuild)。"""
     assert st.needs_rebuild("v4", v4_root) is False
     assert st.schedule_upgrade_rebuild("v4", v4_root) is False
     with st._pending_lock:
