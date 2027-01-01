@@ -404,8 +404,13 @@ def warm_files(paths, threads: int = 16, keep: "set | tuple" = (), *,
         try:
             waited = _yield_for_queries()
             if waited > 0:
-                yield_stat[0] += 1
-                yield_stat[1] += waited
+                # 最多 16 个池线程并发跑 run,对共享列表的 += 是「读—改—写」
+                # 多条字节码,GIL 只保证单条原子,线程切换落在中间就丢计数
+                # (各线程 20 ms 轮询近乎同步醒来,丢并不罕见;OCR-2317-1)。
+                # 锁内累加;锁是本次调用的私有对象,别处无竞争。
+                with yield_stat_lock:
+                    yield_stat[0] += 1
+                    yield_stat[1] += waited
             return (_read_file_keep(item[0]) if item[0] in keep
                     else _read_file(item[0]))
         except Exception:
@@ -413,7 +418,9 @@ def warm_files(paths, threads: int = 16, keep: "set | tuple" = (), *,
                            item[0], exc_info=True)
             return None
 
-    yield_stat = [0, 0.0]              # [让路的文件数, 让路总秒数](线程闭包可写)
+    yield_stat = [0, 0.0]              # [让路的文件数, 让路总秒数];池线程并发
+    # += 非原子,累加走上面的 yield_stat_lock(OCR-2317-1),别处只读
+    yield_stat_lock = threading.Lock()
     t0 = time.monotonic()
     files = nbytes = not_read = 0
     if entries:

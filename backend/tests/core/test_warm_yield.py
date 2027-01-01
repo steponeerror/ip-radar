@@ -64,6 +64,28 @@ def test_waits_while_query_in_flight_then_reads(small_file, monkeypatch):
     assert st["yield_s"] >= 3 * warm._YIELD_POLL_S
 
 
+def test_yield_counts_every_file_under_pool_threads(tmp_path, monkeypatch):
+    """计数口径(#2221 T31 r2,OCR-2317-1):多文件多线程全让路时,
+    yield_files / yield_s 一个不丢。在飞恒真;sleep 替身真睡 1.5 轮的时长
+    (time.sleep 保证至少睡足)→ 每文件恰 2 轮后顶到 YIELD_MAX_S = 3 轮出圈,
+    waited 恰为 2×poll。"""
+    monkeypatch.setattr(reg, "queries_in_flight", lambda: 1)
+    real_sleep = time.sleep
+    monkeypatch.setattr(warm.time, "sleep",
+                        lambda s: real_sleep(1.5 * warm._YIELD_POLL_S))
+    warm.YIELD_MAX_S = 3 * warm._YIELD_POLL_S
+    paths = []
+    for i in range(8):
+        f = tmp_path / f"f{i}.mdb"
+        f.write_bytes(b"x" * 4096)
+        paths.append(f)
+    st = {}
+    files, _nbytes, _dt = warm.warm_files(paths, threads=4, stats=st)
+    assert files == 8
+    assert st["yield_files"] == 8
+    assert abs(st["yield_s"] - 16 * warm._YIELD_POLL_S) < 1e-9
+
+
 def test_wait_is_bounded(small_file, monkeypatch):
     monkeypatch.setattr(reg, "queries_in_flight", lambda: 1)
     warm.YIELD_MAX_S = 0.05
