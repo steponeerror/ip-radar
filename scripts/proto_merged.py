@@ -2054,9 +2054,11 @@ def cmd_verify(args) -> int:
     if face:
         from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
         files = _FORMAT3_FILES_V6 if v6 else _FORMAT3_FILES
-        if not (d / "rows.bin").exists() or not (d / "strec.bin").exists():
+        # 缺件守卫按登记处名单逐件嗅探(二审 P3-A / OCR-2330-2):
+        # 只查两件会让 rows.off / blk.off 缺失时裸 FileNotFoundError 回溯
+        if missing := [f for f in files if not (d / f).exists()]:
             print("proto-merged: verify structure:\n"
-                  "meta.format=3 但缺成员面文件(rows.bin / strec.bin)",
+                  f"meta.format=3 但缺文件: {', '.join(missing)}",
                   file=sys.stderr)
             return 1
     else:

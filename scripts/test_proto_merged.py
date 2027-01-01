@@ -1834,15 +1834,22 @@ def test_verify_format3_empty_off_file_is_structure_error(tmp_path, capsys):
     assert "verify structure" in capsys.readouterr().err
 
 
-def test_verify_format3_meta3_but_face_files_missing(tmp_path, capsys):
-    # meta.format=3 但成员面缺件 → 结构错,不靠文件嗅探(一审 P3-A)
-    out, bdir = _make_face_table(tmp_path, "v4")
-    (out / "rows.bin").unlink()
-    (out / "strec.bin").unlink()
+@pytest.mark.parametrize("family", ["v4", "v6"])
+@pytest.mark.parametrize("victim",
+                         ["strec.bin", "rows.bin", "rows.off", "blk.off"])
+def test_verify_format3_meta3_but_face_files_missing(tmp_path, capsys,
+                                                     family, victim):
+    # meta.format=3 但成员面缺件 → 结构错,不靠文件嗅探(一审 P3-A);
+    # 四件各缺一次(二审 P3-A:守卫按登记处名单逐件嗅探,缺 rows.off /
+    # blk.off 也进守卫文案而不是裸 FileNotFoundError)
+    out, bdir = _make_face_table(tmp_path, family)
+    (out / victim).unlink()
     capsys.readouterr()
-    rc = proto_merged.main(_face_verify_args(out, bdir, "v4"))
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
     assert rc == 1
-    assert "缺成员面文件" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "缺文件" in err
+    assert victim in err
 
 
 def test_v6_equiv_against_production_view(tmp_path, monkeypatch):
