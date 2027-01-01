@@ -9,7 +9,6 @@ import json
 import os
 import stat as statmod
 
-from ipdb import _disk_ledger
 from ipdb._disk_ledger import (
     CATEGORIES,
     classify,
