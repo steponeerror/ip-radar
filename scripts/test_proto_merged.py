@@ -1861,6 +1861,8 @@ def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
         "synth", "--data", str(tmp_path), "--family", "v6",
         "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
     assert rc == 0
+
+
 def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
     # 分 512 MiB 位图再越界 IndexError(OCR-2292-2 同款回归);钉住 rc=0
