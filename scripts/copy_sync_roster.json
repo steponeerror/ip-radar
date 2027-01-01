@@ -2657,5 +2657,83 @@
       }
     },
     "mirrors": []
+  },
+  {
+    "id": "ops-pending-capacity-ignore-button",
+    "why": "#2324:容量条目「关」键按钮文案(zh 键规范,en 同名键 + 测试断言 en 文案)",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "ops.pending.ignore"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "ops.pending.ignore"
+      },
+      {
+        "path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
+        "policy": "canonical-text",
+        "from": "en",
+        "fix": "#2324「关」键测试断言的按钮名须仍引用现 en 文案"
+      }
+    ],
+    "note": "容量条目唯一关单出口(review ignore);文案若改,按钮、测试与 en 键一起改。"
+  },
+  {
+    "id": "ops-pending-capacity-ignore-done",
+    "why": "#2324:关单成功回执文案(zh 键规范,en 同名键 + 测试断言 en 文案)",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "ops.pending.done.ignore"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "ops.pending.done.ignore"
+      },
+      {
+        "path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
+        "policy": "canonical-text",
+        "from": "en",
+        "fix": "#2324 回执测试断言须仍出现现 en 文案"
+      }
+    ],
+    "note": "role=status 节级回执(行已消,回执不随行消失,#156)。"
+  },
+  {
+    "id": "ops-pending-capacity-ignore-consequence",
+    "why": "#2324 r1(review-2324 P2):「关」键补后果行(zh 键规范,en 同名键 + 测试断言 en 文案)",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "ops.pending.consequence.ignore"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "ops.pending.consequence.ignore"
+      },
+      {
+        "path": "frontend/src/pages/__tests__/OpsPendingSection.test.tsx",
+        "policy": "canonical-text",
+        "from": "en",
+        "fix": "#2324 后果行测试断言须仍出现现 en 文案"
+      }
+    ],
+    "note": "后果随键(ui-guidelines 通知节):noDisable 时显示,与停用后果行互斥。"
   }
 ]
