@@ -29,7 +29,7 @@ from . import _paths
 from . import _keys           # 只认键型(recognize),#1041 哈希分叉用;_keys 不回 import 本模块
 from . import _hash_conclusion  # 哈希结论(#1041);纯函数,不回 import 本模块
 from . import _segtable       # a2(#2188)查询接表;_segtable 顶部不回 import 本模块(其 _registry 引用都在函数内惰性)
-from . import _keytable       # T27(#2221)键查询接键表;_keytable 顶部只 import 标准库,其 _registry 引用(_find_key_source)在函数内惰性
+from . import _keytable       # T27(#2221)键查询接键表;其 _registry 引用(_find_key_source)在函数内惰性
 # 热门域判定(#1511 T4)不走顶部 import:ipdb.__init__ 先导 _registry,
 # 再导 ipdb._sources.__init__ 会经源模块回撞半初始化的 _registry
 # (circular import,首跑实测);打标惰性导入,照 _hashretention 先例。
@@ -1562,6 +1562,12 @@ class Registry:
         key_skip = None
         if _keytable.keytable_enabled():
             key_skip = _keytable.skip_sources(key_info)
+        # T27(review-T27-r1 P2-1):哈希键且接线生效时,留档行不在循环
+        # 内挂点拼——部分跳时被跳源的行会排到未跳源之后,两臂顺序不同。
+        # 改记空源,循环后按源序一次拼完(全跳 / 部分跳同一形状;无跳时
+        # defer 只把拼行挪到循环后,顺序不变,两臂仍逐字节相同)。
+        defer_retention = is_hash and key_skip is not None
+        deferred_empty: set[str] = set()   # 循环内问过但回空的哈希源名
         hash_skipped = False           # 有哈希源被跳 → 循环后补一次留档
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
@@ -1582,7 +1588,9 @@ class Registry:
                 logger.warning(f"{source.name} query_key failed for {key}: {e}")
                 continue
             if not raw:
-                if is_hash and not retention_broken:
+                if defer_retention:
+                    deferred_empty.add(source.name)   # 拼行推迟到循环后(P2-1)
+                elif is_hash and not retention_broken:
                     # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
                     # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
                     # 动计入举报)。读路径 = lookup_all 一次性帮手(P1-1,
@@ -1622,50 +1630,60 @@ class Registry:
                             retention_pairs.append((source.name, ev, sv))
                 continue
             self.ingest(inp, source, raw)
-        if is_hash and hash_skipped and not retention_broken:
-            # T27 留档补调(design-scale-1000 §4.2 ③ / design-hashret-
-            # keytable D3):被跳过的哈希源不进循环内 `if not raw` 挂点,
-            # 全部被跳时 lookup_all 一次都不会调、retention 块会消失。只
-            # 在键表视图不在、或 meta.retention.covered 为假、或布隆说
-            # 「在」时补——covered 且布隆说「不在」= H1 已把留档摘要并进
-            # 键布隆,「布隆说没有」= 留档也没有,不调是对的(D3)。异常
-            # 语义 / 告警去重与循环内挂点同款;拼行代码复制不抽方法(任
-            # 务书 §8 R2:不动循环内热路径,抽方法是 T29 后的重构候选)。
-            view = _keytable.get_view()
-            if not (view is not None and view.retention_covered
-                    and _keytable.bloom_miss(key_info) is True):
-                if retention_hits is None:
-                    from . import _hashretention   # 惰性:import 零副作用
-                    try:
-                        retention_hits = _hashretention.lookup_all(
-                            _hashretention.default_root(), key)
-                    except (_hashretention.RetentionUnavailable,
-                            _hashretention.RetentionError,
-                            OSError) as e:
-                        _root = str(_hashretention.default_root())
-                        if _root not in _retention_unavailable_warned:
-                            _retention_unavailable_warned.add(_root)
-                            logger.warning(
-                                f"hash retention unavailable for {key}: "
-                                f"{type(e).__name__}: {e}")
-                        retention_broken = True
-                if retention_hits is not None:
-                    for source in self.enabled_sources():
-                        if (allowed_sources is not None
-                                and source.name not in allowed_sources):
-                            continue
-                        if not getattr(source, "has_keys", False):
-                            continue
-                        if not (key_skip and source.filename in key_skip):
-                            continue
-                        hit = _hashretention.source_retention(
-                            retention_hits, source.name)
-                        if hit is not None:
-                            sv, ev = hit
-                            self.ingest(
-                                inp, source,
-                                _hashretention.apply_retention(ev, sv, now_ts))
-                            retention_pairs.append((source.name, ev, sv))
+        if defer_retention and (hash_skipped or deferred_empty) \
+                and not retention_broken:
+            # T27 留档补调(design-scale-1000 §4.2 ③):被跳过的哈希源不
+            # 进循环内 `if not raw` 挂点,全部被跳时 lookup_all 一次都不
+            # 会调、retention 块会消失。免调(D3,covered 且布隆说「不在」
+            # = 留档也没有)按主会话裁定暂不接:留档头锚仍有效这一半校验
+            # 在 H3(PR #2303)的 retention_skip 谓词里,合入后由本块消
+            # 费——在那之前被跳一律补调,不设键表视图门槛(宁多调,勿丢
+            # 证据)。循环内问空但没被跳的源也在这里按源序一起拼(P2-1:
+            # 两臂逐字节相同);异常语义 / 告警去重与循环内挂点同款。
+            if retention_hits is None:
+                from . import _hashretention   # 惰性:import 零副作用
+                try:
+                    retention_hits = _hashretention.lookup_all(
+                        _hashretention.default_root(), key)
+                except (_hashretention.RetentionUnavailable,
+                        _hashretention.RetentionError,
+                        OSError) as e:
+                    _root = str(_hashretention.default_root())
+                    if _root not in _retention_unavailable_warned:
+                        _retention_unavailable_warned.add(_root)
+                        logger.warning(
+                            f"hash retention unavailable for {key}: "
+                            f"{type(e).__name__}: {e}")
+                    retention_broken = True
+            if retention_hits is not None:
+                for source in self.enabled_sources():
+                    if (allowed_sources is not None
+                            and source.name not in allowed_sources):
+                        continue
+                    if not getattr(source, "has_keys", False):
+                        continue
+                    # 跳过集按数据文件名比(T25 契约);问空名单按源名。
+                    skipped = bool(key_skip
+                                   and source.filename in key_skip)
+                    if not (skipped or source.name in deferred_empty):
+                        continue
+                    hit = _hashretention.source_retention(
+                        retention_hits, source.name)
+                    if hit is not None:
+                        sv, ev = hit
+                        self.ingest(
+                            inp, source,
+                            _hashretention.apply_retention(ev, sv, now_ts))
+                        retention_pairs.append((source.name, ev, sv))
+            # P2-1 收尾:被跳源 + 循环后拼行时,观测顺序会与关臂不同(未
+            # 跳源的 raw 行在循环内 ingest,留档行在循环后)——按 enabled_
+            # sources 源序重排一次(稳定排序,同源相对顺序不变;关臂每源
+            # 至多一行、天然按源序),两臂逐字节相同。
+            order = {s.name: i
+                     for i, s in enumerate(self.enabled_sources())}
+            inp.observations.sort(
+                key=lambda o: order.get(getattr(o, "source", None),
+                                        len(order)))
         for akey in list(inp.attributes.keys()):
             inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
         # 哈希键不打分(#1041,所有者 2026-12-11 裁:不出 0–100 数字,#1667 起

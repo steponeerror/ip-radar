@@ -5,19 +5,18 @@
   源 query_key 恰一次;
 - 跳过必须等价于「问了也空」:被跳源的结果与关臂逐字节相同,命中源
   照旧各走一次 query_key(R11 甲:sources() 不替代 read_rows);
-- 哈希键全部源被跳时留档补调让 retention 块存活(D3:covered 且布隆
-  说「不在」才免调;免调时结果与关臂「留档查无此键」相同)。
+- 哈希键全部源被跳时留档补调让 retention 块存活;部分跳(一跳一问)
+  两臂也逐字节相同(拼行统一推迟到循环后按源序,D3 免调待 H3 合入后
+  才接——在那之前被跳一律补调)。
 
-夹具照 tests/core/test_lookup_key.py 的 _KeySrc 写法;skip_sources /
-get_view / bloom_miss 都是 _keytable 模块级公开名,monkeypatch 桩即可,
-不进私名基线。
+夹具照 tests/core/test_lookup_key.py 的 _KeySrc 写法;skip_sources 是
+_keytable 模块级公开名,monkeypatch 桩即可,不进私名基线。
 """
 
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -184,12 +183,10 @@ def _hash_registry(tmp_path, rows=None):
 
 def test_hash_retention_block_survives_full_skip(
         tmp_path, monkeypatch, hash_env):
-    """全部哈希源被跳:covered=False → lookup_all 恰一次,retention 块
-    在且与关臂逐字节相同。"""
+    """全部哈希源被跳:lookup_all 恰一次,retention 块在且与关臂逐字节
+    相同(免调待 H3 合入后接,现在被跳一律补调)。"""
     monkeypatch.setenv(ENV_VAR, "1")
     monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv", "h2.csv"})   # 桩回数据文件名(T25 契约)
-    monkeypatch.setattr(kt, "get_view",
-                        lambda: SimpleNamespace(retention_covered=False))
     on_reg, h1, h2 = _hash_registry(tmp_path)
     on = _result(on_reg, HASH_KEY)
     assert h1.queries == 0 and h2.queries == 0
@@ -205,23 +202,48 @@ def test_hash_retention_block_survives_full_skip(
     assert on == off
 
 
-    # 第二半(D3 免调):covered=True 且布隆说「不在」→ lookup_all 零调,
-    # 结果与关臂「留档查无此键」逐字节相同(无 retention 块)。
+def _mixed_hash_registry(tmp_path):
+    """h1 问空(吃留档)、h2 有现役行的部分跳场景;两臂各建一份。"""
+    h1 = _KeySrc(tmp_path, "h1", "h1.csv", ("hash",), {})
+    h2 = _KeySrc(tmp_path, "h2", "h2.csv", ("hash",),
+                 {HASH_KEY: [dict(EVIDENCE)]})
+    return Registry(sources=[h1, h2]), h1, h2
+
+
+def test_hash_retention_partial_skip_skipped_first(
+        tmp_path, monkeypatch, hash_env):
+    """部分跳(h1 跳 + 留档命中,h2 未跳有现役行):两臂逐字节相同,
+    h1 的留档行仍排第一(P2-1:被跳源不排到最后)。"""
     monkeypatch.setenv(ENV_VAR, "1")
-    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv", "h2.csv"})   # 桩回数据文件名(T25 契约)
-    monkeypatch.setattr(kt, "get_view",
-                        lambda: SimpleNamespace(retention_covered=True))
-    monkeypatch.setattr(kt, "bloom_miss", lambda ki: True)
-    hash_env["lookup_all"] = 0               # 第二半从零计数
-    on_reg2, _, _ = _hash_registry(tmp_path)
-    on = _result(on_reg2, HASH_KEY)
-    assert hash_env["lookup_all"] == 0
-    assert "retention" not in json.loads(on)
+    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv"})
+    on_reg, h1, h2 = _mixed_hash_registry(tmp_path)
+    on = _result(on_reg, HASH_KEY)
+    assert h1.queries == 0 and h2.queries == 1
+    assert hash_env["lookup_all"] == 1
+    assert json.loads(on).get("retention") == {"sources": ["h1"]}
     monkeypatch.delenv(ENV_VAR)
-    hash_env_lookup = _hashretention.lookup_all
-    hash_env_lookup.hits = []                 # 关臂:留档查无此键
-    off_reg, _, _ = _hash_registry(tmp_path, {})
+    off_reg, off_h1, off_h2 = _mixed_hash_registry(tmp_path)
     off = _result(off_reg, HASH_KEY)
+    assert off_h1.queries == 1 and off_h2.queries == 1
+    assert on == off
+
+
+def test_hash_retention_partial_skip_both_empty(
+        tmp_path, monkeypatch, hash_env):
+    """部分跳且未跳源也问空(h1 跳、h2 问空):两源留档行都按源序拼
+    (h1 在前,与关臂循环内交错顺序一致;P2-1 变异 ④ 钉死)。"""
+    rows = {HASH_KEY: [dict(EVIDENCE)]}
+    monkeypatch.setenv(ENV_VAR, "1")
+    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv"})
+    on_reg, h1, h2 = _hash_registry(tmp_path, {})   # h1 被跳;h2 问空
+    on = _result(on_reg, HASH_KEY)
+    assert h1.queries == 0 and h2.queries == 1
+    assert hash_env["lookup_all"] == 1
+    assert json.loads(on).get("retention") == {"sources": ["h1", "h2"]}
+    monkeypatch.delenv(ENV_VAR)
+    off_reg, off_h1, off_h2 = _hash_registry(tmp_path, {})
+    off = _result(off_reg, HASH_KEY)
+    assert json.loads(off).get("retention") == {"sources": ["h1", "h2"]}
     assert on == off
 
 
