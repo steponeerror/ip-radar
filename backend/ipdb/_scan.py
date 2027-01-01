@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import bisect
 import heapq
+import math
 import itertools
 import logging
 import os
@@ -86,8 +87,11 @@ def scan_pace_s() -> float:
     except ValueError:
         logger.warning("%s=%r 不是数字,按 0(不停)处理", ENV_PACE, raw)
         return 0.0
-    if v < 0:
-        logger.warning("%s=%r 为负,按 0(不停)处理", ENV_PACE, raw)
+    if v < 0 or not math.isfinite(v):
+        # inf/1e999/nan 也拦(OCR-2315-1):inf 经 time.sleep 抛
+        # OverflowError 把整场扫描炸掉;nan 比较恒假,静默不停且无 WARNING。
+        logger.warning("%s=%r 为负或非有限值,按 0(不停)处理",
+                       ENV_PACE, raw)
         return 0.0
     return v
 
@@ -362,6 +366,7 @@ class UnitScanner:
         # (_registry.fuse docstring)由缺省面补齐;显式传 asof 面不变。
         self._asof = time.time() if asof is None else asof
         self._pace_s = scan_pace_s()   # 步调开扫钉一次,同 asof 精神
+        self._pace_in = {4: 0.0, 6: 0.0}   # 各族已睡秒数(__iter__ 扣相位用)
         self._read = list(self._sources)     # 读集(非地理类),传入顺序
         self._threat = {s.name for s in self._read if _is_threat_source(s)}
         self._fam: dict[tuple[str, int], _FamilyState] = {}
@@ -471,9 +476,12 @@ class UnitScanner:
             try:
                 yield from self._phase_single(fam)
             finally:
-                # 调用方中途 break(--limit 抽样)也要把本相位已花的秒数记下
+                # 调用方中途 break(--limit 抽样)也要把本相位已花的秒数记下;
+                # 步调 sleep 落在本相位窗口内,按族扣掉(一审 P1:timings
+                # 口径 = 扫描本身,bench_scan.py 分账 = sum(timings))
                 self.stats["timings"][f"phase_single_v{fam}_s"] = round(
-                    time.perf_counter() - t0, 3)
+                    max(time.perf_counter() - t0 - self._pace_in[fam], 0.0),
+                    3)
             self._db.commit()       # 网段遍要 SELECT,先落盘
             t0 = time.perf_counter()
             try:
@@ -665,14 +673,17 @@ class UnitScanner:
             # 步调只在正常读完时停;消费者提前 break(GeneratorExit)不停
             # (#2221 T32 §4 口径 2)
             if done:
-                self._pace()
+                self._pace(fam)
 
-    def _pace(self) -> None:
+    def _pace(self, fam: int) -> None:
         """让路步调:正常读完一个(源,族)后停 self._pace_s 秒。秒数累进
-        stats["pace_sleep_s"],不进 timings(见 __init__ 注释)。"""
+        stats["pace_sleep_s"] 并按族记进 self._pace_in——本生成器跑在
+        _phase_single 里,秒数会落进 phase_single_v{fam}_s 的计时窗口,
+        __iter__ 的 finally 要把它从相位值里扣掉(一审 P1)。"""
         if self._pace_s > 0:
             time.sleep(self._pace_s)
             self.stats["pace_sleep_s"] += self._pace_s
+            self._pace_in[fam] += self._pace_s
 
     def _release_family(self, fam: int | None = None) -> None:
         """放掉一个地址族(或 fam=None 时剩下全部)的 LMDB 环境并对

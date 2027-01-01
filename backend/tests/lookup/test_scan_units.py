@@ -1199,6 +1199,10 @@ def test_release_happens_after_family_cidr_phase(scan_env, monkeypatch):
                     for (name, fam), st in sc._fam.items() if fam == 6}
         for u in sc:
             events.append(("unit", u))
+        # fadvise 必须真的发过(一审 P3:M1 下空过——fadvise 缺席时下面
+        # 两条 if 恒假,时点断言全空转)
+        assert {p for kind, p in events if kind == "fadvise"} == \
+            v4_files | v6_files
         units = [payload for kind, payload in events if kind == "unit"]
         assert units
         # 夹具里 v4 有网段单元(放早一个相位会因 env 已关而把它们整个
@@ -1220,16 +1224,17 @@ def test_release_happens_after_family_cidr_phase(scan_env, monkeypatch):
 
 
 def test_dontneed_once_per_source_file(scan_env, monkeypatch):
+    import os
     calls = _probe_fadvise(monkeypatch)
     with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
         envs = {key: st.env for key, st in sc._fam.items()}
         expected = {Path(env.path()) / "data.mdb"
                     for env in envs.values()}
         list(sc)
-        dn = [p for flag, p in calls if flag == 4]
+        dn = [p for flag, p in calls if flag == os.POSIX_FADV_DONTNEED]
         assert set(dn) == expected
         assert len(dn) == len(expected)      # 每条恰好一次
-        assert all(flag == 4 for flag, _ in calls)
+        assert all(flag == os.POSIX_FADV_DONTNEED for flag, _ in calls)
 
 
 def test_early_break_releases_everything(scan_env, monkeypatch):
@@ -1249,10 +1254,46 @@ def test_early_break_releases_everything(scan_env, monkeypatch):
             pass
         else:
             raise AssertionError("env not closed after early close")
-    assert set(p for flag, p in calls if flag == 4) == expected
+    import os
+    assert set(p for flag, p in calls
+               if flag == os.POSIX_FADV_DONTNEED) == expected
 
 
 def test_pace_sleep_counted_outside_timings(scan_env, monkeypatch):
+    """步调秒数另起 pace_sleep_s 键,且从相位值里扣掉(一审 P1):假 sleep
+    真睡 0.03 秒/次,若不扣,phase_single_v4_s 会把睡眠算进相位值 → 红。"""
+    monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", "0.03")
+    import time as _time
+    sleeps: list[float] = []
+    real_sleep = _time.sleep
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        real_sleep(0.03)     # 真睡,让相位计时窗口能观测到它
+
+    monkeypatch.setattr(_time, "sleep", fake_sleep)
+    with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
+        list(sc)
+        assert sc.stats["pace_sleep_s"] >= \
+            0.03 * len(sc.stats["records"])
+        # 真的停过(变异 M3:_pace 不 sleep → 红在断言这一条)
+        assert len(sleeps) >= len(sc.stats["records"])
+        assert all(s == 0.03 for s in sleeps)
+        assert "pace_sleep_s" not in sc.stats["timings"]
+        assert set(sc.stats["timings"]) == {
+            "phase_single_v4_s", "phase_cidr_v4_s",
+            "phase_single_v6_s", "phase_cidr_v6_s"}
+        # 相位值不吞步调秒数(一审 P1 变异:__iter__ 不扣 _pace_in → 红:
+        # 不扣时相位至少含一次 0.03 的睡眠;扣掉后 = 纯扫描耗时,小夹具
+        # 在毫秒级,必须小于一步调 0.03)
+        assert sc.stats["timings"]["phase_single_v4_s"] < 0.03
+        assert sc.stats["timings"]["phase_single_v6_s"] < 0.03
+
+
+def test_early_break_does_not_pace(scan_env, monkeypatch):
+    """提前中止不停(任务书 §4 口径 2):消费者 break 后 _pace 不再睡。
+    先全量数清完整扫描会睡几次,再提前 break:break 后未读完的源不再补睡
+    (变异:finally 里不看 done 就 _pace → 关生成器时逐源补睡,红)。"""
     monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", "0.01")
     import time as _time
     sleeps: list[float] = []
@@ -1261,15 +1302,16 @@ def test_pace_sleep_counted_outside_timings(scan_env, monkeypatch):
                         lambda s: (sleeps.append(s), real_sleep(0))[-1])
     with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
         list(sc)
-        assert sc.stats["pace_sleep_s"] >= \
-            0.01 * len(sc.stats["records"])
-        # 真的停过(变异 M3:_pace 不 sleep → 红在断言这一条)
-        assert len(sleeps) >= len(sc.stats["records"])
-        assert all(s == 0.01 for s in sleeps)
-        assert "pace_sleep_s" not in sc.stats["timings"]
-        assert set(sc.stats["timings"]) == {
-            "phase_single_v4_s", "phase_cidr_v4_s",
-            "phase_single_v6_s", "phase_cidr_v6_s"}
+    full_n = len(sleeps)
+    assert full_n > 0
+    sleeps.clear()
+    sc = open_unit_scanner(sources=scan_env["insts"], asof=ASOF)
+    for n_units, _u in enumerate(sc, start=1):
+        if n_units == 2:
+            break
+    sc.close()
+    assert len(sleeps) < full_n
+    assert sc.stats["pace_sleep_s"] == 0.01 * len(sleeps)
 
 
 def test_pace_knob_parsing(scan_env, monkeypatch, caplog):
@@ -1285,3 +1327,11 @@ def test_pace_knob_parsing(scan_env, monkeypatch, caplog):
         assert any("IP_RADAR_SCAN_PACE_S" in r.message for r in caplog.records)
         monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", "-1")
         assert scan_pace_s() == 0.0
+        # 非有限值也拦(OCR-2315-1):inf 经 time.sleep 抛 OverflowError,
+        # nan 比较恒假静默不停;"1e999" 经 float() 得 inf,同一条分支。
+        for bad in ("inf", "1e999", "nan"):
+            caplog.clear()
+            monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", bad)
+            assert scan_pace_s() == 0.0, bad
+            assert any("IP_RADAR_SCAN_PACE_S" in r.message
+                       for r in caplog.records), bad
