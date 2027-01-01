@@ -1477,7 +1477,7 @@ class SegTable:
                 f" {_memberface.PAGE_SEGS}")
         # 成员面四件(T37 写入器的布局;读法见 _member_ids_at3)
         # strec.bin 0 字节合法(全密集族没有任何稀疏段,与格式 2 的
-        # members.u16 / tseg.u32 同语义):mmap 不了 0 字节文件,给空
+        # rows.bin 同语义):mmap 不了 0 字节文件,给空
         # bytes,位图判读 int.from_bytes(b"") == 0 天然全未命中
         strec_m = self._mm("strec.bin", allow_empty=True)
         self._strec = b"" if strec_m is None else strec_m
