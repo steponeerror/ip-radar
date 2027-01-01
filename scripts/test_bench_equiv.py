@@ -497,9 +497,13 @@ def test_dump_ip_only_skips_key_sampling(monkeypatch, tmp_path):
 # ── 哈希三层两臂比对(#2278,设计稿 D5/D6)──────────────────────
 
 def _write_sidecar(path, values):
-    """16 字节零头 + 小端 u64(同 H1 留档小文件的落盘形状,锚值本票不比)。"""
+    """按现行落盘形状写头(#2309):留档名 16 字节零锚、键库名 40 字节
+    出处头(锚 + scanned, n, entries)+ 小端 u64(锚值本票不比)。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(b"\x00" * 16
+    header = (b"\x00" * 16 if "hash-retention." in path.name
+              else _struct.pack("<qqqqq", 0, 0, len(values),
+                                len(values), len(values)))
+    path.write_bytes(header
                      + b"".join(_struct.pack("<Q", v) for v in values))
 
 
