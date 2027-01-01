@@ -320,6 +320,66 @@ def test_build_wall_clock_timeout(monkeypatch, tmp_path):
         assert "__retry__:v4" in st._pending   # 旧表原样,族已放回待重试
 
 
+def test_terminate_cleans_staging_epoch_dir(monkeypatch, v4_root):
+    """#2329:超时 terminate 杀掉子进程后,父进程清掉子进程来不及自删的
+    暂存纪元目录(子进程 build_family 的 except 只接 Python 异常,
+    SIGTERM / SIGKILL 不经过);现役纪元(ptr 指的)必须原样保留。"""
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 0.3, "poll_s": 0.05})
+
+    def _spawn(family, root):
+        # 模拟子进程 build_family 已开出暂存纪元目录 + 桶临时目录后挂死。
+        base = st.table_base(family, root)
+        staging = root / f"{base.name}.2"
+        staging.mkdir()
+        (staging / "meta.json").write_text("{}")
+        (root / f"{base.name}.buckets-tmp").mkdir()
+        procs.append((family, _FakeProc(0, hang=True)))
+        return procs[-1][1]
+
+    procs = []
+    ptr_epoch = _lmdb.read_ptr(st.table_base("v4", v4_root))
+    assert ptr_epoch is not None
+    result = st._build_family_now(
+        "v4", v4_root, threading.Event(), _spawn=_spawn)
+    assert result is False
+    assert procs[0][1].terminated is True
+    assert not (v4_root / "segtable.v4.2").exists()
+    assert not (v4_root / "segtable.v4.buckets-tmp").exists()
+    # 现役纪元 + ptr 原样(清理只删暂存,不动 ptr 指的目录)。
+    assert _lmdb.read_ptr(st.table_base("v4", v4_root)) == ptr_epoch
+    assert (v4_root / f"segtable.v4.{ptr_epoch}").is_dir()
+
+
+def test_kill_fallback_still_cleans_staging_epoch_dir(monkeypatch, v4_root):
+    """#2329 r1 P3-b:wait(grace) 抛 TimeoutExpired 逼出 kill() 兜底,
+    清理仍执行(SIGKILL 路径此前只有读码证据)。"""
+    class _KillPathProc(_FakeProc):
+        def wait(self, timeout=None):
+            self._done.wait(timeout)
+            raise subprocess.TimeoutExpired(cmd="fake-proc", timeout=timeout)
+
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 0.3,
+                                       "poll_s": 0.05})
+
+    def _spawn(family, root):
+        base = st.table_base(family, root)
+        staging = root / f"{base.name}.2"
+        staging.mkdir()
+        (staging / "meta.json").write_text("{}")
+        (root / f"{base.name}.buckets-tmp").mkdir()
+        procs.append((family, _KillPathProc(0, hang=True)))
+        return procs[-1][1]
+
+    procs = []
+    ptr_epoch = _lmdb.read_ptr(st.table_base("v4", v4_root))
+    assert st._build_family_now(
+        "v4", v4_root, threading.Event(), _spawn=_spawn) is False
+    assert procs[0][1].returncode == -9
+    assert not (v4_root / "segtable.v4.2").exists()
+    assert not (v4_root / "segtable.v4.buckets-tmp").exists()
+    assert (v4_root / f"segtable.v4.{ptr_epoch}").is_dir()
+
+
 # ---------------------------------------------------------------- 管道排空(R2)----
 
 
