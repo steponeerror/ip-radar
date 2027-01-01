@@ -255,9 +255,10 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
             const source = typeof it.args?.source === "string" ? it.args.source : "—";
             const digested = it.action === "digest_ignore";
             // 盘账本条目(PR #2321 二审 P2):伪源 disk_ledger 没有可停用
-            // 的源,decide disable 后端 422——两键与后果行同 digested 口径
-            // 隐藏,文案零新增(推送文案已指路运营页类别表)。
-            const noDecisionButtons =
+            // 的源,decide disable 后端 422 —— 只隐藏停用键与它的后果行。
+            // watch 键保留(OCR-2321-3 已复现):capacity 不进自动关集、
+            // Lark 卡片无键,watch(snooze)是该类条目在 UI 上唯一的人裁出口。
+            const noDisable =
                 (it.dedup_key as { probe_class?: string }).probe_class === "disk_usage";
             return (
               <li key={it.id} className="px-4 py-2.5 text-xs">
@@ -273,12 +274,13 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                   <span className="mx-2">·</span>
                   {it.action}
                 </p>
-                {!digested && !noDecisionButtons && (
+                {!digested && (
                   <>
                     {/* 两键并排(设计稿 §10 视觉门);后果随键,贴键写清这一步提交什么;
                         观察档位下拉随 watch 键(1–90 后端本就支持,#1218 痛点4) */}
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                      <button
+                      {!noDisable && (
+                        <button
                         type="button"
                         disabled={busyId != null}
                         onClick={() => decide(it, "disable")}
@@ -286,6 +288,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                       >
                         {t("ops.pending.disable")}
                       </button>
+                      )}
                       <select
                         value={watchDays}
                         aria-label={t("ops.pending.watchDays")}
@@ -305,7 +308,9 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                         {t("ops.pending.watch", { days: watchDays })}
                       </button>
                     </div>
-                    <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
+                    {!noDisable && (
+                      <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
+                    )}
                     <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch", { days: watchDays })}</p>
                   </>
                 )}

@@ -68,7 +68,9 @@ def _fake_ledger(ratio, total_limit=60 << 30, complete=True, gaps=0):
             "fs_used_bytes": 50 << 30,
             "fs_free_bytes": 50 << 30,
             "complete": complete,
-            "unmeasured": [f"/data/gone-{i}" for i in range(gaps)],
+            "unmeasured": ([{"path": f"/data/gone-{i}", "error": "[Errno 2] x"}
+                            if i == 0 else f"/data/gone-{i}"
+                            for i in range(gaps)]),
             "categories": {"source_v4": {"bytes": data_bytes, "entries": 3}},
             "residue": {"bytes": 0, "entries": 0, "top": []},
         }
@@ -190,7 +192,7 @@ def test_below_line_with_gaps_warns_no_item(mod, ops_env, caplog):
     assert res is None
     assert _read_items(ops_env) == []
     assert any("量不全" in r.getMessage() and "2" in r.getMessage()
-               and "/data/gone-0" in r.getMessage()   # 路径带前 3 条(r2 评审 P3)
+               and "/data/gone-0" in r.getMessage()   # 路径带前 3 条(r2 评审 P3;dict gap 取 path 字段)
                for r in caplog.records), [r.getMessage() for r in caplog.records]
 
 
@@ -206,6 +208,7 @@ def test_over_line_with_gaps_marks_lower_bound(mod, ops_env):
     assert "complete: false" in text
     assert "unmeasured_count: 3" in text
     assert "unmeasured_top" in text   # 前 5 条路径(r2 评审 P3,照 residue.top 口径)
+    assert "/data/gone-0" in text and "'error'" not in text  # dict gap 取 path,不落字典 repr(OCR-2321-2)
     assert "缺口 3 项" in fm_text
     assert "下界" in fm_text
     assert "(账本有缺口 3 项,下界)" in text   # impact(frontmatter)也带下界标注(r2 评审 P2)

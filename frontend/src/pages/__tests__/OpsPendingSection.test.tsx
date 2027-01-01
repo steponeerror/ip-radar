@@ -93,10 +93,11 @@ describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无裁决两�
     renderSection();
     // args 无 source → 标题显「—」(二审评审同款读数);条目仍在需裁决 tab
     expect(await screen.findByText("Source — needs your ruling")).toBeTruthy();
+    // 只隐藏停用键及其后果行(OCR-2321-3:watch 是盘账本条目唯一的人裁出口)
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Watch for/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Watch for/ })).not.toBeNull();
     expect(screen.queryByText(/stops downloading/)).toBeNull();
-    expect(screen.queryByText(/no reminders for/)).toBeNull();
+    expect(screen.queryByText(/no reminders for/)).not.toBeNull();
   });
 });
 

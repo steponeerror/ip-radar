@@ -441,6 +441,12 @@ def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
     # complete 与 n_gap 同真源(PR #2321 二审 P3):缺省从 unmeasured 推,
     # 防「complete=false 而缺口 0 项」的两真源漂移。
     complete = reading.get("complete", not gaps)
+
+    def _gap_path(p) -> str:
+        # 生产里 gap 是 _disk_ledger.measure_dir 的 {"path","error"} 字典
+        # (OCR-2321-1/2 已复现:str(字典) 会把整个 repr 塞进日志/证据);
+        # 测试缝可能传纯字符串。
+        return str(p.get("path", p)) if isinstance(p, dict) else str(p)
     ratio = reading["ratio"]
     if ratio < DISK_WARN_RATIO:
         if not complete:
@@ -448,7 +454,7 @@ def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
             # 路径带前 3 条(PR #2321 二审 P3):人要看是哪条量不到,
             # 不必重跑 T34;全量在 reading.unmeasured,不在此复制。
             logger.warning("盘账本量不全,余量未知(complete=false,缺口 %d 项:%s),"
-                           "本轮不开条目", n_gap, ", ".join(map(str, gaps[:3])))
+                           "本轮不开条目", n_gap, ", ".join(map(_gap_path, gaps[:3])))
         return None
     over = ratio >= DISK_OVER_RATIO
     sig = "data_over_limit" if over else "data_gt_80pct"
@@ -483,7 +489,7 @@ def run_disk_detector(*, ledger_fn=None, limit_bytes=None):
             "complete": complete,
             "unmeasured_count": n_gap,
             # 前 5 条路径(照 residue.top 口径;证据不灭失,人可直读哪条缺口)
-            "unmeasured_top": [str(p) for p in gaps[:5]],
+            "unmeasured_top": [_gap_path(p) for p in gaps[:5]],
         },
         impact=f"数据目录已分配 {gib(data_bytes):.1f} GiB,"
                + (f"已超 60 GB 线 {gib(-headroom):.1f} GiB" if over
