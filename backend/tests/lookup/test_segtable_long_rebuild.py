@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import ipaddress
+import logging
 import lmdb
 import pytest
 import threading
@@ -237,12 +238,14 @@ def _night_window(monkeypatch, *, inside):
     """用 TUNING 摆夜间窗口,不 patch _in_night_window(私名 patch 基线
     只许降 #557):窗时间点取当前柏林时间的相对偏移,窗内判定随时可跑。
     inside=True → 现在落在窗内(start=now−1min,end=now+5min);
-    inside=False → 整窗都在未来(start=now+1min,end=now+2min),现在判外。"""
+    inside=False → 整窗都在未来(start=now+2min,end=now+3min),现在判外。
+    余量 60–120 秒:strftime 整分截断后,窗起点离现在最少 60 秒,
+    不给「采样窗内窗刚打开」留偶发红空间。"""
     now = dt.datetime.now(ZoneInfo("Europe/Berlin"))
     if inside:
         a, b = now - dt.timedelta(minutes=1), now + dt.timedelta(minutes=5)
     else:
-        a, b = now + dt.timedelta(minutes=1), now + dt.timedelta(minutes=2)
+        a, b = now + dt.timedelta(minutes=2), now + dt.timedelta(minutes=3)
     monkeypatch.setitem(st.TUNING, "night_start", a.strftime("%H:%M"))
     monkeypatch.setitem(st.TUNING, "night_end", b.strftime("%H:%M"))
 
@@ -318,7 +321,6 @@ def test_wall_clock_cap():
 
 def test_deferred_logs_once(caplog, monkeypatch):
     """连着让路只记一条 info;真建之后下次让路再记一条。"""
-    import logging
     st._views["v4"] = ("1", _long_view())
     with st._stale_lock:
         st._stale.add(("v4", "alpha"))
@@ -363,6 +365,10 @@ def test_pure_retry_round_spares_sibling_short_table(monkeypatch, tmp_path):
         time.sleep(0.02)
     assert [f for f in procs if f == "v4"] == []
     assert procs.count("v6") == 1
+    # 让路几轮之后再来一次真登记:短表有真变更仍要重建(v6 第 2 次)。
+    st.on_task_terminal({"state": "done", "source": "beta"})
+    _wait(lambda: procs.count("v6") == 2, what="short table rebuilt on real registration")
+    assert [f for f in procs if f == "v4"] == []
 
 
 def test_last_build_total_reads_disk_meta_without_view(monkeypatch, tmp_path):
@@ -377,6 +383,12 @@ def test_last_build_total_reads_disk_meta_without_view(monkeypatch, tmp_path):
     _lmdb.ptr_path(base).write_text("1")
     assert st._last_build_total("v4") == 900.0
     assert st._long_rebuild_reason("v4", now=_BERLIN_NOON) is None
+    # 旧 meta 没有这个键 → 0.0
+    (d / "meta.json").write_text('{"other": 1}')
+    assert st._last_build_total("v4") == 0.0
+    # 坏 JSON(半写)→ 0.0
+    (d / "meta.json").write_text('{"build_seconds_tot')
+    assert st._last_build_total("v4") == 0.0
     # 对照:盘上没有表(首建)= 短表,不被让路
     assert st._last_build_total("v6") == 0.0
     assert st._long_rebuild_reason("v6", now=_BERLIN_NOON) == "short"
@@ -386,7 +398,6 @@ def test_build_family_now_uses_wall_clock_cap(monkeypatch, tmp_path, caplog):
     """P3:_build_family_now 的 max_wait_s 走 _wall_clock_cap(R15)。
     长表视图 + 挂起的桩 + max_wait_s=0.05:帽应为 3 × 900 = 2700,
     0.3 秒后关停不是 timed_out;若直接用短帽会先按 0.05 秒超时。"""
-    import logging
     monkeypatch.setitem(st.TUNING, "max_wait_s", 0.05)
     monkeypatch.setitem(st.TUNING, "poll_s", 0.05)
     st._views["v4"] = ("1", _long_view())
@@ -424,7 +435,6 @@ def test_build_family_now_uses_wall_clock_cap(monkeypatch, tmp_path, caplog):
 def test_timer_night_release_resets_deferred_log(caplog, monkeypatch, tmp_path):
     """P3:夜间放行走 _long_deferred.discard 后,下一次窗外让路要再记
     一条 deferred info(此前 discard 分支没有测试走到)。"""
-    import logging
     _small_tuning(monkeypatch)
     monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(st, "ensure_stale_blooms", lambda family, root: {})
