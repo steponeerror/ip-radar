@@ -2495,9 +2495,9 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
     过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
     (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
     = 证据不足,按无命中继续(宁少算,不降级);一次都没问成(setup
-    失败 / askable 空 / 单源全抛错)= 零证据,不清零、不消耗每族一次
-    的 INFO(OCR-2336-1 三/四跑:「无证据即无话」——零直问不许被记
-    成「直问无命中」)。探针源集再与本次请求
+    失败 / askable 空 / 单源全抛错)= 零证据:不消耗每族一次的 INFO
+    (「无证据即无话」——零直问不许被记成「直问无命中」,OCR-2336-1
+    三/四/五跑),计数退回阈值以下按阈值节拍重试(五跑)。探针源集再与本次请求
     的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
     名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
     说没有」,证据同样成立且不越界。askable 为空的零证据口径见尾部
@@ -2513,14 +2513,18 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                        and (allowed_sources is None
                             or n in allowed_sources)]
         for name in askable:   # askable 空 → asked 0,走尾部零证据支
-            asked += 1
             try:
-                if enabled[name].query(str(addr)):
-                    hits = True
-                    break
+                result = enabled[name].query(str(addr))
             except Exception:
+                # 抛错 = 没问成,不计 asked(OCR-2336-1 五跑:全抛错也
+                # 走零证据支,不许被记成「直问无命中」)
                 logger.exception("segtable %s: fullskip probe query failed "
-                                 "for %s; counted as no hit", family, name)
+                                 "for %s; not counted as asked", family, name)
+                continue
+            asked += 1
+            if result:
+                hits = True
+                break
     except Exception:
         logger.exception("segtable %s: fullskip probe setup failed; "
                          "counted as no hit", family)
@@ -2532,8 +2536,11 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                              "ask has hits (#2337)")
         return None
     if asked == 0:
-        # 一次都没问成(setup 失败 / askable 空)= 零证据:不清零、不
-        # 消耗每族一次的 INFO(OCR-2336-1 四跑;与 askable 空分支同口径)
+        # 一次都没问成(setup 失败 / askable 空 / 单源全抛错)= 零证据:
+        # 不消耗每族一次的 INFO(OCR-2336-1 四跑);计数退回阈值以下,
+        # 重试按阈值节拍而非逐条跑探针装配(热路径,OCR-2336-3 五跑)
+        with _degrade_lock:
+            _fullskip_streak[family] = 0
         return skip
     _note_fullskip_legit(family)
     return skip

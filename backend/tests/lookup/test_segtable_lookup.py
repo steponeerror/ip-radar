@@ -564,8 +564,8 @@ def test_reconcile_before_publish_bad_meta_never_cached(seg_env):
 
 def test_fullskip_probe_no_askable_keeps_streak(seg_env, caplog, monkeypatch):
     """OCR-2336-1 三跑:askable 空(表内源全 stale / 全被名单排除)=
-    零证据——探针零直问,不清零、不消耗每族一次的 INFO,不降级;
-    计数继续记(下次达阈值再探,探针零 IO)。"""
+    零证据——探针零直问,不消耗每族一次的 INFO,不降级;计数退回
+    阈值以下(OCR-2336-3 五跑:重试按阈值节拍,不逐条跑探针装配)。"""
     root, insts = seg_env
     monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
     _registry.lookup_with_input("5.6.7.8")
@@ -577,9 +577,38 @@ def test_fullskip_probe_no_askable_keeps_streak(seg_env, caplog, monkeypatch):
                                         allowed_sources=frozenset({"ghost"}))
             assert calls == []        # 零直问
         assert not st._degraded and not st._degrade_counts
-        assert st._fullskip_streak == {"v4": 4}   # 未清零、继续记
+        # 条 3 探针零证据后计数退回阈值以下(OCR-2336-3 五跑:重试按
+        # 阈值节拍,不逐条跑探针装配),条 4 从 0 重计 → 终值 1
+        assert st._fullskip_streak == {"v4": 1}
         info = [r for r in caplog.records if r.levelno == logging.INFO]
         assert info == []             # 「直问无命中」的 INFO 不许出现
+
+
+def test_fullskip_probe_all_queries_raised(seg_env, caplog, monkeypatch):
+    """OCR-2336-1 五跑:探针单源全抛错 = 一次都没问成(asked 0)=
+    零证据——不清零成 legit、不消耗 INFO、不降级,计数退回阈值以下。"""
+    root, insts = seg_env
+    monkeypatch.setattr(st, "FULLSKIP_PROBE_STREAK", 3)
+    _registry.lookup_with_input("5.6.7.8")
+    monkeypatch.setattr(st.SegTable, "members", lambda self, ip: [])
+    for s in insts:                   # 探针装配可达,但每次 query 都抛
+        object.__setattr__(s, "query",
+                           lambda ip, _n=s.name: (_ for _ in ()).throw(
+                               RuntimeError("probe boom")))
+    with caplog.at_level(logging.INFO, logger="ipdb._segtable"):
+        for i in range(3):            # 条 3 达阈值 → 探针全抛错
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("9.9.9.9")
+            if i < 2:
+                assert calls == []    # 未达阈值:零直问
+            else:
+                # 探针自身各问一次(spy 记到);全抛错 → asked 0 →
+                # 零证据,collect 不再问(spy 无第 4 条记录)
+                assert sorted(calls) == sorted(SOURCES)
+        assert not st._degraded and not st._degrade_counts
+        assert st._fullskip_streak == {"v4": 0}   # 退回阈值以下
+        info = [r for r in caplog.records if r.levelno == logging.INFO]
+        assert info == []
 
 
 def test_fullskip_probe_inflight_single_probe(monkeypatch):
