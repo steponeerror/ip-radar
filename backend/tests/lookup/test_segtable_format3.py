@@ -375,15 +375,17 @@ def test_multipage_format3_matches_format2(tmp_path):
     """#2337 盲区堵口:段数超过一页(PAGE_SEGS = 1024)的格式 3 表,成员
     面跨页解码读侧与格式 2 逐地址等价(03:39 bench 全空的疑点之一就是
     经 SegTable 的多页路径)。合成夹具:稀疏单点区间把 axis 撑到 2600+
-    段(3 页),密集源整段覆盖;探针钉每条间隔起/终两侧 + 三处页边界
-    两侧 + 固定种子随机 200 个;fmt2 / fmt3 members 全量一致,随机子样
-    再对暴力真值。"""
+    段(3 页);密集源盖住前段并跨过第 1 页界(跨页稠密解码保留),
+    第 2 页尾起留大片无成员段(第 3 页整页无行,r2 修 review-2337-harden
+    P2:验「存在位图说无行」也跨页);探针钉每条间隔起/终两侧 + 三处
+    页边界两侧 + 固定种子随机 200 个 + 无成员区三支(第 2 页一支、第 3
+    页两支);fmt2 / fmt3 members 全量一致,随机子样再对暴力真值。"""
     base = 100 * 2**24
     ivs = [("abuseipdb", base + 3 * i, base + 3 * i) for i in range(1300)]
     ivs += [("blocklist_de", base + 3 * i + 1, base + 3 * i + 1)
             for i in range(0, 1300, 7)]
-    # 密集源一整条跨全表,富化位图行按段覆盖(页界两侧都有位)
-    ivs += [("danmeuk_tor", base - 500, base + 3 * 1299 + 500)]
+    # 密集源一整条(盖到段 ~1166,跨第 1 页界),之后到表尾都是无成员段
+    ivs += [("danmeuk_tor", base - 500, base + 3 * 999 + 500)]
     d2, d3 = tmp_path / "f2", tmp_path / "f3"
     meta2 = _write_format2_dir(d2, _NAMES, _DENSE, ivs)
     _write_format2_dir(d3, _NAMES, _DENSE, ivs)
@@ -401,6 +403,8 @@ def test_multipage_format3_matches_format2(tmp_path):
         axis = sorted({s for _, s, _ in ivs} | {e + 1 for _, _, e in ivs})
         probes += [axis[1023], axis[1024], axis[2047], axis[2048],
                    axis[2600], axis[2601], axis[0] - 1, axis[-1] + 1]
+        # 无成员段三支(存在位图说无行的读路径):第 2 页一支、第 3 页两支
+        probes += [axis[1500], axis[2200], axis[2500]]
         probes += [rng.randrange(base - 600, base + 4500) for _ in range(200)]
         for a in probes:
             assert t2.members(a) == t3.members(a), f"addr {a}"

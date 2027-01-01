@@ -194,31 +194,21 @@ def test_budget_cap(seg_env, monkeypatch):
 
 def test_query_skip_names_consults_bloom(seg_env):
     """注册表级:过期源有布隆 → 覆盖块内被问、覆盖块外不问;
-    on / off 两臂对 500 地址逐字节相同(逐字节门)。
-
-    #2337 加固后成员面回空的地址会被全跳哨兵退全源直问,布隆的「不在
-    → 跳」必须在成员面非空的地址上观察:两个过期源各建布隆,探针
-    5.6.7.8(成员面 = abuseipdb)上 blocklist_de 的块内/块外各验一支。"""
+    on / off 两臂对 500 地址逐字节相同(逐字节门)。"""
     root, insts = seg_env
     by_name = {s.name: s for s in insts}
     _rebuild_source_records(
         by_name["blocklist_de"],
         V4_RECORDS["blocklist_de"] + [("5.6.7.0/24", BLOCKLIST_568_RECORDS)])
-    _rebuild_source_records(
-        by_name["danmeuk_tor"],
-        V4_RECORDS["danmeuk_tor"] + [("200.1.0.0/16", BLOCKLIST_568_RECORDS)])
     st.on_task_terminal({"source": "blocklist_de", "state": "done"})
-    st.on_task_terminal({"source": "danmeuk_tor", "state": "done"})
     out = st.ensure_stale_blooms("v4", root)
-    assert sorted(out["built"]) == ["blocklist_de", "danmeuk_tor"]
+    assert out["built"] == ["blocklist_de"]
     calls = _query_spy(insts)
     _registry_lookup("5.6.7.8")
     assert "blocklist_de" in calls          # 布隆说「在」→ 直问
-    assert "danmeuk_tor" not in calls       # 布隆说「不在」→ 跳(块外)
     calls = _query_spy(insts)
     _registry_lookup("200.1.2.3")
-    assert calls == ["danmeuk_tor"]         # blocklist_de 布隆说「不在」→ 跳;
-    # danmeuk_tor 布隆说「在」→ 直问(abuseipdb 表视非成员照跳)
+    assert calls == []                       # 布隆说「不在」→ 跳
     # 逐字节门(复用 test_byte_identical_on_vs_off 的比法)
     from tests.lookup.test_segtable_lookup import _500_ips
     off_results = [_run_arm("off", ip) for ip in _500_ips()]

@@ -1980,6 +1980,13 @@ TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "night_tz": _NIGHT_TZ,
           "long_build_wall_mult": _LONG_BUILD_WALL_MULT}
 
+# 全跳探针阈值(#2337 r2,所有者裁决 2027-01-02):同一族连续这么多条
+# 查询全跳(可跳集盖住表内全部源)才做一次全源直问探针。先拍 256,
+# 出处 #2337(评审 P0:逐条「全跳 = 表不可用」判据会把合法无覆盖地址
+# 误降级);后续按运营轮读数校准。公开测试缝:测试从这里换小值
+# (同 GET_VALVE / SPAWN_BUILD 的缝口径,少记私有 patch)。
+FULLSKIP_PROBE_STREAK = 256
+
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
 _pending_lock = threading.Lock()
@@ -2032,14 +2039,16 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     t = load(family, root)
     if t is None:
         return None
-    # #2337 加固:载入成功留一条 INFO,让 on 臂日志能证明「表加载过」
-    # (03:39 bench 全空时 on 臂日志无加载行,加载与否无法取证)。
-    logger.info("segtable %s: view loaded (format=%d, nseg=%d, names=%d, "
-                "face_pages=%s, face_rows=%s)", family, t.format, t.nseg,
-                len(t.names), t.meta.get("n_face_pages"), t.meta.get("n_rows"))
     # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次;先对账后发布
     # (r2 修,review-2192-r1 ③)——对账抛错时视图不入缓存,不会滞留。
     reconcile_view(t)
+    # #2337 加固:载入成功留一条 INFO,让 on 臂日志能证明「表加载过」
+    # (03:39 bench 全空时 on 臂日志无加载行,加载与否无法取证);
+    # r2 修(review-2337-harden P2):挪到对账之后——对账抛错时视图没
+    # 入缓存,不能先写「loaded」。
+    logger.info("segtable %s: view loaded (format=%d, nseg=%d, names=%d, "
+                "face_pages=%s, face_rows=%s)", family, t.format, t.nseg,
+                len(t.names), t.meta.get("n_face_pages"), t.meta.get("n_rows"))
     with _view_lock:
         _views[family] = (epoch, t)
     # 恢复记账(OCR-2192-3):只在真正载入新视图的这里清降级;缓存命中
@@ -2312,11 +2321,16 @@ def _bloom_says_absent(family: str, name: str, block: int) -> bool:
 _degrade_lock = threading.Lock()
 _degraded: set[str] = set()
 _degrade_counts: dict[str, int] = {}
-# 全跳哨兵状态(#2337 加固,口径同 _degrade_*):query_skip_names 发现可
-# 跳集覆盖表内全部源时按表不可用处理退全源直问;计数进 status() 供运营
-# 轮与 bench 读。
-_fullskip_warned: set[str] = set()
-_fullskip_counts: dict[str, int] = {}
+# 全跳连续计数(#2337 r2,所有者裁决 2027-01-02:逐条「全跳 = 表不可
+# 用」判据作废——地址本就可以无任何源覆盖,8.8.8.8 既有断言即钉此;
+# 改成「连续全跳 → 探一次 → 真有源才降级」)。streak = 当前连续全跳数
+# (任一查询有成员或有可问源即清零);streak_max = 本进程最大连续值
+# (bench 摘要取证用);info_done = 探针无命中(合法无覆盖)的 INFO
+# 每进程每族一次。与 _degrade_* 同锁(_degrade_lock)。查询行为在探针
+# 之外与改动前完全一致:全跳照跳,零直问。
+_fullskip_streak: dict[str, int] = {}
+_fullskip_streak_max: dict[str, int] = {}
+_fullskip_info_done: set[str] = set()
 
 
 def mark_source_stale(name: str) -> None:
@@ -2383,15 +2397,17 @@ def reconcile_all_sources() -> None:
                              family)
 
 
-def _note_degrade(family: str, err: Exception) -> None:
-    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读。"""
+def _note_degrade(family: str, err: Exception, *,
+                  reason: str = "load failed") -> None:
+    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读;
+    reason = 日志里的原因短语(load 失败缺省 / #2337 r2 探针命中)。"""
     with _degrade_lock:
         _degrade_counts[family] = _degrade_counts.get(family, 0) + 1
         first = family not in _degraded
         _degraded.add(family)
     if first:
-        logger.warning("segtable %s: load failed (%s: %s); family falls "
-                       "back to direct queries", family,
+        logger.warning("segtable %s: %s (%s: %s); family falls "
+                       "back to direct queries", family, reason,
                        type(err).__name__, err)
 
 
@@ -2405,19 +2421,75 @@ def _note_recovered(family: str) -> None:
                 family)
 
 
-def _note_fullskip(family: str, n_names: int) -> None:
-    """全跳哨兵记账(#2337 加固):warning 每族每进程一次、计数每触发
-    累一(同 _note_degrade 口径)。只堵「回空不抛」,不置 _degraded——
-    抛错降级走 _note_degrade,两态不混。"""
+def _note_fullskip(family: str) -> int:
+    """全跳连续计数(#2337 r2):本查询照旧全跳(零直问,行为与哨兵
+    引入前一致),只记账——streak 累一并返回新值、max 刷新;不清零、
+    不告警(告警在探针命中后的 _note_degrade / 无命中后的 INFO)。"""
     with _degrade_lock:
-        _fullskip_counts[family] = _fullskip_counts.get(family, 0) + 1
-        first = family not in _fullskip_warned
-        _fullskip_warned.add(family)
+        n = _fullskip_streak.get(family, 0) + 1
+        _fullskip_streak[family] = n
+        if n > _fullskip_streak_max.get(family, 0):
+            _fullskip_streak_max[family] = n
+        return n
+
+
+def _note_fullskip_clear(family: str) -> None:
+    """任一查询有成员或有可问源 → 连续计数清零(#2337 r2 裁决 ①)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+
+
+def _note_fullskip_legit(family: str) -> None:
+    """探针无命中 = 合法无覆盖:INFO 每进程每族一次、连续计数清零,
+    不改行为(#2337 r2 裁决 ②)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+        first = family not in _fullskip_info_done
+        _fullskip_info_done.add(family)
     if first:
-        logger.warning("segtable %s: query would skip all %d table sources "
-                       "(member face empty); table unusable for this "
-                       "address, all sources asked directly (#2337 sentinel)",
-                       family, n_names)
+        logger.info("segtable %s: fullskip streak reached probe threshold "
+                    "but direct ask of table sources had no hits — "
+                    "addresses likely uncovered, skip path unchanged "
+                    "(#2337)", family)
+
+
+def _fullskip_probe(family: str, view: "SegTable", addr,
+                    skip: "frozenset[str]") -> "frozenset[str] | None":
+    """全跳探针(#2337 r2,所有者裁决):连续 FULLSKIP_PROBE_STREAK 条
+    全跳后对该地址真问一次表内非 stale 源——有命中 = 成员面静默回空
+    (正是 #2337 bench 形态)→ 走既有降级(_note_degrade,本查询返回
+    None、之后全源直问);无命中 = 合法无覆盖 → INFO 一次、连续计数
+    清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
+    过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
+    (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
+    = 证据不足,按无命中继续(宁少算,不降级)。"""
+    hits = False
+    try:
+        from ipdb import _registry
+        enabled = {s.name: s for s in _registry.default.enabled_sources()}
+        with _stale_lock:
+            askable = [n for n in view.names
+                       if (family, n) not in _stale and n in enabled]
+        for name in askable:
+            try:
+                if enabled[name].query(str(addr)):
+                    hits = True
+                    break
+            except Exception:
+                logger.exception("segtable %s: fullskip probe query failed "
+                                 "for %s; counted as no hit", family, name)
+    except Exception:
+        logger.exception("segtable %s: fullskip probe setup failed; "
+                         "counted as no hit", family)
+    if hits:
+        _note_fullskip_clear(family)
+        _note_degrade(family,
+                      ValueError("direct ask hit after fullskip streak"),
+                      reason="member face fullskip streak probed, direct "
+                             "ask has hits (#2337)")
+        return None
+    _note_fullskip_legit(family)
+    return skip
 
 
 def scan_view(family: str) -> "SegTable | None":
@@ -2453,11 +2525,14 @@ def scan_degrade(family: str, err: Exception) -> None:
 
 def query_skip_names(addr) -> "frozenset[str] | None":
     """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
-    源名集合(表收录 − 成员 − 过期源);None = 全源直问。
+    源名集合(表收录 − 成员 − 过期源);None = 全源直问(开关关 /
+    无表 / 该族已降级 / #2337 r2 探针命中)。
 
     每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
     逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
-    一律不跳。"""
+    一律不跳。可跳集盖住表内全部源(地址无任何源覆盖的合法全跳)不再
+    退全源直问:只记连续计数,达 FULLSKIP_PROBE_STREAK 才真问一次表内
+    源,有命中才降级(#2337 r2,出处 review-2337-harden P0)。"""
     if not segtable_enabled():
         return None
     family = "v4" if addr.version == 4 else "v6"
@@ -2472,13 +2547,19 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         return None
     if view is None:
         return None
+    with _degrade_lock:
+        if family in _degraded:
+            # 已降级(load 失败未恢复 / #2337 r2 探针命中成员面回空):
+            # 跳过门关闭,全源直问;恢复 = 载入新视图时的 _note_recovered。
+            return None
     try:
         member = frozenset(view.members(int(addr)))
     except (ValueError, KeyError, TypeError, IndexError):
         # 保留地址早被 lookup_with_input 守卫拦走,不该到这里;按族降级
         # 并留 bug 证据(任务书要点 3:不许吞)。
         logger.exception("segtable %s: members() raised for %s; bug", family, addr)
-        _note_degrade(family, ValueError("members() on collect path"))
+        _note_degrade(family, ValueError("members() on collect path"),
+                      reason="members() raised on collect path")
         return None
     block = _block_of(int(addr), family)
     with _stale_lock:
@@ -2495,14 +2576,16 @@ def query_skip_names(addr) -> "frozenset[str] | None":
                 logger.exception("segtable %s: bloom consult raised for %s", family, n)
                 return False
         skip = frozenset(n for n in view.names if n not in member and _absent(n))
-    if skip and len(skip) == len(view.names):
-        # 全跳哨兵(#2337 加固):可跳集盖住表内全部源 = 成员面回空且无
-        # stale 可问——本次查询对源零敏感,读路径静默坏掉(成员面全空
-        # 正是 #2337 bench 的形态)也看不出。按「表对这个地址不可用」
-        # 处理:不跳任何源退全源直问(宁少算),计数照记、warning 每族
-        # 每进程一次(与 _degrade 同一套口径,见 _note_fullskip)。
-        _note_fullskip(family, len(view.names))
-        return None
+    if len(skip) == len(view.names):
+        # 全跳(可跳集盖住表内全部源,含 stale 里布隆说「不在」的)
+        # = 本次查询对源零敏感。#2337 r2 裁决:不再按「表不可用」退
+        # 全源直问——地址本就可以无任何源覆盖,逐条误降级(P0 已证);
+        # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
+        # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
+        if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
+            return _fullskip_probe(family, view, addr, skip)
+        return skip
+    _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
     return skip
 
 
@@ -3164,20 +3247,24 @@ if __name__ == "__main__":
 
 def status(root: Path | None = None) -> dict:
     """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
-    [族], "degrade_count": {族: n}, "fullskip_count": {族: n}, "stale": n,
-    "stale_bloom_n": n, "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,
-    同 ``ptrs`` 精神)。fullskip_count = 全跳哨兵触发次数(#2337 加固)。"""
+    [族], "degrade_count": {族: n}, "fullskip_streak": {族: n},
+    "fullskip_streak_max": {族: n}, "stale": n, "stale_bloom_n": n,
+    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。
+    fullskip_streak = 当前连续全跳数、fullskip_streak_max = 本进程最大
+    连续值(#2337 r2;探针见 _fullskip_probe)。"""
     with _degrade_lock:
         degraded = sorted(_degraded)
         counts = dict(_degrade_counts)
-        fullskip = dict(_fullskip_counts)
+        streak = dict(_fullskip_streak)
+        streak_max = dict(_fullskip_streak_max)
     with _stale_lock:
         stale_n = len(_stale)
         bloom_n = len(_stale_blooms)
         bloom_bytes = _bloom_bytes_locked()
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
             "degraded": degraded, "degrade_count": counts,
-            "fullskip_count": fullskip, "stale": stale_n,
+            "fullskip_streak": streak, "fullskip_streak_max": streak_max,
+            "stale": stale_n,
             "stale_bloom_n": bloom_n, "stale_bloom_bytes": bloom_bytes}
 
 

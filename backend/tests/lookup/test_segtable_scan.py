@@ -47,6 +47,9 @@ def _reset_state():
         st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
+    st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
+    st._fullskip_streak_max.clear()
+    st._fullskip_info_done.clear()
 
 
 def _build_table(root, insts):
