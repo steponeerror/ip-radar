@@ -633,8 +633,10 @@ def _write_samples(tmp_path, rows):
 
 
 def _equiv_table(tmp_path, covered=True):
-    # 纪元目录(自带 meta.json)+ 父目录的 ptr:父进程认表根要两样都看(#2282)
-    table = tmp_path / "table"
+    # 平铺纪元目录(自带 meta.json)+ 父目录的 ptr:父进程认表根要
+    # 两样都看,且 ptr 要指向本目录纪元(#2282;r1 P2-1 后目录名带纪元,
+    # 与 ptr 互证)
+    table = tmp_path / "keytable.keys.2"
     table.mkdir(exist_ok=True)
     (table / "meta.json").write_text(json.dumps(
         {"retention": {"covered": covered}}))
@@ -651,7 +653,10 @@ class _FakeArmWriter:
     def __init__(self, mode="identical", opens_by_role=None,
                  status_by_role=None, epochs_md5="0" * 32,
                  rc_by_role=None, git_head="deadbee",
-                 enabled_by_role=None, l1_no_retention=False):
+                 enabled_by_role=None, l1_no_retention=False,
+                 pythonhashseed=None, keys_sha256_by_role=None,
+                 n_by_role=None, drop_last_record_role=None,
+                 rerun_rc=None, rerun_dump_bad=False):
         self.mode = mode
         self.opens_by_role = opens_by_role or {}
         self.status_by_role = status_by_role or {}
@@ -660,17 +665,32 @@ class _FakeArmWriter:
         self.git_head = git_head
         self.enabled_by_role = enabled_by_role or {}
         self.l1_no_retention = l1_no_retention
+        self.pythonhashseed = pythonhashseed
+        self.keys_sha256_by_role = keys_sha256_by_role or {}
+        self.n_by_role = n_by_role or {}
+        self.drop_last_record_role = drop_last_record_role
+        self.rerun_rc = rerun_rc
+        self.rerun_dump_bad = rerun_dump_bad
         self.calls = []
+        self.calls_per_role: dict[str, int] = {}
         self.fakes = {}
 
     def __call__(self, role, data, keys, out, env):
         self.calls.append((role, env.get(bench_equiv._KEYTABLE_ENV),
                            env.get("IP_RADAR_KEYTABLE_DIR")))
+        nth = self.calls_per_role.get(role, 0) + 1
+        self.calls_per_role[role] = nth
         rc = self.rc_by_role.get(role, 0)
+        if rc == 0 and nth > 1 and self.rerun_rc is not None:
+            rc = self.rerun_rc  # 只对重跑那对生效(r1 P2-3)
         if rc != 0:
             out.with_suffix(".stdout.log").write_text(
                 "Traceback (most recent call last):\n  boom\n")
             return rc
+        if self.rerun_dump_bad and nth > 1:
+            # 重跑 dump 坏(末行解析不出):守卫必须接住(r1 P1-1)
+            Path(out).write_text("not-json\n")
+            return 0
         fake = self.fakes.setdefault(role, _ArmRegistry(self.mode))
         fake.is_new = env.get(bench_equiv._KEYTABLE_ENV) == "1"
         rows = [json.loads(l) for l in Path(keys).read_text().splitlines()
@@ -679,15 +699,27 @@ class _FakeArmWriter:
         for row in rows:
             result = fake.lookup_key_with_input(row["key"],
                                                 enforce_key_types=False)[0]
-            if row["layer"] == 1 and not self.l1_no_retention:
-                # 真行为:留档库开成时层 ① 结果带顶层 retention 块
+            if row["layer"] == 1 and not self.l1_no_retention and not (
+                    fake.is_new and self.mode == "missing_top"):
+                # 真行为:留档库开成时层 ① 结果带顶层 retention 块;
+                # missing_top = 新臂少顶层键(mirror 冒烟同形,r1 P3-5)
                 result = dict(result)
                 result["retention"] = {"covered": True, "over_5y": False}
             lines.append(bench_equiv._canonical(
                 {"layer": row["layer"], "key": row["key"],
                  "result": result}))
+        if role == self.drop_last_record_role and lines:
+            lines.pop()  # 序列不符旋钮(r1 P2-3)
         enabled = self.enabled_by_role.get(
             role, env.get(bench_equiv._KEYTABLE_ENV) == "1")
+        n = self.n_by_role.get(role, len(rows))
+        keys_sha = self.keys_sha256_by_role.get(
+            role, bench_equiv._file_sha256(Path(keys)))
+        head = (self.git_head[role] if isinstance(self.git_head, dict)
+                else self.git_head)
+        seed = (self.pythonhashseed[role]
+                if isinstance(self.pythonhashseed, dict)
+                else self.pythonhashseed)
         status = self.status_by_role.get(role, {
             "epoch": None, "retention_covered": None, "degraded": False}
             if role == "old" else
@@ -696,11 +728,11 @@ class _FakeArmWriter:
                else self.epochs_md5)
         summary = {"schema": bench_equiv.SCHEMA,
                    "kind": "hashret-arm-summary", "enabled": enabled,
-                   "status": status, "n": len(rows),
+                   "status": status, "n": n,
                    "opens": self.opens_by_role.get(role, [0, 0, 0, 0]),
-                   "keys_sha256": bench_equiv._file_sha256(Path(keys)),
+                   "keys_sha256": keys_sha,
                    "epochs": {}, "epochs_md5": md5,
-                   "git_head": self.git_head, "pythonhashseed": None,
+                   "git_head": head, "pythonhashseed": seed,
                    "sha256": bench_equiv._sha256_of_lines(lines)}
         Path(out).write_text(
             "\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
@@ -1026,3 +1058,73 @@ def test_hashret_desource_samples_sha_mismatch_exit_2(tmp_path):
     # 不给 summary 行为不变(可选参数)
     rc2 = bench_equiv.cmd_hashret_desource(d1, d2, p)
     assert rc2 == 0
+
+
+# ── r1 修复轮:new guards(P1-1 / P2-1 / P2-2 / P2-3 / P3-5)──────
+
+@pytest.mark.parametrize("kw", [
+    {"enabled_by_role": {"old": True}},
+    {"git_head": {"old": "a" * 7, "new": "b" * 7}},
+    {"pythonhashseed": {"old": "0", "new": "1"}},
+    {"keys_sha256_by_role": {"new": "0" * 64}},
+    {"n_by_role": {"new": 99}},
+    {"drop_last_record_role": "new"},
+    {"mode": "flaky", "rerun_rc": 3},
+    {"mode": "flaky", "rerun_dump_bad": True},
+], ids=["old-enabled-true", "git-head", "pyhashseed", "keys-sha",
+        "n-mismatch", "seq-mismatch", "rerun-nonzero", "rerun-dump-bad"])
+def test_hashret_equiv_guard_variants_exit_2(tmp_path, monkeypatch, kw):
+    # 首轮与重跑那对 dump 同一套守卫(r1 P1-1);无测试的守卫分支补齐
+    # (r1 P2-3)
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter(**kw),
+                       _hash_rows(keys))
+    assert rc == 2
+
+
+def test_hashret_equiv_table_unrecognized_exit_2(tmp_path, monkeypatch):
+    keys = [_canon_of(i) for i in range(1, 4)]
+    bad = tmp_path / "notatable"
+    bad.mkdir()
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
+                       _hash_rows(keys), table=bad)
+    assert rc == 2
+
+
+def test_hashret_equiv_flat_epoch_ptr_mismatch_exit_2(tmp_path, monkeypatch):
+    # 平铺纪元目录的 ptr 缺失或指向别的纪元:会静默比错表,退 2(r1 P2-1)
+    keys = [_canon_of(i) for i in range(1, 4)]
+    table = tmp_path / "keytable.keys.2"
+    table.mkdir()
+    (table / "meta.json").write_text(json.dumps(
+        {"retention": {"covered": True}}))
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
+                       _hash_rows(keys), table=table)
+    assert rc == 2  # ptr 缺
+    (tmp_path / "keytable.keys.ptr").write_text("3")
+    rc2, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
+                        _hash_rows(keys), table=table)
+    assert rc2 == 2  # ptr 指向别的纪元
+
+
+def test_hashret_equiv_double_none_pyhashseed_warns(tmp_path, monkeypatch,
+                                                    capsys):
+    # 两臂 PYTHONHASHSEED 双 None:警告在 != 判断之外(r1 P2-2,同
+    # cmd_compare),不拦比对
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
+                       _hash_rows(keys))
+    assert rc == 0
+    assert "PYTHONHASHSEED" in capsys.readouterr().err
+
+
+def test_hashret_equiv_new_arm_missing_top_retention_exit_1(tmp_path,
+                                                            monkeypatch):
+    # mirror 冒烟同形(r1 P3-5):新臂层 ① 少顶层 retention 键(布隆漏)
+    # → 逐键 diff 退 1,不出假等价
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, ledger = _run_equiv(tmp_path, monkeypatch,
+                            _FakeArmWriter("missing_top"), _hash_rows(keys))
+    assert rc == 1
+    led = [json.loads(l) for l in ledger.read_text().splitlines()]
+    assert len(led) == 3 and all(r["sha_old"] != r["sha_new"] for r in led)

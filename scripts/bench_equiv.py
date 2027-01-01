@@ -549,20 +549,18 @@ class _OpenCounter:
     """留档开库计数仪表(#2278 §4.2 第 2 条):Registry 在
     lookup_key_with_input 里惰性 ``from . import _hashretention`` 后按
     属性取 lookup_all,包模块属性即可计数——这是仪表不是替身。
-    pause 供 over_5y 毛刺重跑用,重跑的开库不进读数。"""
+    重跑在另两个子进程里,父进程丢弃其摘要,计数不进读数(#2282)。"""
 
     def __init__(self):
         self.opens = {"old": [0, 0, 0, 0], "new": [0, 0, 0, 0]}
         self.arm = "old"
         self.layer = 1
-        self.pause = False
 
     def wrap(self, orig):
         counter = self
 
         def counted(root, key, *a, **k):
-            if not counter.pause:
-                counter.opens[counter.arm][counter.layer] += 1
+            counter.opens[counter.arm][counter.layer] += 1
             return orig(root, key, *a, **k)
 
         return counted
@@ -602,8 +600,9 @@ def cmd_hashret_arm(data: Path, keys: Path, out: Path) -> int:
     IP_RADAR_KEYTABLE=1(+IP_RADAR_KEYTABLE_DIR 表根),关臂显式 =0,
     本命令自己不翻任何开关。摘要行 kind=hashret-arm-summary,带
     enabled / _keytable.status() / n / 按层开库计数 / keys 文件 sha256 /
-    纪元指纹 / git 头 / PYTHONHASHSEED / 全文件 sha256(父进程双检
-    keys_sha256 + 全文件 sha256)。退码:0 正常;2 键清单为空。"""
+    纪元指纹 / git 头 / PYTHONHASHSEED / 全文件 sha256(keys_sha256 由
+    父进程两臂互比,全文件 sha256 供人工复核)。退码:0 正常;2 键清单
+    为空。"""
     from ipdb import _keytable
     data, keys, out = Path(data), Path(keys), Path(out)
     rows = [json.loads(l) for l in keys.read_text().splitlines() if l.strip()]
@@ -636,6 +635,7 @@ def cmd_hashret_arm(data: Path, keys: Path, out: Path) -> int:
                "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
                "sha256": _sha256_of_lines(lines)}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
+    print(f"hashret-arm: n={len(rows)} enabled={enabled} → {out}")
     return 0
 
 
@@ -649,11 +649,12 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
     两臂的区别只在子进程环境变量(开臂 =1 + 表根,关臂显式 =0),
     父进程自己的 os.environ 一字不改。退码:0 全同;1 有差异(over_5y
     毛刺批量重跑一致也单列,毛刺条数非 0 同样退 1,R4 甲);2 前置
-    不对(样本 sha 不符 / 表目录认不出 / covered=false / 样本空 /
+    不对(样本 sha 不符 / 表目录认不出或平铺目录与 ptr 对不上 /
+    covered=false / 样本空 /
     子进程退非零 / 两臂 (layer,key) 序列、键清单 sha、纪元指纹、git
     头、PYTHONHASHSEED 不同 / 开关没按吩咐开、键表没装上或降级 /
     旧臂层 ① 一条留档块都没有)。"""
-    from ipdb._sources._lmdb import read_ptr
+    from ipdb._sources._lmdb import ptr_path, read_ptr
     data, samples, samples_summary, table = (Path(data), Path(samples),
                                              Path(samples_summary),
                                              Path(table))
@@ -672,19 +673,34 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
               file=sys.stderr)
         return 2
 
-    # 认表根(#2282):IP_RADAR_KEYTABLE_DIR 要表根不是纪元目录;
-    # 平铺的纪元目录(自带 meta.json)先包成表根(根下 keytable.keys.
-    # <纪元> + keytable.keys.ptr);old-vs-old 不用表,跳过
+    # 认表根(#2282):IP_RADAR_KEYTABLE_DIR 要表根不是纪元目录;命名
+    # 走 _keytable.table_base / _lmdb.ptr_path 现成名字(r1 P3-7)。
+    # 平铺纪元目录(自带 meta.json):根 = parent,纪元 = 目录名后缀,
+    # 且 keytable.keys.ptr 必须在、指向本目录纪元(r1 P2-1,否则子进程
+    # 加载的是另一张表,会静默比错表);old-vs-old 不用表,跳过
     root = epoch_dir = None
     if arm != "old-vs-old":
+        from ipdb import _keytable
         if (table / "meta.json").is_file():
-            epoch_dir = table
+            base = _keytable.table_base(table.parent)
             root = table.parent
-        elif (table / "keytable.keys.ptr").is_file():
-            root = table
-            epoch = read_ptr(root / "keytable.keys.ptr")
-            epoch_dir = (root / f"keytable.keys.{epoch}"
-                         if epoch is not None else None)
+            suffix = table.name[len(base.name) + 1:]
+            epoch = int(suffix) if suffix.isdigit() else None
+            ptr = ptr_path(base)
+            if epoch is None or not ptr.is_file() or read_ptr(base) != epoch:
+                print(f"hashret-equiv: 平铺纪元目录 {table.name} 与 "
+                      f"{ptr.name} 对不上(ptr 缺失或指向别的纪元),退 2",
+                      file=sys.stderr)
+                return 2
+            epoch_dir = table
+        else:
+            base = _keytable.table_base(table)
+            ptr = ptr_path(base)
+            if ptr.is_file():
+                root = table
+                epoch = read_ptr(base)
+                epoch_dir = (root / f"{base.name}.{epoch}"
+                             if epoch is not None else None)
         if root is None or epoch_dir is None or \
                 not (epoch_dir / "meta.json").is_file():
             print("hashret-equiv: 表目录认不出:既不是 keytable.keys.<纪元>"
@@ -741,10 +757,10 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
         return 2
 
     def _read_dump(path: Path):
-        lines = path.read_text().splitlines()
         try:
+            lines = path.read_text().splitlines()
             return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
-        except (IndexError, ValueError):
+        except (OSError, IndexError, ValueError):
             return None, []
 
     old_sum, old_recs = _read_dump(dumps_dir / "old.ndjson")
@@ -754,38 +770,48 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
         print(f"hashret-equiv: {msg},退 2", file=sys.stderr)
         return 2
 
-    for name, arm_sum in (("旧臂", old_sum), ("新臂", new_sum)):
-        if not isinstance(arm_sum, dict) or \
-                arm_sum.get("kind") != "hashret-arm-summary":
-            return _bad(f"{name} dump 末行不是 hashret-arm-summary")
-    if old_sum["n"] != len(rows) or new_sum["n"] != len(rows):
-        return _bad("子进程键数与样本行数不符")
-    seq_old = [(r["layer"], r["key"]) for r in old_recs]
-    seq_new = [(r["layer"], r["key"]) for r in new_recs]
-    if seq_old != seq_new or seq_old != [(r["layer"], r["key"]) for r in rows]:
-        return _bad("两臂 (layer, key) 序列不同")
-    if old_sum["keys_sha256"] != new_sum["keys_sha256"]:
-        return _bad("两臂键清单 sha256 不同")
-    if old_sum["epochs_md5"] != new_sum["epochs_md5"]:
-        return _bad("两臂注册表纪元指纹不同,不是同一份副本")
-    if old_sum["git_head"] != new_sum["git_head"]:
-        return _bad("两臂 git 头不同")
-    if old_sum["pythonhashseed"] != new_sum["pythonhashseed"]:
-        if old_sum["pythonhashseed"] is None and \
-                new_sum["pythonhashseed"] is None:
+    def _pair_error(old_sum, old_recs, new_sum, new_recs,
+                    expect_rows) -> str | None:
+        """一对臂 dump 的全套守卫(r1 P1-1 抽出,首轮与重跑共用):
+        返回错误消息,None = 过。期望序列 = expect_rows 的 (layer,key)。"""
+        for tag, arm_sum in (("旧臂", old_sum), ("新臂", new_sum)):
+            if not isinstance(arm_sum, dict) or \
+                    arm_sum.get("kind") != "hashret-arm-summary":
+                return f"{tag} dump 末行不是 hashret-arm-summary"
+        if old_sum["n"] != len(expect_rows) or new_sum["n"] != len(expect_rows):
+            return "子进程键数与期望行数不符"
+        seq_old = [(r["layer"], r["key"]) for r in old_recs]
+        seq_new = [(r["layer"], r["key"]) for r in new_recs]
+        if seq_old != seq_new or seq_old != [
+                (r["layer"], r["key"]) for r in expect_rows]:
+            return "两臂 (layer, key) 序列不同"
+        if old_sum["keys_sha256"] != new_sum["keys_sha256"]:
+            return "两臂键清单 sha256 不同"
+        if old_sum["epochs_md5"] != new_sum["epochs_md5"]:
+            return "两臂注册表纪元指纹不同,不是同一份副本"
+        if old_sum["git_head"] != new_sum["git_head"]:
+            return "两臂 git 头不同"
+        if old_sum["pythonhashseed"] != new_sum["pythonhashseed"]:
+            return "两臂 PYTHONHASHSEED 不同"
+        # 双 None 不是「同条件」,是「都没钉」:键序不确定只影响键行规范
+        # 化,与 cmd_compare 同口径只警告不拦(r1 P2-2,警告提到 != 外)
+        if old_sum["pythonhashseed"] is None:
             print("警告:两臂都没设 PYTHONHASHSEED,键序可能不确定",
                   file=sys.stderr)
-        else:
-            return _bad("两臂 PYTHONHASHSEED 不同")
-    if old_sum["enabled"] is not False:
-        return _bad("旧臂子进程报开关是开的")
-    if new_sum["enabled"] != (arm == "old-vs-new"):
-        return _bad("新臂子进程报开关没按吩咐开")
-    if arm == "old-vs-new":
-        st = new_sum.get("status") or {}
-        if st.get("epoch") is None or not st.get("retention_covered") \
-                or st.get("degraded"):
-            return _bad(f"新臂键表状态不对:status={st}")
+        if old_sum["enabled"] is not False:
+            return "旧臂子进程报开关是开的"
+        if new_sum["enabled"] != (arm == "old-vs-new"):
+            return "新臂子进程报开关没按吩咐开"
+        if arm == "old-vs-new":
+            st = new_sum.get("status") or {}
+            if st.get("epoch") is None or not st.get("retention_covered") \
+                    or st.get("degraded"):
+                return f"新臂键表状态不对:status={st}"
+        return None
+
+    err = _pair_error(old_sum, old_recs, new_sum, new_recs, rows)
+    if err:
+        return _bad(err)
     # 空留档守卫(R2 采纳):留档库没开成 = 比了等于没比。层 ① 结果
     # 真带留档时 result 顶层出 "retention" 键(_registry 只在确有留档
     # 行时出键);一条都没有就退 2,不出假等价
@@ -825,8 +851,14 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
                         dumps_dir / "rerun-new.ndjson")
         if rc2 != 0:
             return 2
-        _, rerun_old = _read_dump(dumps_dir / "rerun-old.ndjson")
-        _, rerun_new = _read_dump(dumps_dir / "rerun-new.ndjson")
+        rerun_old_sum, rerun_old = _read_dump(dumps_dir / "rerun-old.ndjson")
+        rerun_new_sum, rerun_new = _read_dump(dumps_dir / "rerun-new.ndjson")
+        # 重跑那对 dump 同一套守卫,期望序列 = flake_rows(r1 P1-1:
+        # 重跑解析失败或偏短时候选静默蒸发退 0 = 假等价)
+        err = _pair_error(rerun_old_sum, rerun_old,
+                          rerun_new_sum, rerun_new, flake_rows)
+        if err:
+            return _bad(f"重跑 {err}")
         by_key_new = {r["key"]: _canonical(r) for r in rerun_new}
         for r in rerun_old:
             sn2 = by_key_new.get(r["key"])
