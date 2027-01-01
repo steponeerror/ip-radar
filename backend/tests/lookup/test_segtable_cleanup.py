@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import pathlib
 import subprocess
 
 import pytest
@@ -249,3 +250,25 @@ def test_ptr_read_error_skips_family(tmp_path, monkeypatch):
     removed = st.cleanup_stale(tmp_path)          # 不抛
     assert removed == []
     assert (tmp_path / "segtable.v4.1").exists()
+
+
+# ── 11. 暂存 ptr unlink 抛 OSError:WARNING 且不入返回名单(#2329 r1)──
+
+def test_staged_ptr_unlink_error_not_reported_removed(tmp_path, monkeypatch,
+                                                      caplog):
+    pid = _dead_pid()
+    p = tmp_path / f"segtable.v4.ptr.new.{pid}"
+    p.write_text("3")
+    real_unlink = pathlib.Path.unlink
+
+    def unlink(self, missing_ok=False):
+        if self.name == p.name:
+            raise PermissionError(13, "denied")
+        return real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+    with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+        removed = st.cleanup_stale(tmp_path)
+    assert removed == []
+    assert p.exists()
+    assert any("failed to remove" in r.message for r in caplog.records)
