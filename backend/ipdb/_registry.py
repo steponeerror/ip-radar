@@ -1533,11 +1533,14 @@ class Registry:
         inp = new_input(ip, addr, allowed_sources)
         # a2(#2188):开关开时先在段表定位一次,只问成员源 + 待刷新源
         # (stale 集)+ 不在表里的源;跳过必须等价于「问了也空」,逐字节
-        # 门兑住(设计 §7 步骤 2)。开关关时 segtable_enabled() 短路在
-        # 最前面,下面的循环与接线前逐字相同。
+        # 门兑住(设计 §7 步骤 2)。seg_skip 盖住表内全部源 = 地址无任何
+        # 源覆盖的合法全跳,照跳不退直问;段表侧自己记连续计数、达阈值
+        # 探针一次,有命中才降级(None,#2337 r2)。开关关时
+        # segtable_enabled() 短路在最前面,下面的循环与接线前逐字相同。
         seg_skip = None
         if _segtable.segtable_enabled():
-            seg_skip = _segtable.query_skip_names(addr)
+            seg_skip = _segtable.query_skip_names(
+                addr, allowed_sources=allowed_sources)  # 探针源集授权求交(OCR-2336-2)
         for source in self.enabled_sources():
             if allowed_sources is not None and source.name not in allowed_sources:
                 continue
