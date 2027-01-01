@@ -1888,3 +1888,4 @@ def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     # 基源 50 条 → 100 点,coverage 0.5 子集后确定收敛到 90 点
     assert axis_base == 100
     assert axis_synth == 90
+
