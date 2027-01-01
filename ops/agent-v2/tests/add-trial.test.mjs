@@ -129,7 +129,7 @@ test("faux trial 全链:剥答案沙箱→bench 轮(DOSSIER 跳过)→钥匙装�
     // bench 世界:queue.md 原样两行(轮零队列写)+ 台账行 + 轮工件
     const ops = path.join(fx.tmp, "run-01", NAME, "bench-world", "ops");
     const q = fs.readFileSync(path.join(ops, "queue.md"), "utf8");
-    assert.equal((q.match(/\| 2026-/g) ?? []).length, 2, "预填卡世界两行原样");
+    assert.equal((q.match(/\| \d{4}-\d\d-\d\d \|/g) ?? []).length, 2, "预填卡世界两行原样"); // #2298 评审 P1:不钉死年份,真回归行日期来自 toISOString
     assert.match(q, /APPROVE/);
     const ledger = fs.readFileSync(path.join(ops, "ledger.md"), "utf8");
     assert.match(ledger, new RegExp(`pipeline-add:${r.roundId}`), "trial 世界台账行");
