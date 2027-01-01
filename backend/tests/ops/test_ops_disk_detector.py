@@ -208,7 +208,7 @@ def test_over_line_with_gaps_marks_lower_bound(mod, ops_env):
     assert "unmeasured_top" in text   # 前 5 条路径(r2 评审 P3,照 residue.top 口径)
     assert "缺口 3 项" in fm_text
     assert "下界" in fm_text
-    assert "(账本有缺口 3 项,下界)" in fm_text   # impact 也带下界标注(r2 评审 P2)
+    assert "(账本有缺口 3 项,下界)" in text   # impact(frontmatter)也带下界标注(r2 评审 P2)
 
 
 # ── 10. 过线 impact 写「已超」,不写负余量(r1 评审 OCR-2321-2,先红) ──

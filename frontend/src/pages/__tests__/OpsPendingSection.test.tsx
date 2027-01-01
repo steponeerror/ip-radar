@@ -91,7 +91,8 @@ describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无裁决两�
       impact: "数据目录已分配 51.2 GiB，离 60 GB 线 8.8 GiB",
     })]);
     renderSection();
-    expect(await screen.findByText("Source disk_ledger needs your ruling")).toBeTruthy();
+    // args 无 source → 标题显「—」(二审评审同款读数);条目仍在需裁决 tab
+    expect(await screen.findByText("Source — needs your ruling")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Watch for/ })).toBeNull();
     expect(screen.queryByText(/stops downloading/)).toBeNull();
