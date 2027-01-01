@@ -849,8 +849,9 @@ def _bucket_prepass(bdir, n_buckets, shift):
     return info
 
 
-def _bucket_job(b, bdir, shift, n_buckets, prepend, dense_idx, nb_dense,
-                n_src):
+# n_buckets 不进签名(OCR-2293-1):挂起判定已随 prepass 前置,片段只取决于
+# 本桶输入与 prepend,不依赖桶总数
+def _bucket_job(b, bdir, shift, prepend, dense_idx, nb_dense, n_src):
     """单桶成员表片段(2286):读本桶文件、排序、事件去重算段轴、密集位图、
     扫段式成员表,返回五个流的片段与计数。片段只取决于本桶输入与 prepend。
     tseg 用本桶局部段号、toff 用桶内累计偏移(int64 承载)——父进程按桶序
@@ -1061,7 +1062,7 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             prev_pending if prev_pending is not None
             and (not has_rec or min_st != prev_pending) else None)
         prev_pending = pending_end
-    job_args = [(b, bdir, shift, n_buckets, prepends[b], dense_idx,
+    job_args = [(b, bdir, shift, prepends[b], dense_idx,
                  nb_dense, len(names)) for b in range(n_buckets)]
     with open(out / "starts.u32", "wb") as f_starts, \
             open(out / "enrich.u8", "wb") as f_enrich, \
@@ -1118,7 +1119,9 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 max_bucket_records = max(max_bucket_records, frag["max_rec"])
         finally:
             if ex is not None:
-                ex.shutdown()
+                # cancel_futures=True(OCR-2293-2):worker 报错时不等在途窗口
+                # 里未开跑的桶任务算完才把错冒出来
+                ex.shutdown(cancel_futures=True)
         _check_toff_u32(n_members)
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_starts, f_enrich, f_members, f_tseg, f_toff):

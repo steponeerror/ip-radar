@@ -1355,7 +1355,7 @@ def test_bucket_fragment_order_is_load_bearing(tmp_path):
     prepends = [None] * 8
     prepends[1] = 2**31  # 桶 0 桶尾真终点,桶 1 最小起点不等于它 → 补点
     frags = [proto_merged._bucket_job(
-        b, bdir / "buckets", shift, 8, prepends[b], [], 0, 5)
+        b, bdir / "buckets", shift, prepends[b], [], 0, 5)
         for b in range(8)]
     assert any(f["members"] for f in frags)
     assert b"".join(f["members"] for f in reversed(frags)) != \
