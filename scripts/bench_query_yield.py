@@ -46,7 +46,7 @@ _SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(_SCRIPTS))
 _BACKEND = _SCRIPTS.parent / "backend"
 sys.path.insert(0, str(_BACKEND))
-_REPO = _SCRIPTS.parent.parent  # 仓根:子进程脚本路径按量具自己的位置解析
+_REPO = _SCRIPTS.parent  # 仓根:子进程脚本路径按量具自己的位置解析(parents[1] 会指到 .worktrees,2027-01-02 五臂 rc=2 判例)
 
 import bench_query_speed as bqs  # noqa: E402  (复用抽样 / 计时 / 分位数 / 内存读数)
 import bench_equiv as be  # noqa: E402  (复用 _git_head / _epochs_fingerprint)
@@ -275,6 +275,15 @@ def rebuild_argv(data: str, family: str = "v4",
     return argv, env
 
 
+def _rebuild_family(value: str | None) -> str:
+    """--rebuild 取值(segtable-v4 / v4)归一到 ipdb._segtable 的 --family。"""
+    if value in (None, "segtable-v4", "v4"):
+        return "v4"
+    if value in ("segtable-v6", "v6"):
+        return "v6"
+    raise SystemExit(f"--rebuild 不认识的值 {value}(可选 segtable-v4 / segtable-v6)")
+
+
 def _build_activity(arm: str, *, data: Path, spill: str | None, asof,
                     scan_pace: float, scan_limit: int | None,
                     rebuild_family: str | None, base_env: dict):
@@ -392,7 +401,7 @@ def cmd_run(data, out, *, arms: str, seed: int, n_random: int, n_hit: int,
         activity = _build_activity(
             arm, data=Path(data), spill=spill, asof=asof,
             scan_pace=scan_pace, scan_limit=scan_limit,
-            rebuild_family=rebuild, base_env=base_env)
+            rebuild_family=_rebuild_family(rebuild), base_env=base_env)
         started = time.strftime("%Y-%m-%dT%H:%M:%S")
         t0 = time.monotonic()
         activity.start()

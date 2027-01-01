@@ -77,6 +77,8 @@ def test_scan_activity_argv_and_pace_env():
     argv = qy.scan_argv("/d", "/s", None, 200000, 2)
     joined = " ".join(argv)
     assert "backend/scripts/bench_scan.py" in joined
+    # 路径解析回归:必须落在量具自己的仓根(曾解析到 .worktrees/ 上一层,2027-01-02)
+    assert Path(argv[1]) == qy._BACKEND / "scripts" / "bench_scan.py"
     assert "--data-dir" in argv and "/d" in argv
     assert "--limit" in argv and "200000" in argv
     env = qy.scan_env(2, {"A": "1"})
@@ -95,6 +97,15 @@ def test_rebuild_activity_argv():
                     "--family", "v4", "--out", "/d"]
     assert env["IP_RADAR_DATA_DIR"] == "/d"
     assert env["B"] == "2"
+    # --rebuild 取值归一:segtable-v4 → --family v4(曾整串透传,2027-01-02)
+    assert qy._rebuild_family("segtable-v4") == "v4"
+    assert qy._rebuild_family(None) == "v4"
+    assert qy._rebuild_family("segtable-v6") == "v6"
+    try:
+        qy._rebuild_family("bogus")
+        raise AssertionError("bogus 应被拒绝")
+    except SystemExit:
+        pass
 
 
 # ── 6. 守卫:主检出 backend/data 与 out 在 data 里面都拒绝 ─────────
