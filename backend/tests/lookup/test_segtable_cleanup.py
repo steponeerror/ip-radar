@@ -128,24 +128,32 @@ def test_live_pid_staged_ptr_kept(tmp_path, caplog):
     assert any("live pid" in r.message for r in caplog.records)
 
 
-# ── 7. startup._ensure_segtable 恰调一次 ─────────────────────────────
+# ── 7. startup._ensure_segtable 恰调一次、且在注册终态钩子之前 ─────
 
 def test_ensure_segtable_calls_cleanup_once(monkeypatch):
     import startup
     from ipdb import _segtable as st_mod
     from ipdb._registry import manager
 
-    calls = []
-    monkeypatch.setattr(st_mod, "cleanup_stale", lambda: calls.append(1) or [])
+    seq = []
+    monkeypatch.setattr(st_mod, "cleanup_stale",
+                        lambda: seq.append("cleanup") or [])
+    real_register = manager.register_terminal_hook
+
+    def register(hook):
+        seq.append("hook")
+        real_register(hook)
+
+    monkeypatch.setattr(manager, "register_terminal_hook", register)
     monkeypatch.delenv("IP_RADAR_SEGTABLE", raising=False)
     startup._ensure_segtable(_reset_flag=True)
     startup._ensure_segtable()
-    assert calls == []                            # 开关关:0 次
+    assert seq == []                            # 开关关:0 次
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     try:
         startup._ensure_segtable()
         startup._ensure_segtable()                # 幂等:不再调
-        assert len(calls) == 1
+        assert seq == ["cleanup", "hook"]         # 一次,且在装钩子之前
     finally:
         if st_mod.on_task_terminal in manager._terminal_hooks:
             manager._terminal_hooks.remove(st_mod.on_task_terminal)
@@ -178,6 +186,9 @@ def test_write_buckets_dontneed_once_per_source(tmp_path, monkeypatch, seg_env):
         want = str(spec.epoch_dir / "data.mdb")
         hits = [a for p, a in calls if p == want]
         assert hits == [os.POSIX_FADV_DONTNEED], (want, calls)
+    # v4 半边探针窗口里没有别的 advice(P3-4:两半边各断言一次,否则
+    # 另一半打在别的文件上的 advice 抓不到)
+    assert {a for _, a in calls} == {os.POSIX_FADV_DONTNEED}
     del calls[:]
 
     # v6 半边:两个真 v6 源库
@@ -206,5 +217,35 @@ def test_write_buckets_dontneed_once_per_source(tmp_path, monkeypatch, seg_env):
         want = str(spec.epoch_dir / "data.mdb")
         hits = [a for p, a in calls if p == want]
         assert hits == [os.POSIX_FADV_DONTNEED], (want, calls)
-    # 整个探针窗口里没有别的 advice
+    # 整个 v6 半边探针窗口里没有别的 advice
     assert {a for _, a in calls} == {os.POSIX_FADV_DONTNEED}
+
+
+# ── 9. 删不掉的目录:WARNING 且不入返回名单(review-T22-r1 P2-1)──
+
+@pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0,
+                    reason="root bypasses permission bits")
+def test_undeletable_dir_not_reported_removed(tmp_path, caplog):
+    d = _mk(tmp_path, "segtable.v4.1", "buckets")
+    (d / "buckets" / "b0000.u32").write_bytes(b"\0")
+    d.chmod(0o500)                     # 无写位:rmtree 删不掉里面的文件
+    try:
+        with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+            removed = st.cleanup_stale(tmp_path)
+    finally:
+        d.chmod(0o700)                 # 还原,让 tmp_path 清理不卡
+    assert removed == []
+    assert d.exists()
+    assert any("left on disk" in r.message for r in caplog.records)
+
+
+# ── 10. ptr 读取抛 OSError:整族跳过、不拖死启动(P2-2)──────────
+
+def test_ptr_read_error_skips_family(tmp_path, monkeypatch):
+    _mk(tmp_path, "segtable.v4.1")
+    monkeypatch.setattr(_lmdb, "read_ptr",
+                        lambda base: (_ for _ in ()).throw(
+                            PermissionError(13, "denied")))
+    removed = st.cleanup_stale(tmp_path)          # 不抛
+    assert removed == []
+    assert (tmp_path / "segtable.v4.1").exists()
