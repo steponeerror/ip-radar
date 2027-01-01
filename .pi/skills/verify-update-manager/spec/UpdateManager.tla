@@ -523,6 +523,15 @@ FinishOpsRound ==
 (* Actions: Worker loop & _run_task (_tasks.py:959-1052, 1441-1812)           *)
 (* -------------------------------------------------------------------------- *)
 
+(* #2287: _worker now also exits when UpdateManager._stop_event is set — a
+ * teardown-only path (registered stop action _shutdown sets it; pause/resume
+ * and the go valve never touch it). The model never sets _stop_event, so
+ * worker processes here never terminate; dequeue/throttle/execute actions
+ * and all lock boundaries are unchanged. Newly modeled surface: _shutdown
+ * (cancel_all then set stop + notify) and _join (join each worker thread,
+ * equal-split budget via _background.join_thread) live outside the modeled
+ * task lifecycle. *)
+
 (* _worker throttling a queued task when valve.can_run() returns False (966-1000,
  * can_run at 978). *)
 WorkerThrottle(w, tid) ==

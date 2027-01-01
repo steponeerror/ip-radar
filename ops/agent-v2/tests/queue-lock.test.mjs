@@ -32,7 +32,7 @@ test("appendQueueRowCore:表头惰性首建(幂等)+ 判重 + 行模板冻结形
     const t1 = fs.readFileSync(qf, "utf8");
     assert.ok(t1.startsWith(HEADER_FIRST_LINE), "首行=三写口如实句(#217 T3.5)");
     assert.match(t1, /\| 日期 \| 轮次 \| action \| source \| predicate \| evidence \| vetoable \|/m);
-    assert.match(t1, /\| 2026-\d\d-\d\d \| 2026-06-01-0900-discover \| ENQUEUE \| example_com_abc123 \| — \| test:k=1 \| 是\(否决=删除本行\) \|/);
+    assert.match(t1, /\| \d{4}-\d\d-\d\d \| 2026-06-01-0900-discover \| ENQUEUE \| example_com_abc123 \| — \| test:k=1 \| 是\(否决=删除本行\) \|/); // 日期列=写入当日(date.today),不钉年份(#2297 日期炸弹)
     // 同 action+source 判重(判式钉日期|轮|action|source 行头四元组)
     const r2 = appendQueueRowCore({ queueFile: qf, action: "ENQUEUE", source: "example_com_abc123", round: "2026-06-01-0900-discover", evidence: ev(2) });
     assert.deepEqual(r2, { ok: true, appended: false, dedup: true });
