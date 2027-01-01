@@ -1382,7 +1382,6 @@ def _timer_loop(stop_ev: threading.Event,
     try:
         global _pending_since, _debounce_deadline
         while not stop_ev.is_set():
-            debounce_s = TUNING["debounce_s"]
             max_wait_s = TUNING["max_wait_s"]
             poll_s = TUNING["poll_s"]
             with _pending_lock:
