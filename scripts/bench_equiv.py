@@ -480,8 +480,10 @@ def cmd_hashret_samples(retention_root: Path, sidecar_dir: Path, table: Path,
         print(f"hashret-samples: {table / 'negidx'} 里没有现役键库边车",
               file=sys.stderr)
         return 2
+    # 现役键库边车 40 字节头(#2284),按类型选头长(#2309)
     active = np.unique(np.concatenate(
-        [pkt.load_sidecar(p) for p in active_files]))
+        [pkt.load_sidecar(p, pkt._sidecar_header_len(p))
+         for p in active_files]))
     l2_digests = np.setdiff1d(ret_arr, active)
     l2_set = {int(x) for x in l2_digests}
     rows: list[dict] = []
