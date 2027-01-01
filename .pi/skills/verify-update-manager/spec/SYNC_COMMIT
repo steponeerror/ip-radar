@@ -52,8 +52,8 @@
 # ValveCeiling」的抽象本就覆盖任意真实调用方)。调用方是段表建表
 # (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
 # PASS 后推进。
-b4958df52e59beb1748f2d4b1c802c567fe3d89e
-backend/ipdb/_tasks.py 1ef9dfa84497ae60212664843b8e543fcb1e7082
+bfbf74227d975e292ac3420c9ec09e8728253f27
+backend/ipdb/_tasks.py d30a9d9110272e5be3c5804c67ba78d1f3d28844
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
@@ -74,3 +74,14 @@ backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # 线程池补回 _concurrency)。不入模:模型永不置位 _stop_event,重启只把状态
 # 还原回模型恒有 worker 的不变式,建模动作/锁边界不变;重启只拿 _queue_cv
 # 且不在持 _lock 时调,锁序与既有单锁段同层。
+
+
+# Advance note 上一提交 → bfbf74227d975e292ac3420c9ec09e8728253f27(#2287 修复轮 2:OCR-2294-1/2 重启路径收口):
+# _tasks.py:① _stopping 旗(_shutdown 与 _stop_event 同段在 _queue_cv 内置;
+# _restart_if_stopped 同锁内双查——关停轮在飞时拒绝重启,消掉调度器 scan 尾
+# 在 _shutdown 与 _join 之间入队把停位清掉的窗口);② _join 入口在 _queue_cv
+# 内快照 self._workers,收口同锁复查停位(被清=中途发生过重启,如实回 False
+# 不给假成功),成功收口才清 _stopping。全部是登记动作(模型不建模
+# _shutdown/_join/_restart,_stop_event 模型永不置位),建模动作的
+# 前置/锁边界/步序零变化;_worker 一行未动。check.sh --passing 三结构不变量
+# PASS + repro_findings 6/6 OK + check.sh --all 9 不变量 PASS(见门尾)后推进。
