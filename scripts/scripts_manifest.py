@@ -153,6 +153,8 @@ MANIFEST = {
     "mem_pool_survey.py": {"cat": "tool", "use": "内存池普查", "callers": ["doc", "pi-skills", "scripts"], "tests": ["test_mem_pool_survey.py"]},
     "mem_ticket.py": {"cat": "tool", "use": "内存预算工单(--budget-mb 护栏)", "callers": ["backend", "doc", "pi-skills", "scripts"], "tests": ["test_mem_ticket.py"]},
     "memlock.sh": {"cat": "tool", "use": "重命令内存锁(与 ~/.pi/agent/scripts/ 字节级一致)", "callers": ["backend", "doc", "docs-agents", "scripts"], "tests": ["test_memlock_copy.py"]},
+    "mirror_copies.py": {"cat": "tool", "use": "镜像与转载副本清单(只报)", "callers": ["doc", "docs-agents"], "tests": ["test_mirror_copies.py"]},
+    "test_mirror_copies.py": {"cat": "test", "use": "mirror_copies 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "mirror_sync.sh": {"cat": "tool", "use": "镜像同步(配 systemd timer)", "callers": ["backend", "ops", "docs-agents", "scripts"], "tests": "无归属测试:服务器侧部署脚本,systemd unit 调用"},
     "monthly_eval.sh": {"cat": "tool", "use": "月度评估主链", "callers": ["backend", "deploy", "ops", "doc", "pi-skills"], "tests": "无归属测试:长跑运营链,靠月度评估读数验证"},
     "monthly_eval_dispatch.sh": {"cat": "tool", "use": "月度评估派发", "callers": ["backend", "ops", "docs-agents"], "tests": "无归属测试:monthly_eval.sh 的派发壳"},
