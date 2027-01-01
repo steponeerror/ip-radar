@@ -2472,3 +2472,85 @@ def status(root: Path | None = None) -> dict:
         stale_n = len(_stale)
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
             "degraded": degraded, "degrade_count": counts, "stale": stale_n}
+
+
+def _pid_dead(pid: int) -> bool:
+    """os.kill(pid, 0) 探活:ProcessLookupError = 死;PermissionError = 活
+    (属主不同,宁少删)。同 _keytable._pid_dead / _lmdb.cleanup_stale
+    (#2001 先例;_keytable import 本模块,不能反向借)。"""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def cleanup_stale(root: Path | None = None) -> list[str]:
+    """进程启动时的孤儿清理(设计 §5.4):只认本模块命名规则能认出的三类
+    名字,别的一概不碰(宁少删)。
+      segtable.<族>.<纯数字>        纪元目录:ptr 指的那个留,其余删
+      segtable.<族>.buckets-tmp     桶临时目录:删(只在建表期间该存在)
+      segtable.<族>.ptr.new.<pid>   暂存 ptr:pid 死了才删
+    ptr 文件不存在 = 没有现役表,纪元目录全删(同 _keytable.cleanup_stale:
+    合并表是派生件,没有 ptr 就没有在用的表);ptr 在但读不出 = 一支不删、
+    只清暂存 + WARNING。只在进程启动、建表链路装起来之前调
+    (startup._ensure_segtable);pool 子进程豁免(同 _lmdb.cleanup_stale:
+    启动清理只由主进程做)。返回删掉的名字(相对数据目录,升序),没删回
+    []。单个项的 OSError 只 WARNING,清扫器自己不抛。"""
+    if os.environ.get("IP_RADAR_POOL_CHILD"):
+        return []
+    if root is None:
+        from ipdb import _paths
+        root = _paths.data_dir()
+    from ipdb._sources import _lmdb
+
+    removed: list[str] = []
+    for family in _FAMILIES:
+        base = table_base(family, root)
+        if not base.parent.is_dir():
+            continue
+        cur = _lmdb.read_ptr(base)
+        if cur is not None:
+            keep = f"{base.name}.{cur}"
+        elif _lmdb.ptr_path(base).exists():
+            # ptr 文件在、读不出:现役纪元不明,宁少删(_keytable 同款)
+            keep = "*"
+            logger.warning("cleanup_stale %s: ptr file present but unreadable; "
+                           "epoch dirs left untouched", base.name)
+        else:
+            keep = None
+        for child in sorted(base.parent.iterdir()):
+            name = child.name
+            if not name.startswith(base.name + "."):
+                continue
+            suffix = name[len(base.name) + 1:]
+            try:
+                if suffix == "buckets-tmp":
+                    shutil.rmtree(child, ignore_errors=True)
+                elif suffix.isdigit() and child.is_dir():
+                    if keep is None or (keep != "*" and name != keep):
+                        shutil.rmtree(child, ignore_errors=True)
+                    else:
+                        continue
+                elif (suffix.startswith("ptr.new.")
+                      and suffix[len("ptr.new."):].isdigit()
+                      and child.is_file()):
+                    pid = int(suffix[len("ptr.new."):])
+                    if _pid_dead(pid):
+                        child.unlink(missing_ok=True)
+                    else:
+                        logger.warning("cleanup_stale %s: staged ptr %s owned "
+                                       "by live pid %d, skipping",
+                                       base.name, name, pid)
+                        continue
+                else:
+                    continue
+            except OSError as exc:
+                logger.warning("cleanup_stale %s: failed to remove %s: %s",
+                               base.name, name, exc)
+                continue
+            removed.append(name)
+            logger.info("cleanup_stale %s: removed %s", base.name, name)
+    return removed
