@@ -75,6 +75,7 @@
 - `test_memlock_free.py` — memlock --free-bytes 的测试
 - `test_memlock_lane.py` — memlock 车道语义的测试
 - `test_memlock_watchdog.py` — memlock 运行期看门狗的测试
+- `test_mirror_copies.py` — mirror_copies 的测试
 - `test_merge_pr.py` — merge_pr.py 合并链的测试
 - `test_plain_language_gate.mjs` — 平实语言门测试(node --test 点名)
 - `test_post_merge_hook.py` — post-merge 钩子的测试
@@ -138,6 +139,7 @@
 - `mem_ticket.py` — 内存预算工单(--budget-mb 护栏)
 - `memlock.sh` — 重命令内存锁(与 ~/.pi/agent/scripts/ 字节级一致)
 - `mirror_sync.sh` — 镜像同步(配 systemd timer)
+- `mirror_copies.py` — 镜像与转载副本清单(只报)
 - `monthly_eval.sh` — 月度评估主链
 - `monthly_eval_dispatch.sh` — 月度评估派发
 - `positive_anchors/README.md` — positive_anchors 小管线的说明(活管线配套,非夹具)
