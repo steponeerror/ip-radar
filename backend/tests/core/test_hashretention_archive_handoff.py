@@ -215,6 +215,23 @@ def test_fresh_quiet_verdict_skips_reprobe(monkeypatch):
         stop.set()
 
 
+def test_rebuild_signal_alone_yields(monkeypatch):
+    """重建在途信号本身就能判忙:即使 iowait 全闲,也要让到 stop 置位。
+    摘掉 _disk_busy 的重建信号分支(probe 全闲)则立即回,≥0.25 断言红。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.01)
+    probe = lambda: (1000.0, 0.0)          # iowait 恒 0(闲)
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    try:
+        t0 = time.monotonic()
+        wait_disk_quiet(stop, probe=probe,
+                        rebuild_in_flight=lambda: True)
+        assert time.monotonic() - t0 >= 0.25
+    finally:
+        stop.set()
+
+
 def test_iowait_sample_reads_proc_stat():
     """真机冒烟:/proc/stat 的 cpu 行能取到 (总 jiffies, iowait jiffies)。"""
     sample = _hook._iowait_sample()
