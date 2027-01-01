@@ -1500,3 +1500,21 @@ BUILD_TABLE = build_table
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def bloom_miss(key_info) -> bool | None:
+    """键布隆对本键说「不在」→ True,说「在」→ False;开关关 / 无表 /
+    降级 / key_info 为 None → None(调用方不可断言,宁少算)。T27 留档
+    补调消费(D3,design-hashret-keytable):``retention_covered`` 且
+    布隆说「不在」= 留档也没有,Registry 免补调;布隆只多报,多报 =
+    补调多开一次 reader,不丢证据。"""
+    if not keytable_enabled() or key_info is None:
+        return None
+    try:
+        view = get_view()
+        if view is None:
+            return None
+        return view.digest(key_info.value) not in view.kbloom
+    except Exception as err:
+        _note_degrade(err)
+        return None
