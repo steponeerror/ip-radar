@@ -182,13 +182,14 @@ def segtable_files() -> list:
     # 文件名按族 × 格式(#2221):格式号读 ptr 指到纪元的 meta(缺键 /
     # 读不出按格式 1)。格式 2 目录里没有 bitmap.u8;保温清单只列热路径
     # 四件(段轴页 + 稀疏索引 + 富化位图 + 段号布隆),成员面三件由 T22
-    # 的读盘 fadvise 口径接。v6 的格式 2 目录 T17 才会有,先不给清单
-    # (现有「stat 不到就跳过并 warning」分支接住格式 1 目录缺文件)。
+    # 的读盘 fadvise 口径接。v6 格式 2(T17):段轴两列 starts.hi/lo.u64,
+    # 无 bitmap.u8,清单同四件式
     _FILE_NAMES_FMT1 = {"v4": ("starts.u32", "bitmap.u8"),
                         "v6": ("starts.hi.u64", "starts.lo.u64", "bitmap.u8")}
     _FILE_NAMES_FMT2 = {"v4": ("starts.u32", "sparse.idx", "enrich.u8",
                                "sbloom.bin"),
-                        "v6": ()}
+                        "v6": ("starts.hi.u64", "starts.lo.u64", "sparse.idx",
+                               "enrich.u8", "sbloom.bin")}
     for fam in _segtable._FAMILIES:
         base = _segtable.table_base(fam, root)
         epoch = _lmdb.read_ptr(base)
