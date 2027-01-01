@@ -311,11 +311,15 @@ def _segtable_readings() -> "dict | None":
 
 def _segtable_degraded(seg) -> bool:
     """某臂摘要里 degrade_count 终值 > 起值 = 本次样本走过降级(段表被
-    bypass,跳过门未被验到);seg 缺失 / 起止任一为 None → False。"""
+    bypass,跳过门未被验到);seg 缺失或起止任一读数失败(None)→
+    False:无法判定,交由 compare 侧警告(OCR-2336-3,警告不退)。"""
     if not seg:
         return False
-    start = (seg.get("start") or {}).get("degrade_count") or {}
-    end = (seg.get("end") or {}).get("degrade_count") or {}
+    s, e = seg.get("start"), seg.get("end")
+    if s is None or e is None:
+        return False   # 起止任一读数失败:无法判定,不退(OCR-2336-1)
+    start = s.get("degrade_count") or {}
+    end = e.get("degrade_count") or {}
     return any(end.get(f, 0) > start.get(f, 0)
                for f in set(start) | set(end))
 
@@ -360,8 +364,11 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
     if a_seg is not None or b_seg is not None:
         for tag, seg in (("a", a_seg), ("b", b_seg)):
             if seg is None:
-                print(f"警告:{tag} 臂段表读数缺失(None,读数失败)",
-                      file=sys.stderr)
+                print(f"警告:{tag} 臂是老格式快照(无 segtable 字段),"
+                      "该臂不做段表降级检查", file=sys.stderr)
+            elif seg.get("start") is None or seg.get("end") is None:
+                print(f"警告:{tag} 臂段表读数缺失(None,读数失败),"
+                      "降级检查可能未生效", file=sys.stderr)
         if _segtable_degraded(a_seg) or _segtable_degraded(b_seg):
             print(f"a sha256={a_sum.get('sha256')}  "
                   f"b sha256={b_sum.get('sha256')}", file=sys.stderr)
