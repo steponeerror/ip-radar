@@ -3,6 +3,7 @@
 跑法:cwd=backend(或工作树根跑 pytest scripts)。
 """
 import importlib.util
+import ipaddress
 import json
 import math
 import random
@@ -158,10 +159,11 @@ def test_cli_synth_negative_seed_rejected_with_exit_2(tmp_path):
     assert ei.value.code == 2
 
 
-def test_load_base_sources_rejects_non_v4_with_value_error():
-    # family != "v4" 走 ValueError(cmd_synth 捕获后退 2),不再 raise SystemExit(退 1)
+def test_load_base_sources_rejects_unknown_family_with_value_error():
+    # family 不在 ("v4", "v6") 走 ValueError(cmd_synth 捕获后退 2),
+    # 不再 raise SystemExit(退 1);T13a 起 v6 是合法 family,换 v7 钉
     with pytest.raises(ValueError):
-        proto_merged.load_base_sources("/nonexistent", family="v6")
+        proto_merged.load_base_sources("/nonexistent", family="v7")
 
 
 def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsys):
@@ -1260,7 +1262,7 @@ def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
     argv = ["equiv", "--table", str(out), "--buckets", str(_bdir),
             "--data", str(tmp_path), "--n-random", "20", "--seed", "2221"]
     assert proto_merged.main(argv) == 0
-    assert "diff=0 stale=0" in capsys.readouterr().out
+    assert "diff=0 family=v4 stale=0" in capsys.readouterr().out
     # 假对象故意在一个地址上多报一个源 → 退 1、diff=1
     fake2 = _fake_segtable_module(monkeypatch, sources, extra_at=3)
     fake2._install(out)
@@ -1346,6 +1348,297 @@ def test_bench_reports_all_cells_and_null_for_empty(tmp_path, capsys):
         assert f"n={res['cells'][c]['n']} " in ln
 
 
+# ── T13a:v6 写侧(synth 轴 / 切桶 / build) ─────────────────────
+
+def _src_v6(name, triples):
+    """triples: (st_hi, st_lo, en_hi, en_lo) 元组序列 → v6 SourceRecords。"""
+    st = np.array([t[0] for t in triples], dtype=np.uint64)
+    st_lo = np.array([t[1] for t in triples], dtype=np.uint64)
+    en = np.array([t[2] for t in triples], dtype=np.uint64)
+    en_lo = np.array([t[3] for t in triples], dtype=np.uint64)
+    return proto_merged.SourceRecords(
+        name=name, st=st, en=en, category=None,
+        is_threat=False, is_private=False, epoch_label="1",
+        st_lo=st_lo, en_lo=en_lo)
+
+
+def _v6_axis_bruteforce(sources):
+    """独立参照:轴点 = 全部起点 ∪(终点+1 不回绕者),Python 整数去重计数。"""
+    pts = set()
+    mask = (1 << 64) - 1
+    for s in sources:
+        for sh, sl, eh, el in zip(s.st.tolist(), s.st_lo.tolist(),
+                                  s.en.tolist(), s.en_lo.tolist()):
+            pts.add((sh << 64) | sl)
+            e1h, e1l = eh, el + 1
+            if e1l > mask:
+                e1h, e1l = eh + 1, 0
+            if e1h > mask:  # F1 回绕:轴尾闭区间,不造合成轴尾点
+                continue
+            pts.add((e1h << 64) | e1l)
+    return len(pts)
+
+
+def test_v6_count_axis_points_dedup_wrap_and_jitter_keeps_hi():
+    mask = (1 << 64) - 1
+    a = _src_v6("a", [
+        (0x20, 0, 0x20, 100),            # 与 b 首条同起点 → 去重
+        (0x20, 200, mask, mask),         # F1 回绕终点
+    ])
+    b = _src_v6("b", [
+        (0x20, 0, 0x21, 5),
+        (0x3f, mask - 10, mask, 9),      # 终点 +1 进位不回绕(hi+1)
+    ])
+    sources = [a, b]
+    assert proto_merged.count_axis_points(sources, 128) == \
+        _v6_axis_bruteforce(sources)
+    # jitter:hi 全保持,lo 只平移不进位,条数精确(replicate 按 n_sources 分
+    # 配副本:2 源 × 每源 2 份 = 4 条,name = <源>__c<份>)
+    rep = list(proto_merged.replicate(sources, 4, "jitter", 2221, 2))
+    assert len(rep) == 4
+    assert [r.name for r in rep] == ["a__c00", "a__c01", "b__c00", "b__c01"]
+    for base in sources:
+        for jit in (r for r in rep if r.name.startswith(base.name + "__")):
+            assert np.array_equal(jit.st, base.st)          # hi 不动
+            assert np.all(jit.st_lo <= base.st_lo)          # 只向左平移
+            assert np.all(jit.en_lo >= base.en_lo)          # 终点向右平移
+    axis = proto_merged.count_axis_points(rep, 128)
+    assert axis == _v6_axis_bruteforce(rep)
+    assert axis >= proto_merged.count_axis_points(sources, 128)
+
+
+def test_v6_buckets_roundtrip_and_34byte_records(tmp_path):
+    mask = (1 << 64) - 1
+    b = 1 << 56  # 桶基址:bucket = hi >> 56,hi = 桶号<<56 + 桶内偏移
+    sources = [
+        _src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7),   # 单桶
+                      (b * 0x2f + 0xffff0000, 0, b * 0x31 + 5, 0)]),  # 跨 3 桶
+        _src_v6("b", [(mask, mask, mask, mask),         # 末桶 + F1 回绕终点
+                      (b * 0x20, 0, b * 0x20 + 0xff, 0)]),
+    ]
+    stats = proto_merged.write_buckets(sources, tmp_path, family="v6")
+    assert stats.records == 4
+    assert stats.split_records == 1 + 3 + 1 + 1
+    assert stats.bytes_ == stats.split_records * 34
+    bdir = tmp_path / "buckets"
+    # 桶号 = hi >> 56,b 名十进制(与 v4 的 b%04d.u32 同格式);0x20 即 32、0x2f 即 47
+    files = sorted(p.name for p in bdir.glob("b*.v6"))
+    assert files == ["b0032.v6", "b0047.v6", "b0048.v6", "b0049.v6",
+                     "b0255.v6"]
+    # 逐桶回读:每条 34 B、桶号一致、起终裁边符合预期行集合
+    expect = {
+        32: {(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7, 0),
+             (b * 0x20, 0, b * 0x20 + 0xff, 0, 1)},
+        47: {(b * 0x2f + 0xffff0000, 0, b * 0x30 - 1, mask, 0)},  # 裁剪到桶尾
+        48: {(b * 0x30, 0, b * 0x31 - 1, mask, 0)},  # 裁剪到桶尾
+        49: {(b * 0x31, 0, b * 0x31 + 5, 0, 0)},
+        255: {(mask, mask, mask, mask, 1)},
+    }
+    for fn in files:
+        bk = int(fn[1:5])                     # 桶名十进制
+        rec = np.fromfile(bdir / fn, dtype=proto_merged._DT_REC_V6)
+        assert rec.itemsize == 34
+        assert ((rec["sh"] >> np.uint64(56)) == bk).all()
+        assert ((rec["eh"] >> np.uint64(56)) == bk).all()
+        got = set(map(tuple, rec.tolist()))
+        assert got == expect[bk]
+
+
+def test_v6_build_wrapped_tail_sparse_sentinel_and_nseg(tmp_path):
+    mask = (1 << 64) - 1
+    sources = [
+        _src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                      (0x2f, 0xffff0000, mask, mask)]),   # F1 回绕终点
+        _src_v6("b", [(0x20, 0, 0x21, 5)]),
+    ]
+    bstat = proto_merged.write_buckets(sources, tmp_path, family="v6")
+    bstat2, n_items = proto_merged.build_table_v6(
+        tmp_path, tmp_path / "tbl", [], n_buckets_bits=8)
+    out = tmp_path / "tbl"
+    meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))
+    assert meta["family"] == "v6"
+    assert meta["axis_format"] == "hi-lo-u64"
+    assert meta["sparse_entry_bytes"] == 24
+    assert meta["bucket_record"] == "<QQQQH"
+    # nseg = 段轴点数(独立参照同口径):真实轴点之外,跨桶记录被桶裁剪出的
+    # 尾桶/中间桶伪起点(桶基址)也算轴点——与 v4 build_table 同语义
+    # (实测:v4 一条跨 33 桶记录产出 34 个轴点,T12 v4 equiv 与生产 diff=0)
+    mask = (1 << 64) - 1
+    pts = set()
+    for s in sources:
+        for sh, sl, eh, el in zip(s.st.tolist(), s.st_lo.tolist(),
+                                  s.en.tolist(), s.en_lo.tolist()):
+            pts.add((sh, sl))
+            if (eh, el) != (mask, mask):            # en+1 非 F1 回绕者进轴
+                lo1 = el + 1
+                pts.add((eh + (lo1 > mask), lo1 & mask))
+            if not (sh == mask and sl == mask):     # 后续桶的裁剪伪起点
+                for bb in range((sh >> 56) + 1, (eh >> 56) + 1):
+                    pts.add((bb << 56, 0))
+    nseg = len(pts)
+    assert bstat2.nseg == nseg
+    hi = np.fromfile(out / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(out / "starts.lo.u64", dtype="<u8")
+    assert len(hi) == len(lo) == nseg
+    assert list(zip(hi.tolist(), lo.tolist())) == \
+        sorted(zip(hi.tolist(), lo.tolist()))            # 段轴升序
+    # F1:轴上没有 2^128−1 的合成轴尾点
+    assert not ((hi == mask) & (lo == mask)).any()
+    # sparse.idx:24 B 一项,末项哨兵 (0, 0, nseg, 0)
+    sparse = np.fromfile(out / "sparse.idx", dtype=proto_merged._DT_SPARSE_V6)
+    pages = (nseg - 1) // 1024 + 1
+    assert n_items == pages + 1
+    assert (out / "sparse.idx").stat().st_size == 24 * (pages + 1)
+    assert tuple(sparse[-1].tolist()) == (0, 0, nseg, 0)
+    assert (out / "starts.u32").exists() is False        # v6 不写 v4 文件名
+
+
+# ── T13b:v6 读侧(MergedTableV6 + query / verify / equiv / bench)──────
+
+def _build_v6_table(tmp_path, sources, dense=()):
+    """写侧两遍跑完,返回表目录路径。"""
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(
+        tmp_path, tmp_path / "tbl", list(dense) or
+        [s.name for s in sources], n_buckets_bits=8)
+    return tmp_path / "tbl"
+
+
+def test_v6_read_side_locate_members_match_bruteforce(tmp_path):
+    # OCR 2292 第一轮评论 1(f0ae5cde 修)的读侧端到端:locates/members 对 Python 区间覆盖独立参照;
+    # 含 F1 回绕尾段、hi 相同 lo 不同的相邻段、首段之前的地址
+    b = 1 << 56
+    mask = (1 << 64) - 1
+    sources = [
+        _src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+        _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)]),
+        _src_v6("c", [(b * 0x30, 0, mask, mask)]),  # F1 回绕涂轴尾
+        # 同 hi 不同 lo 的相邻段(d 起点 lo=0x2000,夹在 a 起点与
+        # a 终点之间,页内二分必须比字典序 (hi, lo),只比 hi 会错到
+        # d 的终点段)
+        _src_v6("d", [(b * 0x20, 0x2000, b * 0x20, 0x3000)]),
+    ]
+    out = _build_v6_table(tmp_path, sources)
+    mt = proto_merged.MergedTableV6(out)
+    try:
+        recs = {0: [((b * 0x20) << 64, ((b * 0x20 + 0x4000) << 64) + 1)],
+                1: [(((b * 0x20 + 0x100) << 64),
+                     ((b * 0x21 + 0x200) << 64) + 8)],
+                2: [((b * 0x30) << 64, 1 << 128)],
+                3: [(((b * 0x20) << 64) + 0x2000,
+                     ((b * 0x20) << 64) + 0x3001)]}
+        def brute(addr):
+            return sorted(src.name for i, src in enumerate(sources)
+                          if any(lo <= addr < hi for lo, hi in recs[i]))
+        axis = list(zip(mt._starts_hi.tolist(), mt._starts_lo.tolist()))
+        pts: set[int] = set()
+        for k, (h, l) in enumerate(axis):
+            pts.add((h << 64) | l)
+            nxt = ((axis[k + 1][0] << 64) | axis[k + 1][1]
+                   if k + 1 < len(axis) else 1 << 128)
+            pts.add(((h << 64) | l + (nxt - ((h << 64) | l)) // 2))
+        rng = random.Random(2288)
+        for _ in range(2000):
+            pts.add(rng.randrange(1, 1 << 128))
+        pts.add(0)  # 首段之前
+        pts.add((1 << 128) - 1)  # F1 轴尾
+        diff = 0
+        for p in sorted(pts):
+            got = mt.member_names(p)
+            if got != brute(p):
+                diff += 1
+                if diff <= 5:
+                    print(f"addr={hex(p)} got={got}", file=sys.stderr)
+        assert diff == 0, f"member mismatch {diff}/{len(pts)}"
+        assert mt.locate(0) is None  # 首段 (b*0x20<<64) 之前
+        assert mt.axis_pages_read > 0
+    finally:
+        mt.close()
+
+
+def test_v6_verify_ok_and_red_on_corruption(tmp_path):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    rc = proto_merged.main(["build", "--buckets", str(tmp_path),
+                            "--out", str(tmp_path / "tbl"),
+                            "--family", "v6"])
+    assert rc == 0
+    rc = proto_merged.main(["verify", "--table", str(tmp_path / "tbl"),
+                            "--buckets", str(tmp_path), "--family", "v6",
+                            "--sample", "500"])
+    assert rc == 0
+    # 变异:翻一个成员字节 → 摘要失配退 1
+    mpath = tmp_path / "tbl" / "members.u16"
+    data = bytearray(mpath.read_bytes())
+    data[0] ^= 0xFF
+    mpath.write_bytes(bytes(data))
+    rc = proto_merged.main(["verify", "--table", str(tmp_path / "tbl"),
+                            "--buckets", str(tmp_path), "--family", "v6",
+                            "--sample", "500"])
+    assert rc == 1
+
+
+def test_v6_equiv_against_production_view(tmp_path, monkeypatch):
+    # equiv v6 管道:抽样(随机 128 位 / 桶记录中点 / 每源首条)对拍;
+    # 生产段表用替身实现(真库要 LMDB 纪元,由 #2288 读数 PR 用真表对拍)
+    from ipdb import _segtable
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+
+    class FakeView:
+        names = ["a", "b"]
+
+        def members(self, addr):
+            rngs = (((b * 0x20) << 64, ((b * 0x20 + 0x4000) << 64) + 1),
+                    (((b * 0x20 + 0x100) << 64,
+                      ((b * 0x21 + 0x200) << 64) + 8)))
+            got = {n for i, n in enumerate(("a", "b"))
+                   if any(lo <= addr < hi for lo, hi in (rngs[i],))}
+            return sorted(got)
+
+    monkeypatch.setattr(_segtable, "load",
+                        lambda family, root=None: FakeView())
+    rc = proto_merged.main(["equiv", "--table", str(out),
+                            "--buckets", str(tmp_path / "bkt"),
+                            "--data", str(tmp_path), "--family", "v6",
+                            "--n-random", "500", "--seed", "2288"])
+    assert rc == 0
+
+
+def test_v6_bench_smoke(tmp_path, capsys):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)]),
+               _src_v6("b", [(b * 0x20 + 0x100, 0, b * 0x21 + 0x200, 7)])]
+    proto_merged.write_buckets(sources, tmp_path / "bkt", family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+    rc = proto_merged.main(["bench", "--table", str(out), "--family", "v6",
+                            "--n", "60", "--rounds", "2", "--seed", "2288",
+                            "--json", str(tmp_path / "bench.json")])
+    assert rc == 0
+    j = json.loads((tmp_path / "bench.json").read_text())
+    assert set(j["cells"]) == {"miss", "few", "many"}
+    assert j["cells"]["miss"]["n"] + j["cells"]["few"]["n"] \
+        + j["cells"]["many"]["n"] == 60
+
+
+def test_v6_query_cli_prints_ipv6(tmp_path, capsys):
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20, 0, b * 0x20 + 0x4000, 0)])]
+    proto_merged.write_buckets(sources, tmp_path / "bkt", family="v6")
+    out = _build_v6_table(tmp_path / "bkt", sources)
+    ip = ipaddress.IPv6Address((b * 0x20 + 0x200) << 64)
+    rc = proto_merged.main(["query", "--table", str(out), "--family", "v6",
+                            "--addr", str(ip), "--count-pages"])
+    assert rc == 0
+    out_line = capsys.readouterr().out
+    assert "members=1 names=a" in out_line and "axis_pages_read=" in out_line
+
+
 def test_bench_fadvise_evicts_data_files_but_not_bloom(tmp_path, monkeypatch):
     """首次触盘逐出六个数据文件、一次也不碰 sbloom.bin(布隆必驻;
     review-2289-r1 P1-1/OCR-2289-1:逐出名单曾错含布隆)。探针包住
@@ -1370,3 +1663,201 @@ def test_bench_fadvise_evicts_data_files_but_not_bloom(tmp_path, monkeypatch):
     assert sorted(evicted) == sorted(
         ["starts.u32", "sparse.idx", "enrich.u8", "members.u16",
          "tseg.u32", "toff.u32"]), evicted
+
+
+def test_v6_segidx_returns_in_input_order(tmp_path):
+    # OCR 2292 第一轮评论 1(f0ae5cde 修):_v6_segidx 必须按入参顺序返回(与 np.searchsorted 契约一致);
+    # 查询点乱序时若不散回原下标,结果按位错配
+    mask = (1 << 64) - 1
+    bs_h = np.array([0, 10, 20, mask], dtype=np.uint64)
+    bs_l = np.array([0, 0, 0, mask], dtype=np.uint64)
+    q_h = np.array([15, 5, 25], dtype=np.uint64)      # 乱序
+    q_l = np.array([7, 3, 9], dtype=np.uint64)
+    got = proto_merged._v6_segidx(bs_h, bs_l, q_h, q_l)
+    want = np.array([2, 1, 3], dtype=np.int64)
+    assert got.tolist() == want.tolist()
+    # 同键时 start 稳定排在 query 前(side='right')
+    got2 = proto_merged._v6_segidx(bs_h, bs_l,
+                                   np.array([10, 0], dtype=np.uint64),
+                                   np.array([0, 0], dtype=np.uint64))
+    assert got2.tolist() == [2, 1]
+
+
+def test_v6_build_enrich_bitmap_survives_reversed_en_order(tmp_path):
+    # OCR 2292 第一轮评论 1(f0ae5cde 修)端到端:两源起点序与终点序相反(b 先开、a 先收),
+    # _v6_segidx 不散回原下标时两条记录的 hi 互换 → 位图错
+    mask = (1 << 64) - 1
+    b = 1 << 56
+    sources = [
+        _src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7)]),
+        _src_v6("b", [(b * 0x20, 0, b * 0x21 + 5, 0)]),
+    ]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(tmp_path, tmp_path / "tbl",
+                                           ["a", "b"], n_buckets_bits=8)
+    out = tmp_path / "tbl"
+    hi = np.fromfile(out / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(out / "starts.lo.u64", dtype="<u8")
+    bm = np.fromfile(out / "enrich.u8", dtype=np.uint8).reshape(-1, 1)
+    # 独立参照:轴点 = 全部起点 ∪ 非回绕终点+1,段内覆盖恒定 → 取段起点
+    # (h, l) 本身点查即可(128 位整数比较)
+    axis = sorted(set((h, l) for h, l in zip(hi.tolist(), lo.tolist())))
+    recs = {0: [(b * 0x20 + 0x100, 0, b * 0x20 + 0x9000, 7)],
+            1: [(b * 0x20, 0, b * 0x21 + 5, 0)]}
+    r128 = {si: [((sh << 64) | sl, ((eh << 64) | el) + 1)
+                 for sh, sl, eh, el in rr] for si, rr in recs.items()}
+
+    for k in range(len(axis)):
+        h, l = axis[k]
+        p = (h << 64) | l
+        want = {si for si, rr in r128.items()
+                if any(a <= p < z for a, z in rr)}
+        gotbits = {d for d in (0, 1) if bm[k, 0] & (1 << d)}
+        assert gotbits == want, (k, hex(h), hex(l), gotbits, want)
+
+
+def test_v6_build_prepends_pending_when_next_bucket_starts_past_it(tmp_path):
+    # OCR 2292 第一轮评论 3(f0ae5cde 修):桶尾真终点挂起后,下一桶最小 hi 恰为 pending 但最小 lo
+    # 来自另一条记录(min 拼对误判)→ 真轴点被丢;逐行比对要接住
+    mask = (1 << 64) - 1
+    b = 1 << 56
+    sources = [_src_v6("a", [(b * 0x20 + 0x100, 0, b * 0x21 - 1, mask),
+                             (b * 0x21, 5, b * 0x21 + 0x10, 0),
+                             (b * 0x21 + 8, 0, b * 0x21 + 0x20, 0)])]
+    proto_merged.write_buckets(sources, tmp_path, family="v6")
+    stats, _ = proto_merged.build_table_v6(tmp_path, tmp_path / "tbl",
+                                           [], n_buckets_bits=8)
+    hi = np.fromfile(tmp_path / "tbl" / "starts.hi.u64", dtype="<u8")
+    lo = np.fromfile(tmp_path / "tbl" / "starts.lo.u64", dtype="<u8")
+    pts = set(zip(hi.tolist(), lo.tolist()))
+    # 桶尾真终点 (b*0x21, 0) 必须在轴上(记录 1 以 (b*0x21, 5) 开头,
+    # min-lo 拼对 (b*0x21, 0) 与 pending 形似,靠它跳过 prepend 就丢点)
+    assert (b * 0x21, 0) in pts
+    # T13 评审 r1 P1-1(OCR 2292 第二轮评论 1,已复现):prepend 拼接若把
+    # u64 轴降成 float64,0x…0101 类非 float64 精确值被舍到 2^9/2^10 粒度;
+    # 逐点比对 Python 整数参照,精度降级当场红
+    expect = sorted({(b * 0x20 + 0x100, 0),      # r0 起点
+                     (b * 0x21, 0),              # pending 挂回
+                     (b * 0x21, 5),              # r1 起点
+                     (b * 0x21 + 8, 0),          # r2 起点
+                     (b * 0x21 + 0x10, 1),       # r1 终点 +1
+                     (b * 0x21 + 0x20, 1)})      # r2 终点 +1
+    assert pts == set(expect)
+    # 轴上的点查得到:起点 (b*0x21+8, 0) 与 en1 点 (b*0x21+0x10, 1) 都落
+    # 在某条记录覆盖内(member 非 None;轴点丢了会查成 None/错段)
+    mt = proto_merged.MergedTableV6(tmp_path / "tbl")
+    try:
+        assert mt.member_names(((b * 0x21 + 8) << 64)) == ["a"]
+        assert mt.member_names((((b * 0x21 + 0x10) << 64) + 1)) == ["a"]
+    finally:
+        mt.close()
+
+
+def test_cli_synth_v6_selfcheck_uses_width_128(tmp_path, monkeypatch):
+    # OCR 2292 第一轮评论 2(f0ae5cde 修):synth --family v6 的两处 count_axis_points 必须传 128,
+    # 缺省 32 会把 hi 当 u32 位图越界(真实数据)或漏 lo(小值)→ 自检退 1
+    mask = (1 << 64) - 1
+    v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                             (0x2f, 0xffff0000, mask, mask)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "3", "--mode", "copy"])
+    assert rc == 0
+
+
+def test_cli_build_rejects_family_bucket_dir_mismatch(tmp_path):
+    # OCR 2292 第一轮评论 5(f0ae5cde 修):对 v4 桶目录跑 build --family v6 会 glob 零个桶文件、
+    # 静默写出 nseg=0 的表;发现另一族后缀的桶文件必须退 2
+    bdir = tmp_path / "b"
+    (bdir / "buckets").mkdir(parents=True)
+    (bdir / "names.json").write_text(json.dumps(
+        [{"name": "a", "base": "a", "epoch_label": "1"}]), encoding="utf-8")
+    (bdir / "buckets" / "b0000.u32").write_bytes(b"\x00" * 12)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(tmp_path / "out"),
+        "--family", "v6", "--bucket-bits", "8"])
+    assert rc == 2
+
+
+def test_cli_v6_rejects_buckets_1_exit_2(tmp_path, capsys):
+    # T13 评审 r1 P2-1(OCR 2292 第一轮评论 2):bits=0 → shift_hi = 64,
+    # u64 越界移位在 numpy 里无定义;v6 必须在解析层退 2,不进写盘
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "out"),
+            "--family", "v6", "--buckets", "1"])
+    assert ei.value.code == 2
+    assert "bits=0" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main([
+            "build", "--buckets", str(tmp_path), "--out", str(tmp_path / "o2"),
+            "--family", "v6", "--bucket-bits", "0"])
+    assert ei.value.code == 2
+    # CLI 之外,直调方也要被护住(写侧两处各有 raise ValueError)
+    with pytest.raises(ValueError, match="n_buckets_bits >= 1"):
+        proto_merged.write_buckets(
+            [_src_v6("a", [(1, 0, 1, 5)])], tmp_path / "wb",
+            n_buckets_bits=0, family="v6")
+    with pytest.raises(ValueError, match="n_buckets_bits >= 1"):
+        proto_merged.build_table_v6(
+            tmp_path, tmp_path / "tbl", [], n_buckets_bits=0)
+
+
+def test_v6_synth_selfcheck_not_a_tautology(tmp_path, monkeypatch):
+    # T13 评审 r1 P2-2:count_axis_points(128) 与 _merge_axis_base 的生产
+    # 去重必须不同源,否则自检同义反复。变异生产 _merge_v6_starts 丢终点
+    # 事件:base 轴错、count 轴仍对 → synth 自检必须退 1(若两者同源,
+    # 变异后两边一起错,rc=0 = 本测试红)
+    import ipdb
+    orig = ipdb._segtable._merge_v6_starts
+
+    def broken(st_pts, en_pts, np_mod):
+        return orig(st_pts, en_pts[:len(st_pts) // 2], np_mod)
+
+    monkeypatch.setattr(ipdb._segtable, "_merge_v6_starts", broken)
+    mask = (1 << 64) - 1
+    v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
+                             (0x2f, 0xffff0000, mask, mask)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "3", "--mode", "copy"])
+    assert rc == 1
+
+
+def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
+    # T13 评审 r1 P3-6:地址 0 是某条记录起点(此前夹具没有 (0, 0) 起点,
+    # 首段之前/首段自身的定位边界没被钉住)
+    sources = [_src_v6("a", [(0, 0, 0, 5)]),
+               _src_v6("b", [(0, 10, 0x20, 0)])]
+    out = _build_v6_table(tmp_path, sources)
+    mt = proto_merged.MergedTableV6(out)
+    try:
+        assert mt.member_names(0) == ["a"]          # 起点 0 本身
+        assert mt.member_names(5) == ["a"]          # 终点含端(半开区间内)
+        assert mt.member_names(6) == []             # 段间隙
+        assert mt.member_names(10) == ["b"]
+        assert mt.locate(0) is not None             # 首段之前不存在了
+    finally:
+        mt.close()
+
+
+def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
+    # OCR-2292-1(第二轮,已复现):synth --family v6 --mode copy --coverage <1
+    # 的 count_axis_points 漏传 width=128,hi 走 u32 位图法,hi ≥ 2^35 级
+    # 直接 IndexError、小数据静默丢 lo → 退 1 而不是崩
+    big = 1 << 40
+    v6_base = [_src_v6("a", [(big, 0x100, big, 0x9000),
+                             (big + 0x10, 0, big + 0x20, 5)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v6": v6_base)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--family", "v6",
+        "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
+    assert rc == 0
