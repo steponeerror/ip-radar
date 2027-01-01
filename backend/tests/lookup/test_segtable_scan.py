@@ -47,6 +47,10 @@ def _reset_state():
         st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
+    st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
+    st._fullskip_streak_max.clear()
+    st._fullskip_info_done.clear()
+    st._fullskip_probe_inflight.clear()
 
 
 def _build_table(root, insts):
@@ -423,3 +427,19 @@ def test_byte_identical_units_and_stats(scan_seg_env, monkeypatch):
     ips = {u["ip"]: u for u in snap["units"]}
     assert "1.0.0.0/16" in ips               # cidr 单元仍在(covering 不动)
     assert ips["1.0.0.0/16"]["is_cidr"] is True
+
+
+def test_scan_view_degraded_family_returns_none(scan_seg_env):
+    """OCR-2336-1 六跑:降级族 scan_view 返 None(与 query_skip_names
+    同款降级门)——探针命中是第一个「视图仍在缓存、members() 又不抛错」
+    的降级原因,没有这门扫描会按空成员集静默变少;返 None →
+    _seg_skippable 空 → 全问(宁多问)。"""
+    _, insts = scan_seg_env
+    st._views.clear()
+    assert st.scan_view("v4") is not None        # 正常态有视图
+    st._note_degrade("v4", ValueError("probe hit"))
+    try:
+        assert st.scan_view("v4") is None        # 降级门
+    finally:
+        st._degraded.discard("v4")
+    assert st.scan_view("v4") is not None        # 门复位后恢复

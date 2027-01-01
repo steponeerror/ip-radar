@@ -185,6 +185,7 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
              miss_keys: int = 0, only: str = "all") -> int:
     registry = _load_registry(data)
     rng = random.Random(seed)
+    seg_start = _segtable_readings()   # #2337 r2:降级计数起点
 
     # 取数顺序缺省不变(#2230):v4 → v6 → 命中 IP → 键;--only keys
     # 时三类 IP 都是 0,--only ip 时完全不调 sample_key_type;未收录键
@@ -267,6 +268,12 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
         lines.append(_canonical({"type": rec["type"], "key": rec["key"],
                                  "result": result}))
     epochs, epochs_md5 = _epochs_fingerprint(registry)
+    seg_end = _segtable_readings()
+    if seg_end and seg_end["fullskip_streak_max"]:
+        print(f"equiv dump: segtable fullskip streak_max "
+              f"{seg_end['fullskip_streak_max']}(#2337 r2:随机样本里的"
+              f"合法无覆盖地址会累计全跳,探针无命中则行为不变)",
+              file=sys.stderr)
     summary = {"schema": SCHEMA, "kind": "equiv-dump-summary",
                "n": len(records), "sha256": _sha256_of_lines(lines),
                "per_type": per_type, "seed": seed,
@@ -275,12 +282,52 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
                "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
                "keys_n": keys_n if only != "ip" else 0,
                "miss_keys": 3 * (miss_keys // 3) if only != "ip" else 0,
-               "only": only}
+               "only": only,
+               "segtable": {"start": seg_start, "end": seg_end}}
     out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
     print(f"equiv dump: {len(records)} 样本 → {out}")
     print(f"per_type: {per_type}")
     print(f"sha256: {summary['sha256']}")
     return 0
+
+
+def _segtable_readings() -> "dict | None":
+    """段表读数(#2337 r2):enabled(开关状态自描述,OCR-2336-1
+    二跑——status() 在开关关/无表时不抛错,不带它则与「读到、零触发」
+    在产物里无法区分)+ epochs(两族 ptr 纪元,无表为 None——OCR-2336-2
+    五跑:enabled=True 但 ptr 缺时 enabled 分支兑不住,由 compare 侧
+    验 epochs)+ fullskip_streak_max(本进程最大连续全跳)
+    + degrade_count(降级计数),计数各只留非零族;读不到(读数异常)
+    记 None——不与「读到、零触发」在产物里混淆(OCR-2336-3 一跑),
+    stderr 一句留证据,等价门不因读数读不到而挂。"""
+    try:
+        from ipdb import _segtable
+        s = _segtable.status()
+        return {"enabled": bool(s["enabled"]),
+                "epochs": dict(s["epochs"]),
+                "fullskip_streak_max":
+                {f: n for f, n in s["fullskip_streak_max"].items() if n},
+                "degrade_count":
+                {f: n for f, n in s["degrade_count"].items() if n}}
+    except Exception as e:
+        print(f"equiv dump: segtable 读数失败({e!r}),摘要记 None",
+              file=sys.stderr)
+        return None
+
+
+def _segtable_degraded(seg) -> bool:
+    """某臂摘要里 degrade_count 终值 > 起值 = 本次样本走过降级(段表被
+    bypass,跳过门未被验到);seg 缺失或起止任一读数失败(None)→
+    False:无法判定,交由 compare 侧警告(OCR-2336-3,警告不退)。"""
+    if not seg:
+        return False
+    s, e = seg.get("start"), seg.get("end")
+    if s is None or e is None:
+        return False   # 起止任一读数失败:无法判定,不退(OCR-2336-1)
+    start = s.get("degrade_count") or {}
+    end = e.get("degrade_count") or {}
+    return any(end.get(f, 0) > start.get(f, 0)
+               for f in set(start) | set(end))
 
 
 def cmd_compare(a_path: Path, b_path: Path) -> int:
@@ -314,6 +361,38 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             and b_sum.get("pythonhashseed") is None):
         print("警告:两份 dump 都没设 PYTHONHASHSEED,键序可能不确定;"
               "重跑时统一 export PYTHONHASHSEED=0", file=sys.stderr)
+    # 段表读数(#2337 r2):任一臂 degrade_count 终值 > 起值 = 本次样本
+    # 里走过降级(段表被 bypass)→ 等价没被纯跳过门验到 → 先打两臂 sha
+    # 再退 1(P2);读数缺失(None)= 读数失败,警告不退(OCR-2336-3);
+    # 老格式快照无 segtable 字段,照旧跳过检查。
+    a_seg = a_sum.get("segtable")
+    b_seg = b_sum.get("segtable")
+    if a_seg is not None or b_seg is not None:
+        for tag, seg in (("a", a_seg), ("b", b_seg)):
+            if seg is None:
+                print(f"警告:{tag} 臂是老格式快照(无 segtable 字段),"
+                      "该臂不做段表降级检查", file=sys.stderr)
+            elif seg.get("start") is None or seg.get("end") is None:
+                print(f"警告:{tag} 臂段表读数缺失(None,读数失败),"
+                      "降级检查可能未生效", file=sys.stderr)
+            elif seg.get("start", {}).get("enabled") is False:
+                # OCR-2336-1 二跑:开关关/无表的臂,跳过门根本没被验到,
+                # 不许被当成「验过且零降级」;只警告不退(等价门口径同上)
+                print(f"警告:{tag} 臂段表开关关或无表(enabled=False),"
+                      "跳过门未被验到", file=sys.stderr)
+            elif not any((seg.get("start", {}).get("epochs") or {}).values()):
+                # OCR-2336-2 五跑:enabled 兑不住「开关开但 ptr 缺」——
+                # get_view 对无表返 None 且不走 _note_degrade,该臂
+                # enabled=True、degrade 全零,静默绿;epochs 全 None
+                # = 表不存在,跳过门同样没被验到
+                print(f"警告:{tag} 臂段表无表(ptr 缺,epochs 全 None),"
+                      "跳过门未被验到", file=sys.stderr)
+        if _segtable_degraded(a_seg) or _segtable_degraded(b_seg):
+            print(f"a sha256={a_sum.get('sha256')}  "
+                  f"b sha256={b_sum.get('sha256')}", file=sys.stderr)
+            print("segtable degrade_count 终值 > 起值:本次样本走过降级,"
+                  "段表跳过门未被验到 → 退 1(#2337)", file=sys.stderr)
+            return 1
     # (type, key) 序列检查先于长度检查:序列不同 = 样本集合不同,
     # 按型计数与长度报告都失去意义 → 退 2(P1-1)。两侧长度可不同,
     # 共同前缀一致时继续走到按型计数,尾部未配对记录单独报。
