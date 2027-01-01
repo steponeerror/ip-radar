@@ -659,6 +659,24 @@ def _check_toff_u32(n_members: int) -> None:
             f" (4294967295)")
 
 
+def _write_face3_and_fsync(out: Path, nseg: int, fsync_names: tuple[str, ...]) -> dict:
+    """v4 / v6 共用的 face 格式 3 写入 + 逐件 fsync(review-T38-r1 P3-F
+    抽取;成员三件布局同族无关,fsync 名单取各登记处)。fsync 落在
+    meta.json 之前(「数据 fsync → meta → ptr」断电口径)。"""
+    import numpy as _np
+
+    from ipdb import _memberface
+    face = _memberface.write_member_face(
+        _np.fromfile(out / "tseg.u32", dtype="<u4"),
+        _np.fromfile(out / "toff.u32", dtype="<u4"),
+        _np.fromfile(out / "members.u16", dtype="<u2"),
+        nseg, out)
+    for n in fsync_names:
+        with open(out / n, "rb") as f:
+            os.fsync(f.fileno())
+    return face
+
+
 def _build_format2(family: str, target: Path, specs: list[SourceSpec],
                    tmp_dir: Path,
                    n_buckets_bits: int = BUCKET_BITS_DEFAULT,
@@ -890,17 +908,7 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     # 落在 meta.json 之前(「数据 fsync → meta → ptr」断电口径)。
     face: dict = {}
     if face_format == 3:
-        import numpy as _np
-
-        from ipdb import _memberface
-        face = _memberface.write_member_face(
-            _np.fromfile(out / "tseg.u32", dtype="<u4"),
-            _np.fromfile(out / "toff.u32", dtype="<u4"),
-            _np.fromfile(out / "members.u16", dtype="<u2"),
-            nseg, out)
-        for n in _FORMAT3_FILES:
-            with open(out / n, "rb") as f:
-                os.fsync(f.fileno())
+        face = _write_face3_and_fsync(out, nseg, _FORMAT3_FILES)
     dense_set = set(dense_idx)
     meta = {
         "format": face_format,
@@ -1197,17 +1205,7 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
     # 法见 _build_format2 内同段注释;fsync 名单用登记处 _FORMAT3_FILES_V6)
     face: dict = {}
     if face_format == 3:
-        import numpy as _np
-
-        from ipdb import _memberface
-        face = _memberface.write_member_face(
-            _np.fromfile(out / "tseg.u32", dtype="<u4"),
-            _np.fromfile(out / "toff.u32", dtype="<u4"),
-            _np.fromfile(out / "members.u16", dtype="<u2"),
-            nseg, out)
-        for n in _FORMAT3_FILES_V6:
-            with open(out / n, "rb") as f:
-                os.fsync(f.fileno())
+        face = _write_face3_and_fsync(out, nseg, _FORMAT3_FILES_V6)
     dense_set = set(dense_idx)
     meta = {
         "format": face_format,

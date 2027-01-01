@@ -9,7 +9,20 @@
 - ``blk.off``:u32 × (页数 + 1),每页块起点,末项 = 文件长度。
 
 页号口径 = ``segno >> 10``,与 _segtable.py 的 ``_SPARSE_EVERY_DEFAULT = 1024`` 轴页一致。
-本模块只被测试与开发子命令调用,生产读侧(T38 接线前)不经过这里。
+写侧页宽写死 PAGE_SEGS 不收参数,读侧 _init_format3 核 meta.sparse_every == 1024。
+
+生产现状(review-T38-r1 P2-D):生产读侧 ``_member_ids_at3``(_segtable.py,格式 3)
+调本模块 ``_decode_row`` 解行字典;建表写侧(v4/v6 ``face_format=3``)经
+``_segtable._write_face3_and_fsync`` 调 ``write_member_face``;transcode / verify
+仍是转码与自检入口(开发子命令,见 ``__main__``)。
+
+内存预算(实测 base67 7,609,473 段 / 13,798,987 成员,dev/2221-T38-bench/
+bench_write_face.py → bench_face_write.json,每相独立子进程取 VmHWM):
+- 输入三件 ≈ 312 MB(基线);指纹相 ≈ +89 MB(输出 16 B/段 + 单块成员临时);
+- 分组相 ≈ +692 MB(np.unique 结构化键 + inverse/rep 全表一次,峰值大头——
+  分块流式后仍随全表线性涨的是这一项);
+- face 写 ≈ +120 MB(位图 reduceat + 行字典编码缓冲;rows.bin 实测 202,473 B)。
+全程峰值 ≈ 1.21 GB(写入器 + verify 合计的旧读数 1,469,124 KB,T37 门 2)。
 """
 from __future__ import annotations
 
@@ -172,13 +185,11 @@ def write_member_face(
 
     tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数。
 
-    峰值内存(T38 分块流式改后,review-T37-r1 P2-B;旧实现 ≈ 100 B/成
-    员、2 亿成员 20 GB 级,不可用于建表接线):输入三件(members 2 B/成
-    员 + tseg/toff 8 B/段)+ 指纹与分组 16 B/段 + 单块成员临时
-    (≤ _CHUNK_SEGS × 均宽 × ≈ 24 B)+ 行字典编码缓冲(rows.bin 大小
-    量级)。写侧页宽写死 PAGE_SEGS=1024 不收参数;接线方(建表 / 转码)
-    核对轴页宽与它一致,_segtable 读侧已核(meta.sparse_every != 1024
-    拒载)。
+    峰值内存:分项实测读数见模块 docstring(base67 全程 ≈ 1.21 GB,
+    峰值大头是 _group_rows 的 np.unique,不是本函数的 face 写相);
+    分块流式消的是指纹与单块成员临时,分组全表线性项仍在。写侧页宽
+    写死 PAGE_SEGS=1024 不收参数;接线方(建表 / 转码)核对轴页宽与
+    它一致,_segtable 读侧已核(meta.sparse_every != 1024 拒载)。
     """
     tseg = np.asarray(tseg, dtype="<u4")
     toff = np.asarray(toff, dtype="<u4")
@@ -334,9 +345,9 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
 def transcode(src_dir: Path, out_dir: Path) -> dict:
     """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。
 
-    内存预算 = 写入器 + verify 两者之和:写入器约 100 B/成员(实测
-    base67 峰值 1,469,124 KB,出处 work-log-2221-T37.md 门 2),verify 合计约
-    50 B/成员(r2 P2-A);当前上限 ≈ 2.5 GB。分块流式是 T38 的票。
+    内存预算:分项实测见模块 docstring(写入器 ≈ 1.21 GB,verify 另计);
+    当前上限 ≈ 2.5 GB(ulimit -v 2500000)。真千源 2 亿成员约 16 GB 量级,
+    超限——分组相随全表线性是剩余大头(T41/后续票再拆)。
     """
     src_dir, out_dir = Path(src_dir), Path(out_dir)
     tseg = np.fromfile(src_dir / "tseg.u32", dtype="<u4")
