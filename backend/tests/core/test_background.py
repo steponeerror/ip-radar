@@ -51,6 +51,21 @@ def test_stop_and_wait_reverse_order_each_wait_called_once():
                      "wait-丙", "wait-乙", "wait-甲"]
 
 
+def test_wait_count_only_counts_entries_with_wait_action():
+    """#2328 三审:总时限按「带等待动作的条数」算,这个过滤要有独立
+    测试钉住(变异:改成数全部条目 `return len(_entries)`,红原文进
+    工作日志)。只有 stop 的条目不计;带 wait 的计 1;同名重登记把
+    wait 顶成 None 后回 0;unregister 之后仍为 0。"""
+    _background.register("只有停", stop=lambda: None, wait=None)
+    assert _background.wait_count() == 0
+    _background.register("带等待", stop=None, wait=lambda b: True)
+    assert _background.wait_count() == 1
+    _background.register("带等待", stop=None, wait=None)  # 同名顶掉旧条
+    assert _background.wait_count() == 0
+    _background.unregister("带等待")
+    assert _background.wait_count() == 0
+
+
 def test_wait_returning_false_goes_into_unfinished():
     """事 2:等待回「没等到」的那条进名单,其余照常。"""
     _background.register("好", stop=None, wait=lambda budget: True)

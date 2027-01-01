@@ -537,36 +537,29 @@ _BACKGROUND_STOP_WAIT_BASE_S = 10.0
 _BACKGROUND_STOP_WAIT_CAP_S = 60.0
 
 
-def _background_stop_wait_s(*, base=None, cap=None, waiters=None):
+def _background_stop_wait_s():
     """#2328:停线程等待预算,按登记表里带等待动作的条数放大。
 
     依据:diag-2244-teardown.md——总时限是整池预算,`stop_all_and_wait`
     按「剩余墙钟 ÷ 还没等的条数」均分(均分规则本身不改,所有者
     2026-12-25 裁决 Q18);测试留下一个 5 秒不可中断的等待动作在飞时,
-    update-manager 的 wait_idle 分到的份额不够,#2244/#2246 同族
+    update-manager 的 _join 分到的份额不够,#2244/#2246 同族
     teardown 红。新口径(主会话裁决 2027-01-02):总时限 = 10 秒 ×
     调用那一刻登记表里带等待动作的条数,封顶 60 秒;与 worker 数、
     核数无关——CI 用 `-n auto`,worker 数恒等于核数,按 worker 数
     放大的公式在 CI 是空操作。每条等待者封顶前至少拿到 10 秒;
-    真卡死由封顶保证仍在有界时间内报错。
-
-    base / cap / waiters 是测试缝(#557 私名 patch 基线只许降):
-    缺省 None = 生产行为(条数现读 `ipdb._background.wait_count()`),
-    守卫单测传小值免等真预算。"""
-    base = _BACKGROUND_STOP_WAIT_BASE_S if base is None else base
-    cap = _BACKGROUND_STOP_WAIT_CAP_S if cap is None else cap
-    if waiters is None:
-        from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
-        waiters = _background.wait_count()
-    return min(cap, base * waiters)
-
-
-def _teardown_stop_background(*, base=None, cap=None):
-    """停全部后台件并按预算等,回(没等完的名单, 实际等待预算)。
-    拆出来是为了守卫单测可以直接喂一个永不停的假线程钉超时路径;
-    base / cap 是测试缝,透传给 _background_stop_wait_s。"""
+    真卡死由封顶保证仍在有界时间内报错。"""
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
-    wait_s = _background_stop_wait_s(base=base, cap=cap)
+    waiters = _background.wait_count()
+    return min(_BACKGROUND_STOP_WAIT_CAP_S,
+               _BACKGROUND_STOP_WAIT_BASE_S * waiters)
+
+
+def _teardown_stop_background():
+    """停全部后台件并按预算等,回(没等完的名单, 实际等待预算)。
+    拆出来是为了守卫单测可以直接喂一个永不停的假线程钉超时路径。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    wait_s = _background_stop_wait_s()
     unfinished = _background.stop_all_and_wait(wait_s)
     return unfinished, wait_s
 
