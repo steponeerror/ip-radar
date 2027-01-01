@@ -13,6 +13,7 @@ ops 根解析 $IP_RADAR_DATA_DIR/ops(回落沿 _paths.data_dir 惯例,#406 单�
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -233,6 +234,10 @@ def test_append_queue_validates_frozen_closed_sets(store, ops_env, kwargs):
     assert not (ops_env / "ops" / "queue.md").exists()
 
 
+# 日期炸弹(#2297):子进程驱动的行筛不能钉死年份——append_queue/append_ledger
+# 无 today 注入时用 date.today(),2027 年起行首不再是 "| 2026-";按行形状筛。
+_DATE_ROW_RE = re.compile(r"^\| \d{4}-\d\d-\d\d \|")
+
 # ── #139 挂账②:queue.md 跨进程竞态双边锁(queue.md.lock) ────────────────
 
 # 子进程驱动:每进程串行 append N 个不同 source(复现 POST /api/ops/ruling 与
@@ -257,7 +262,7 @@ def _spawn_appenders(ops_env, per_proc, tags):
 
 def _queue_rows(ops_env):
     q = (ops_env / "ops" / "queue.md").read_text(encoding="utf-8")
-    return [l for l in q.splitlines() if l.startswith("| 2026-")]
+    return [l for l in q.splitlines() if _DATE_ROW_RE.match(l)]
 
 
 def test_append_queue_concurrent_processes_no_lost_rows(store, ops_env):
@@ -358,7 +363,7 @@ def test_append_ledger_concurrent_no_lost_rows(store, ops_env):
     """
     _spawn_ledger_appenders(ops_env, 40, ("la_", "lb_"))
     text = (ops_env / "ops" / "ledger.md").read_text(encoding="utf-8")
-    rows = [l for l in text.splitlines() if l.startswith("| 2026-")]
+    rows = [l for l in text.splitlines() if _DATE_ROW_RE.match(l)]
     assert len(rows) == 80, f"丢行/重行:期望 80,实际 {len(rows)}"
     assert text.count(LEDGER_HEADER) == 1, "表头重建多次(建头窗未入锁)"
     assert (ops_env / "ops" / "ledger.md.lock").exists(), "锁文件应随首次 append 创建"

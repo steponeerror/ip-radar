@@ -176,10 +176,10 @@ def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsy
     seen = {}
     real = proto_merged.replicate
 
-    def record(base, n_sources, mode, seed, jitter_hosts=None):
+    def record(base, n_sources, mode, seed, jitter_hosts=None, coverage=None):
         seen.update(n_sources=n_sources, mode=mode, seed=seed,
-                    jitter_hosts=jitter_hosts)
-        return real(base, n_sources, mode, seed, jitter_hosts)
+                    jitter_hosts=jitter_hosts, coverage=coverage)
+        return real(base, n_sources, mode, seed, jitter_hosts, coverage)
 
     monkeypatch.setattr(proto_merged, "replicate", record)
     rc = proto_merged.main([
@@ -188,7 +188,130 @@ def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsy
         "--seed", "2221"])
     assert rc == 0
     assert seen == {"n_sources": 7, "mode": "jitter", "seed": 2221,
-                    "jitter_hosts": 3}
+                    "jitter_hosts": 3, "coverage": 1.0}
+
+
+# ── 5b. coverage 子集口径(#2276,R10-②)───────────────────────────
+
+def test_replicate_coverage_subsets_reproducibly_and_keeps_pairs():
+    # 200 条互不相交的记录;coverage 只删记录,留下的 (st, en) 对必须原样来自基源
+    pairs = [(i * 1000, i * 1000 + 100) for i in range(200)]
+    base = [_src("a", pairs)]
+    pair_set = set(pairs)
+    r1 = list(proto_merged.replicate(base, 3, "copy", seed=7, coverage=0.5))
+    r2 = list(proto_merged.replicate(base, 3, "copy", seed=7, coverage=0.5))
+    for s1, s2 in zip(r1, r2):
+        assert np.array_equal(s1.st, s2.st) and np.array_equal(s1.en, s2.en)
+    for s in r1:
+        got = set(zip(s.st.tolist(), s.en.tolist()))
+        assert got <= pair_set and 0 < len(got) < 200
+    # 不同种子选到不同子集(确定性 ≠ 恒同)
+    r3 = list(proto_merged.replicate(base, 3, "copy", seed=8, coverage=0.5))
+    assert any(not np.array_equal(a.st, b.st) for a, b in zip(r1, r3))
+    # coverage=1.0 走旧口径:copy 副本与基源共享同一个数组对象
+    r4 = list(proto_merged.replicate(base, 3, "copy", seed=7))
+    assert all(s.st is base[0].st and s.en is base[0].en for s in r4)
+    # 选记录流钉死:独立 rng [seed, i, j, 0x63A0],random(n) < coverage 保留
+    # (变异自证:换种子分量或反转比较都会让这条红)
+    exp_rng = np.random.default_rng([7, 0, 0, 0x63A0])
+    exp_keep = exp_rng.random(200) < 0.5
+    got = list(zip(r1[0].st.tolist(), r1[0].en.tolist()))
+    assert got == [pairs[k] for k in np.flatnonzero(exp_keep).tolist()]
+
+
+def test_replicate_coverage_applies_before_jitter_and_is_reproducible():
+    pairs = [(i * 1000, i * 1000 + 100) for i in range(200)]
+    base = [_src("a", pairs)]
+    kept = list(proto_merged.replicate(base, 1, "copy", seed=7, coverage=0.5))[0]
+    j = list(proto_merged.replicate(base, 1, "jitter", seed=7,
+                                    jitter_hosts=3, coverage=0.5))[0]
+    # jitter 版的记录条数 = coverage 选出的条数,且逐条只放宽
+    assert len(j.st) == len(kept.st)
+    assert np.all(j.st <= kept.st) and np.all(j.en >= kept.en)
+    assert np.all(j.st[1:] >= j.st[:-1])
+    # 判别力钉死(评审 P3-3):从 kept 用同一 rng [seed, i, j] 重算期望的
+    # jitter 结果(选在 jitter 之前才会逐字节对上;先 jitter 后选会重排),
+    # 与 replicate 的实现逐字同式。
+    n = len(kept.st)
+    exp_rng = np.random.default_rng([7, 0, 0])
+    u = exp_rng.integers(0, 4, size=n).astype(np.int64)
+    v = exp_rng.integers(0, 4, size=n).astype(np.int64)
+    exp_st = np.maximum(kept.st.astype(np.int64) - u, 0).astype(np.uint32)
+    exp_en = np.minimum(kept.en.astype(np.int64) + v, 2**32 - 1).astype(np.uint32)
+    order = np.argsort(exp_st, kind="stable")
+    assert np.array_equal(j.st, exp_st[order])
+    assert np.array_equal(j.en, exp_en[order])
+
+
+def test_cli_synth_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
+    small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    seen = {}
+    real = proto_merged.replicate
+
+    def record(base, n_sources, mode, seed, jitter_hosts=None, coverage=None):
+        seen["coverage"] = coverage
+        return real(base, n_sources, mode, seed, jitter_hosts, coverage)
+
+    monkeypatch.setattr(proto_merged, "replicate", record)
+    rc = proto_merged.main([
+        "synth", "--data", str(tmp_path), "--n-sources", "3",
+        "--mode", "copy", "--coverage", "0.5"])
+    assert rc == 0
+    assert seen["coverage"] == 0.5
+    assert "coverage=0.5" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_cli_coverage_out_of_range_rejected_with_exit_2(tmp_path, capsys):
+    # argparse type 报错走 p.error → SystemExit(2),synth 与 bucket 两口都拦
+    with pytest.raises(SystemExit) as ei:
+        proto_merged.main(["synth", "--data", str(tmp_path), "--coverage", "1.5"])
+    assert ei.value.code == 2
+    assert "must be in (0, 1]" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as ei2:
+        proto_merged.main(["bucket", "--data", str(tmp_path),
+                           "--out", str(tmp_path / "o"), "--coverage", "0"])
+    assert ei2.value.code == 2
+    assert "must be in (0, 1]" in capsys.readouterr().err
+
+
+def test_cli_bucket_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
+    # bucket 的 --coverage 接线(评审 P3-3):replicate 收到值 + 首行报 coverage=
+    small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    seen = {}
+    real = proto_merged.replicate
+
+    def record(base, n_sources, mode, seed, jitter_hosts=None, coverage=None):
+        seen["coverage"] = coverage
+        return real(base, n_sources, mode, seed, jitter_hosts, coverage)
+
+    monkeypatch.setattr(proto_merged, "replicate", record)
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
+        "--n-sources", "3", "--mode", "jitter", "--coverage", "0.5"])
+    assert rc == 0
+    assert seen["coverage"] == 0.5
+    assert "coverage=0.5" in capsys.readouterr().out.splitlines()[0]
+
+
+def test_cli_bucket_n_sources_0_with_coverage_rejected_exit_2(
+        tmp_path, monkeypatch, capsys):
+    # --n-sources 0 走基源直通不进 replicate(评审 P3-2):配 --coverage < 1
+    # 不许静默忽略,退 2 点名
+    small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
+    monkeypatch.setattr(
+        proto_merged, "load_base_sources",
+        lambda data_dir, family="v4": small_base)
+    rc = proto_merged.main([
+        "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
+        "--n-sources", "0", "--coverage", "0.5"])
+    assert rc == 2
+    assert "--coverage only applies with --n-sources >= 1" in capsys.readouterr().err
 
 
 # ── 6. bucket:切桶落盘(T08 第 1 遍)──────────────────────────────
@@ -323,10 +446,10 @@ def test_cli_bucket_passes_args_to_replicate(tmp_path, monkeypatch):
     seen = {}
     real = proto_merged.replicate
 
-    def record(base, n_sources, mode, seed, jitter_hosts=None):
+    def record(base, n_sources, mode, seed, jitter_hosts=None, coverage=None):
         seen.update(n_sources=n_sources, mode=mode, seed=seed,
-                    jitter_hosts=jitter_hosts)
-        return real(base, n_sources, mode, seed, jitter_hosts)
+                    jitter_hosts=jitter_hosts, coverage=coverage)
+        return real(base, n_sources, mode, seed, jitter_hosts, coverage)
 
     monkeypatch.setattr(proto_merged, "replicate", record)
     out = tmp_path / "out"
@@ -336,7 +459,7 @@ def test_cli_bucket_passes_args_to_replicate(tmp_path, monkeypatch):
         "--seed", "2221"])
     assert rc == 0
     assert seen == {"n_sources": 7, "mode": "jitter", "seed": 2221,
-                    "jitter_hosts": 3}
+                    "jitter_hosts": 3, "coverage": 1.0}
 
 
 def test_cli_bucket_rejects_non_power_of_two_buckets(tmp_path, capsys):
