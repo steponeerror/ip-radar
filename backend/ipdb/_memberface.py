@@ -23,6 +23,10 @@ PAGE_SEGS = 1024  # 轴页大小,与 _segtable 的 _SPARSE_EVERY 同口径
 PRES_BYTES = PAGE_SEGS // 8  # 128 B 存在位图
 WORDS = PRES_BYTES // 8  # 每页 16 个 u64 字
 
+# 指纹 / 精确比对的段块大小(T38 分块流式):块内成员临时 ≈ 块段数 ×
+# 均宽 × 24 B,262,144 段 × 均宽 10 ≈ 60 MB 量级,足够向量化又不随全表涨
+_CHUNK_SEGS = 1 << 18
+
 def _leb128(x: int) -> bytes:
     if x < 0:
         raise ValueError("LEB128 差分编码要求升序行,遇到负值")
@@ -72,43 +76,75 @@ def _decode_row(buf: bytes, a: int, b: int) -> list[int]:
     return out
 
 
+def _fingerprints(members: np.ndarray, st: np.ndarray, w: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """每段双 64 位多项式指纹,分块流式(T38,review-T37-r1 P2-B):
+    旧实现一条式建 q / pos / cs 全表临时数组(≈ 40 B/成员,2 亿成员
+    = 8 GB 级),改成按段块流式——成员侧临时数组只活一块,峰值 =
+    2 × 8 B/段(输出指纹)+ 单块成员临时(块内成员数 × ≈ 24 B;
+    _CHUNK_SEGS 段/块,成员侧 ≈ _CHUNK_SEGS × 均宽 × 24 B)。
+    公式与旧实现逐项同(cs0 领零前缀代替 where 哨兵,u64 溢出回绕同)。"""
+    n = len(st)
+    out = np.empty((2, n), dtype=np.uint64)
+    bases = (np.uint64(1099511628211), np.uint64(1469598103934665603))
+    for c0 in range(0, n, _CHUNK_SEGS):
+        c1 = min(c0 + _CHUNK_SEGS, n)
+        s = st[c0:c1]
+        ww = w[c0:c1]
+        a0 = int(s[0])
+        a1 = int(s[-1] + ww[-1])
+        m = members[a0:a1]
+        sl0 = s - a0
+        pos = np.arange(len(m), dtype=np.int64) - np.repeat(sl0, ww)
+        for bi, base in enumerate(bases):
+            pw = np.ones(int(ww.max()) + 1, dtype=np.uint64)
+            with np.errstate(over="ignore"):
+                for j in range(1, len(pw)):
+                    pw[j] = pw[j - 1] * base
+                cs0 = np.zeros(len(m) + 1, dtype=np.uint64)
+                np.cumsum(m.astype(np.uint64) * pw[pos], out=cs0[1:])
+                out[bi, c0:c1] = cs0[sl0 + ww] - cs0[sl0]
+    return out[0], out[1]
+
+
 def _group_rows(members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:
     """每段的行组号(0..G-1),按**内容**判等。
 
-    主路径:双 64 位多项式指纹分桶(np.unique,向量化);分桶后对每段与组代表
-    做逐成员精确比对(宽度 + 全部成员,向量化的 rep 法,出处同原型
-    proto_f.py 的 segment_vs_class_rep_mismatch 核对)。指纹只在桶间起速
-    作用,最终判等一律是内容——所以多项式对「尾零」之类的结构性碰撞
-    (如行 [x] vs [x,0])不会漏成一行。比对发现不合组时退回逐行 bytes 键
-    的精确路径(慢,但只在指纹真撞上时走到)。
+    主路径:双 64 位多项式指纹分桶(np.unique,向量化;指纹按段块流式算,
+    见 _fingerprints);分桶后对每段与组代表做逐成员精确比对(宽度 +
+    全部成员,同样按段块流式),出处同原型 proto_f.py 的
+    segment_vs_class_rep_mismatch 核对。指纹只在桶间起速作用,最终判等
+    一律是内容——所以多项式对「尾零」之类的结构性碰撞(如行 [x] vs
+    [x,0])不会漏成一行。比对发现不合组时退回逐行 bytes 键的精确路径
+    (慢,且键字典驻全表行,只在指纹真撞上时走到)。
     """
     if n == 0:
         return np.empty(0, dtype=np.int64)
-    q = np.arange(len(members), dtype=np.int64)
-    pos = q - np.repeat(st, w)
-    pmax = int(pos.max()) + 1
-    h = []
-    for base in (np.uint64(1099511628211), np.uint64(1469598103934665603)):
-        pw = np.ones(pmax, dtype=np.uint64)
-        with np.errstate(over="ignore"):
-            for j in range(1, pmax):
-                pw[j] = pw[j - 1] * base
-            cs = np.cumsum(members.astype(np.uint64) * pw[pos])
-            e = st + w - 1
-            s0 = st - 1
-            hv = cs[e] - np.where(s0 >= 0, cs[np.maximum(s0, 0)], np.uint64(0))
-        h.append(hv)
+    h0, h1 = _fingerprints(members, st, w)
     rec = np.empty(n, dtype=[("a", "<u8"), ("b", "<u8")])
-    rec["a"], rec["b"] = h[0], h[1]
+    rec["a"], rec["b"] = h0, h1
     _, inv = np.unique(rec, return_inverse=True)
     inv = inv.ravel().astype(np.int64)
-    # 精确内容比对:每段 vs 其组代表(宽度 + 逐成员)
+    # 精确内容比对:每段 vs 其组代表(宽度 + 逐成员),按段块流式
     first = np.empty(int(inv.max()) + 1, dtype=np.int64)
     first[inv[::-1]] = np.arange(n)[::-1]  # 每组首次出现的段下标
     rep = first[inv]
-    same_w = w == w[rep]
-    expected = members[np.repeat(st[rep], w) + (q - np.repeat(st, w))]
-    bad = int((~same_w).sum() + (expected != members).sum())
+    bad = 0
+    for c0 in range(0, n, _CHUNK_SEGS):
+        c1 = min(c0 + _CHUNK_SEGS, n)
+        s = st[c0:c1]
+        ww = w[c0:c1]
+        a0 = int(s[0])
+        a1 = int(s[-1] + ww[-1])
+        m = members[a0:a1]
+        sl0 = s - a0
+        same_w = ww == w[rep[c0:c1]]
+        q = np.arange(len(m), dtype=np.int64)
+        # 索引目标是全表 members(输入本身,不算临时);临时数组只按块内成员建
+        expected = members[
+            np.repeat(st[rep[c0:c1]], ww)
+            + ((a0 + q) - np.repeat(s, ww))
+        ]
+        bad += int((~same_w).sum() + (expected != m).sum())
     if bad == 0:
         return inv
     # 退路:逐行 bytes 键,首现序直接成组(指纹撞车才会走到)
@@ -130,6 +166,14 @@ def write_member_face(
     """从格式 2 的 (tseg, toff, members, nseg) 写出格式 3 的 4 个文件。
 
     tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数。
+
+    峰值内存(T38 分块流式改后,review-T37-r1 P2-B;旧实现 ≈ 100 B/成
+    员、2 亿成员 20 GB 级,不可用于建表接线):输入三件(members 2 B/成
+    员 + tseg/toff 8 B/段)+ 指纹与分组 16 B/段 + 单块成员临时
+    (≤ _CHUNK_SEGS × 均宽 × ≈ 24 B)+ 行字典编码缓冲(rows.bin 大小
+    量级)。写侧页宽写死 PAGE_SEGS=1024 不收参数;接线方(建表 / 转码)
+    核对轴页宽与它一致,_segtable 读侧已核(meta.sparse_every != 1024
+    拒载)。
     """
     tseg = np.asarray(tseg, dtype="<u4")
     toff = np.asarray(toff, dtype="<u4")
