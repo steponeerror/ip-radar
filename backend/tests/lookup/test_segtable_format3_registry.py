@@ -6,7 +6,7 @@
 from ipdb import _segtable
 
 _FACE_FILES = ("strec.bin", "rows.bin", "rows.off", "blk.off")
-_AXIS_COMMON = ("sparse.idx", "enrich.u8", "sbloom.bin")
+_AXIS_COMMON = ("sparse.idx", "enrich.u8")
 
 
 def test_format3_files_v4():
@@ -19,7 +19,7 @@ def test_format3_files_v6():
 
 
 def test_format3_replaces_member_table_files():
-    # 成员面四件替换成员表三件,轴件不在名单里的是格式 2 独有的 members 三件
+    # 成员面四件在名单里;旧成员表三件与 sbloom 随格式 2 读路径删除(T41)
     for f in ("members.u16", "tseg.u32", "toff.u32"):
         assert f not in _segtable._FORMAT3_FILES
         assert f not in _segtable._FORMAT3_FILES_V6

@@ -17,9 +17,9 @@ from ipdb import _segtable as st
 from ipdb._sources import _lmdb
 
 # 建真源库用(test 8);seg_env 从 test_segtable_lookup 借夹具,
-# _v6_new_cidr / _make_env / _put 从 test_segtable_format2_v6 借
+# _v6_new_cidr / _make_env / _put 从 test_segtable_v6 借
 from tests.lookup.test_segtable_lookup import seg_env  # noqa: F401
-from tests.lookup.test_segtable_format2_v6 import (
+from tests.lookup.test_segtable_v6 import (
     _make_env,
     _put,
     _v6_new_cidr,
