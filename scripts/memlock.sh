@@ -10,14 +10,17 @@
 #
 # 槽位为什么跟总内存走(2027-01-02 所有者令「可以改为跟总内存走不要写死跟紧实际情况」):缺省 2 是
 # 12-20 OOM 事故后按 8 GB 机器定的;机器扩到 16 GB 后各车道在任务书里手写 --slots 3 绕,上限散在各处。
-# 重命令峰值实测 1–4.6 GB(#2336 代码 67 源峰 1545 MB),每 4000 MB 一个槽、夹在 [2, 5] 对齐这两个数;
+# 重命令峰值实测 1–4.6 GB(#2336 代码 67 源峰 1545 MB),每 4000 MB 一个槽(四舍五入到最近的整槽:
+# (total_mb + 2000) / 4000 整数除法)、夹在 [2, 5] 对齐这两个数;16 GB 机 MemTotal 实测 15993 MB,
+# floor 会算出 3,四舍五入才是 4(2027-01-02 与所有者约定的口径「每 4 GB 一个槽,16 GB 机器 = 4」);
 # T40-Q4 v6 臂在 16 GB 机上排队 401 秒是直接导火索。
 #
 # 用法(所有重命令都必须包在里面跑):
 #   ~/.pi/agent/scripts/memlock.sh -- pytest tests -q --durations=15
 #   ~/.pi/agent/scripts/memlock.sh --min-avail 3000 -- python -m ipdb._eval --keyed-scorecard
-# 选项:--slots N     机器级同时最多几个重命令(缺省按总内存推算:total_mb/4000,夹在 [2, 5];
-#                     16 GB → 4、8 GB → 2、32 GB → 5;显式给出则覆盖推算)
+# 选项:--slots N     机器级同时最多几个重命令(缺省按总内存推算:(total_mb + 2000) / 4000 整数除法 =
+#                     四舍五入到最近的整槽,夹在 [2, 5];16 GB(实测 15993 MB)→ 4、8 GB → 2、
+#                     32 GB → 5(夹住);显式给出则覆盖推算,< 1(含 0)退 77)
 #       --print-slots 只打印算出的槽数就退 0(不包命令、不拿锁),给测试与对数用
 #       --min-avail M 起跑前要求 MemAvailable ≥ M MB(缺省 3500;keyed-scorecard 单进程实测 3.0G,这类要 --min-avail 4500),不够就每 10 秒再看
 #       --wait S      等锁 + 等内存的最长秒数(缺省 3600),超时退出码 75(不是命令本身的错,回主会话)
@@ -110,9 +113,11 @@ case "$min_free_gb" in ''|*[!0-9]*) echo "memlock: --min-free-gb 的参数必须
 case "$reserve_gb" in ''|*[!0-9]*) echo "memlock: --reserve-gb 的参数必须是非负整数 GB: $reserve_gb" >&2; exit 77;; esac
 # 前导零防呆(review-2081 P2-3 / OCR-1):case 校验放行 010,$(( )) 会按八进制判成 8,绕过盘门;强制按十进制重读
 min_free_gb=$((10#$min_free_gb)); reserve_gb=$((10#$reserve_gb))
-# 显式 --slots 必须是正整数;空串(缺省)留给 derive_slots 按总内存推算
+# 显式 --slots 必须是正整数;空串(缺省)留给 derive_slots 按总内存推算。
+# 0 也拒(OCR-2351-1:0 会伪装成「1 个槽都没有」的假超时,而不是立刻参数错)
 if [ -n "$slots" ]; then
   case "$slots" in *[!0-9]*) echo "memlock: --slots 的参数必须是正整数槽数: $slots" >&2; exit 77;; esac
+  [ "$slots" -ge 1 ] || { echo "memlock: --slots 的参数必须是正整数槽数(≥ 1): $slots" >&2; exit 77; }
 fi
 
 dir=${MEMLOCK_DIR:-/tmp/ipradar-memlock}; mkdir -p "$dir"
@@ -121,17 +126,18 @@ avail_kb() { awk '/^MemAvailable:/ {printf "%d", $2}' "$meminfo_file"; }
 avail_mb() { awk '/^MemAvailable:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 total_mem_mb() { awk '/^MemTotal:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 
-# 缺省槽位按总内存推算(2027-01-02 所有者令;为什么与出处写在文件头):每 4000 MB 一个槽,夹在 [2, 5]。
+# 缺省槽位按总内存推算(2027-01-02 所有者令;为什么与出处写在文件头):每 4000 MB 一个槽,
+# 四舍五入到最近的整槽(+ 2000 再整除),夹在 [2, 5];16 GB(实测 15993 MB)floor 只有 3,约成 4。
 # --slots 未显式给值(slots 为空)时才推算;显式给值原样保留。读不到 MemTotal 按 0 推算 → 下限夹住 2(fail-safe)。
 derive_slots() {
   [ -n "$slots" ] && return 0
   local total_mb
   total_mb=$(total_mem_mb)
   case "$total_mb" in ''|*[!0-9]*) total_mb=0;; esac
-  slots=$(( total_mb / 4000 ))
+  slots=$(( (total_mb + 2000) / 4000 ))
   [ "$slots" -lt 2 ] && slots=2
   [ "$slots" -gt 5 ] && slots=5
-  log "槽位缺省按总内存取 $slots(MemTotal ${total_mb} MB,每 4000 MB 一个,夹在 2–5)"
+  log "槽位缺省按总内存取 $slots(MemTotal ${total_mb} MB,每 4000 MB 一个,四舍五入,夹在 2–5)"
 }
 
 # ---- 真实盘余量(#2040):WSL 里 df / 报的是虚拟盘的上限,宿主盘满了它也不会红,
