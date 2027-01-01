@@ -110,6 +110,17 @@ def _fingerprints(members: np.ndarray, st: np.ndarray, w: np.ndarray) -> tuple[n
     基底用模块常量 HASH_BASES(并 T37 终头后单一来源,测试同缝注入)。"""
     n = len(st)
     out = np.empty((2, n), dtype=np.uint64)
+    # 幂表只依赖 base 与最大位宽,与段块内容无关:提到块循环外按全表
+    # wmax 一次算好(OCR-2334-1 r3:块内重算每块 × 每基底一轮标量循环,
+    # 宽段多时累计到秒级;pos 上界 < w.max(),全表长度索引必安全)
+    wmax = int(w.max()) + 1 if n else 1
+    pws = []
+    for base in HASH_BASES:
+        pw = np.ones(wmax, dtype=np.uint64)
+        with np.errstate(over="ignore"):
+            for j in range(1, wmax):
+                pw[j] = pw[j - 1] * base
+        pws.append(pw)
     for c0 in range(0, n, _CHUNK_SEGS):
         c1 = min(c0 + _CHUNK_SEGS, n)
         s = st[c0:c1]
@@ -119,11 +130,8 @@ def _fingerprints(members: np.ndarray, st: np.ndarray, w: np.ndarray) -> tuple[n
         m = members[a0:a1]
         sl0 = s - a0
         pos = np.arange(len(m), dtype=np.int64) - np.repeat(sl0, ww)
-        for bi, base in enumerate(HASH_BASES):
-            pw = np.ones(int(ww.max()) + 1, dtype=np.uint64)
+        for bi, pw in enumerate(pws):
             with np.errstate(over="ignore"):
-                for j in range(1, len(pw)):
-                    pw[j] = pw[j - 1] * base
                 cs0 = np.zeros(len(m) + 1, dtype=np.uint64)
                 np.cumsum(m.astype(np.uint64) * pw[pos], out=cs0[1:])
                 out[bi, c0:c1] = cs0[sl0 + ww] - cs0[sl0]
