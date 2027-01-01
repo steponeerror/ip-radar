@@ -2089,7 +2089,18 @@ def cmd_verify(args) -> int:
     segs_set = set(segs)
     seg_members = None
     mt = None
+    dense_names = meta.get("dense_names", [])
+    nb_dense = int(meta.get("nb_dense", 0))
     if face:
+        # 密集源位图(三审 OCR-2334-1):写侧把密集源滤出成员表
+        # (~np.isin,build _bucket_job),暴力侧读桶文件不过滤 → 对拍前
+        # table_mask 要并上 enrich.u8 里密集源按段涂的位;位序 = 来源号
+        # (d_pos 第 p 位 ↔ meta.names.index(dense_names[p]),dense_idx
+        # 建表时升序)。与 v6 格式 2 的 MergedTableV6.members 同款。
+        dense_bits = {p: meta["names"].index(n)
+                      for p, n in enumerate(dense_names)}
+        enrich = (np.fromfile(d / "enrich.u8", dtype=np.uint8)
+                  .reshape(nseg, nb_dense) if nb_dense else None)
         seg_members = _face_members_by_seg(d)
         # 成员总数核对(一审 P2-C):_face_members_by_seg 本来就全解了,
         # 零成本;放在逐段对拍之前,对拍只管内容对不对
@@ -2116,6 +2127,11 @@ def cmd_verify(args) -> int:
             ids = seg_members.get(seg, ()) if face else mt.members(seg_addr(seg))
             for i in ids:
                 table_mask |= 1 << i
+            if face and enrich is not None:
+                row = enrich[seg]
+                for p, si in dense_bits.items():
+                    if row[p >> 3] >> (p & 7) & 1:
+                        table_mask |= 1 << si
             if not face:
                 dropped += 1
                 if dropped >= _DROP_EVERY:

@@ -1721,7 +1721,7 @@ def test_v6_verify_ok_and_red_on_corruption(tmp_path):
 # ── 格式 3 verify(cmd_verify face 分支;T39 一审 P2-B)────────────
 
 
-def _make_face_table(tmp_path, family):
+def _make_face_table(tmp_path, family, dense=None):
     """格式 2 小表 → transcode 出成员面 → 删成员三件 → meta format=3 +
     按登记处重算 digest(过渡期目录里 sbloom.bin 暂留但不在 digest 名单)。
     返回 (表目录, 桶目录)。两个源:段上成员集合有 {a} / {b} / {a,b} 三种,
@@ -1739,6 +1739,8 @@ def _make_face_table(tmp_path, family):
     bdir = tmp_path / "bkt"
     proto_merged.write_buckets(sources, bdir, family=family)
     out = tmp_path / "tbl"
+    if dense is not None:  # 三审 OCR-2334-1:密集源夹具(nb_dense > 0)
+        extra += ["--dense-names", dense]
     assert proto_merged.main(["build", "--buckets", str(bdir),
                               "--out", str(out)] + extra) == 0
     _memberface.transcode(out, out)
@@ -2151,3 +2153,19 @@ def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
                                     coverage=0.5)))
     assert axis_synth < axis_base
 
+
+
+@pytest.mark.parametrize("family", ["v4", "v6"])
+def test_verify_format3_with_dense_source_is_seg_mismatch_zero(tmp_path, capsys,
+                                                               family):
+    # 三审 OCR-2334-1:face 模式写侧把密集源滤出成员表(~np.isin),
+    # 暴力侧读桶文件不过滤 → nb_dense > 0 时被密集源盖到的抽样段
+    # mismatch;face 模式 table_mask 要并上密集源 enrich 位图(读 meta
+    # dense_names + enrich.u8,按 idx × nb_dense 切行置位后 OR,
+    # v6 格式 2 的 MergedTableV6.members 同款)。期望 mismatch 0。
+    out, bdir = _make_face_table(tmp_path, family, dense="a")
+    assert json.loads((out / "meta.json").read_text())["nb_dense"] > 0
+    capsys.readouterr()
+    rc = proto_merged.main(_face_verify_args(out, bdir, family))
+    assert rc == 0
+    assert "seg_mismatch=0" in capsys.readouterr().out
