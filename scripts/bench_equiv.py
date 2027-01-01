@@ -656,7 +656,7 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
     子进程退非零 / 两臂 (layer,key) 序列、键清单 sha、纪元指纹、git
     头、PYTHONHASHSEED 不同 / 开关没按吩咐开、键表没装上或降级 /
     旧臂层 ① 一条留档块都没有)。"""
-    from ipdb._sources._lmdb import ptr_path, read_ptr
+    from ipdb._sources._lmdb import env_dir, ptr_path, read_ptr
     data, samples, samples_summary, table = (Path(data), Path(samples),
                                              Path(samples_summary),
                                              Path(table))
@@ -687,7 +687,9 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
             base = _keytable.table_base(table.parent)
             root = table.parent
             suffix = table.name[len(base.name) + 1:]
-            epoch = int(suffix) if suffix.isdigit() else None
+            # isdecimal 非 isdigit:isdigit 对上标等 Unicode 数字为真而
+            # int() 会抛(r2 P3-2),门要退 2 不是炸
+            epoch = int(suffix) if suffix.isdecimal() else None
             ptr = ptr_path(base)
             if epoch is None or not ptr.is_file() or read_ptr(base) != epoch:
                 print(f"hashret-equiv: 平铺纪元目录 {table.name} 与 "
@@ -701,8 +703,8 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
             if ptr.is_file():
                 root = table
                 epoch = read_ptr(base)
-                epoch_dir = (root / f"{base.name}.{epoch}"
-                             if epoch is not None else None)
+                # 现成名字 _lmdb.env_dir(r2 P3-3),不手拼
+                epoch_dir = env_dir(base, epoch) if epoch is not None else None
         if root is None or epoch_dir is None or \
                 not (epoch_dir / "meta.json").is_file():
             print("hashret-equiv: 表目录认不出:既不是 keytable.keys.<纪元>"

@@ -1111,6 +1111,23 @@ def test_hashret_equiv_flat_epoch_ptr_mismatch_exit_2(tmp_path, monkeypatch):
     assert rc2 == 2  # ptr 指向别的纪元
 
 
+def test_hashret_equiv_table_root_exit_0(tmp_path, monkeypatch):
+    """表根形态(table = tmp_path:根下 keytable.keys.2 + ptr=2)走根分支:
+    该分支 r1 修通后第一次可达(r2 P2-1),断言退 0 且新臂表根 = 根;
+    根分支改坏(认不出表 / ptr 读错纪元)时此测试红。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    (tmp_path / "keytable.keys.2").mkdir()
+    (tmp_path / "keytable.keys.2" / "meta.json").write_text(json.dumps(
+        {"retention": {"covered": True}}))
+    (tmp_path / "keytable.keys.ptr").write_text("2")
+    writer = _FakeArmWriter("identical")
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys),
+                       table=tmp_path)
+    assert rc == 0
+    assert writer.calls == [("old", "0", None),
+                            ("new", "1", str(tmp_path))]
+
+
 def test_hashret_equiv_double_none_pyhashseed_warns(tmp_path, monkeypatch,
                                                     capsys):
     # 两臂 PYTHONHASHSEED 双 None:警告在 != 判断之外(r1 P2-2,同
