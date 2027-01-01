@@ -554,7 +554,11 @@ def _cap_preflight() -> bool:
     argv = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
             "-pMemoryMax=64M", "-pMemorySwapMax=0", "--", sys.executable, "-c",
             "import sys,json,os;"
-            "p=[l for l in open('/proc/self/cgroup') if l.startswith('0::')][0];"
+            # OCR-2343-1(critical):行尾 '\n' 不去会进 cg 路径,
+            # open(cg+'/memory.max') 打到带换行的假路径必 FileNotFoundError
+            # → 探针恒退 1 → preflight 恒 False → run-all 恒退 2;
+            # .strip() 与同文件 cgroup_dir() 的 splitlines() 口径对齐
+            "p=[l for l in open('/proc/self/cgroup') if l.startswith('0::')][0].strip();"
             "cg='/sys/fs/cgroup/'+p.split(':',2)[2].lstrip('/');"
             "mx=open(cg+'/memory.max').read().strip();"
             "sys.exit(0 if mx=='67108864' else 3)"]

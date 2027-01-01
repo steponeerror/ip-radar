@@ -9,6 +9,7 @@ from __future__ import annotations
 import array
 import bisect
 import importlib.util
+import inspect
 import json
 import sys
 from pathlib import Path
@@ -480,3 +481,11 @@ def test_resident_before_measured_before_opening_table(tmp_path, monkeypatch):
     assert calls["n"] >= 3  # 开表前 + 冷轮后(extra)+ 结束,至少三次独立读数
     assert doc["resident_ratio_before"] == 0.0  # 开表前那次
     assert doc["resident_ratio_after_cold"] == 0.9  # 冷轮后那次,不是抄 before
+
+
+def test_cap_preflight_probe_strips_cgroup_line():
+    # OCR-2343-1(critical):探针里 /proc/self/cgroup 行尾 '\n' 不 strip 会
+    # 进 cg 路径,open(cg+'/memory.max') 恒 FileNotFoundError → preflight
+    # 恒 False → run-all 恒退 2;钉住探针串必须带 .strip()
+    src = inspect.getsource(bcm._cap_preflight)
+    assert "].strip();" in src
