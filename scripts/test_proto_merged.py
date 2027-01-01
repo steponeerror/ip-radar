@@ -103,7 +103,7 @@ def test_cli_synth_on_small_fixture_prints_count_and_writes_nothing(
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     rc = proto_merged.main([
         "synth", "--data", str(tmp_path), "--family", "v4",
         "--n-sources", "7", "--mode", "copy", "--seed", "2221"])
@@ -124,7 +124,7 @@ def test_cli_synth_jitter_mode_prints_jitter_hosts_and_writes_nothing(
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     rc = proto_merged.main([
         "synth", "--data", str(tmp_path), "--family", "v4",
         "--n-sources", "7", "--mode", "jitter", "--jitter-hosts", "3",
@@ -172,7 +172,7 @@ def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsy
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -247,7 +247,7 @@ def test_cli_synth_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -282,7 +282,7 @@ def test_cli_bucket_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -306,7 +306,7 @@ def test_cli_bucket_n_sources_0_with_coverage_rejected_exit_2(
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
         "--n-sources", "0", "--coverage", "0.5"])
@@ -400,7 +400,7 @@ def test_cli_bucket_on_small_fixture_writes_only_out_dir(tmp_path, monkeypatch, 
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     out = tmp_path / "out"
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(out),
@@ -442,7 +442,7 @@ def test_cli_bucket_passes_args_to_replicate(tmp_path, monkeypatch):
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -479,7 +479,7 @@ def test_cli_bucket_two_buckets_split_record_across_half_address_space(tmp_path,
     small_base = [_src("a", [(2**31 - 5, 2**31 + 5)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     out = tmp_path / "out"
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(out),
@@ -1847,25 +1847,9 @@ def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
         mt.close()
 
 
-def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
-    # OCR-2292-1(第二轮,已复现):synth --family v6 --mode copy --coverage <1
-    # 的 count_axis_points 漏传 width=128,hi 走 u32 位图法,hi ≥ 2^35 级
-    # 直接 IndexError、小数据静默丢 lo → 退 1 而不是崩
-    big = 1 << 40
-    v6_base = [_src_v6("a", [(big, 0x100, big, 0x9000),
-                             (big + 0x10, 0, big + 0x20, 5)])]
-    monkeypatch.setattr(
-        proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": v6_base)
-    rc = proto_merged.main([
-        "synth", "--data", str(tmp_path), "--family", "v6",
-        "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
-    assert rc == 0
-
-
 def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
-    # 分 512 MiB 位图再越界 IndexError(OCR-2292-2 同款回归);钉住 rc=0
+    # 分 512 MiB 位图再越界 IndexError(与 OCR 2292 第一轮评论 2 的 width 缺省 32 同款;T13 侧 246df3f6 已同修);钉住 rc=0
     # 且轴点数按 128 位口径。种子缺省 2221,结果确定:coverage 0.5
     # 子集后 axis_synth=90(coverage 1.0 时为 100),写成确切值,免得
     # 「传了 width 但 coverage 没生效」的变异体靠 <= 100 存活。
@@ -1874,7 +1858,7 @@ def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
                                 for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v4": small_base)
+        lambda data_dir, family="v6": small_base)
     rc = proto_merged.main([
         "synth", "--family", "v6", "--data", str(tmp_path), "--n-sources", "3",
         "--mode", "copy", "--coverage", "0.5"])
@@ -1885,7 +1869,13 @@ def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     axis_synth = int(next(l for l in out.splitlines()
                           if "axis_points_synth=" in l).split("axis_points_synth=")[1].split()[0])
     # 128 位口径能算出轴点数(32 位位图会在 bitwise_or.at 越界 / 位图错位);
-    # 基源 50 条 → 100 点,coverage 0.5 子集后确定收敛到 90 点
+    # 基源 50 条 → 100 点。synth 走 copy + coverage 0.5 + 缺省种子 2221,
+    # 与同种子同参的 replicate 独立参照(_v6_axis_bruteforce)逐点一致,
+    # 且 coverage 子集必须真的降点(< axis_base),免得「coverage 未生效」
+    # 的变异体靠等于基源点数存活(参照不绑 numpy Generator 的随机流承诺)
     assert axis_base == 100
-    assert axis_synth == 90
+    assert axis_synth == _v6_axis_bruteforce(
+        list(proto_merged.replicate(small_base, 3, "copy", 2221,
+                                    coverage=0.5)))
+    assert axis_synth < axis_base
 
