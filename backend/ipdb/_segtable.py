@@ -255,15 +255,12 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
     kept: list[SourceSpec] = []
     bad_total = 0
     n_records = 0
-    split_records = 0
-    nonempty = 0
     handles: dict[int, object] = {}
 
     def emit(src_id: int, st, en) -> None:
         # 桶号+桶内起点排序不是恒等置换:同一桶会收到后面源的更小起点
         # (源内/分片内升序只是段内保证),所以必须显式排;
         # u32 值在 int64 里做桶号与裁边运算,避开 uint64/int64 混算落 float64
-        nonlocal split_records, nonempty
         st = st.astype(np.int64)
         en = en.astype(np.int64)
         b0 = st >> shift
@@ -291,9 +288,7 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
             if f is None:
                 f = open(bucket_dir / f"b{int(b):04d}.u32", "wb")
                 handles[int(b)] = f
-                nonempty += 1
             tri.tofile(f)
-            split_records += hi - lo
 
     try:
         for spec in specs:
@@ -320,8 +315,7 @@ def _write_buckets(specs: list[SourceSpec], tmp_dir: Path, width: int = 4,
                 os.fsync(dfd)
             finally:
                 os.close(dfd)
-    return {"kept": kept, "records": n_records, "split_records": split_records,
-            "nonempty": nonempty, "bad": bad_total}
+    return {"kept": kept, "records": n_records, "bad": bad_total}
 
 
 def _bloom_add_many(bloom, keys) -> None:
