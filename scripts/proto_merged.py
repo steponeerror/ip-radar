@@ -306,7 +306,10 @@ def count_axis_points(sources, width_bits: int = 32) -> int:
         # 自检的参照必须与生产路径不同源:_merge_axis_base 走
         # _segtable._merge_v6_starts,这里用同收点、不同去重的独立算法
         # (lexsort + 相邻比较),两数相等才有信息量(T13 评审 r1
-        # P2-2:两边同式 = 同义反复,自检失效)
+        # P2-2:两边同式 = 同义反复,自检失效)。内存口径登记(OCR 2292
+        # 第二轮评论 2):v6 自检全量物化,每点 ≈ 60–70 B(含 structured
+        # 拷贝 + lexsort 副本)× 总轴点数,随副本数线性放大——与 v4 位图法
+        # 固定 512 MiB 不同量级;scale-1000 量级下走大 tmp 路径时先看本注记
         pts: list = []
         for s in sources:
             pts.append(_v6_struct(s.st, s.st_lo))
@@ -1923,9 +1926,11 @@ def cmd_equiv(args) -> int:
             # task-T13 §4.2 样本组成:随机点取 2000::/3(全域均匀随机大多
             # 落在未分配空间,碰不到段);v4 维持全域随机(存量口径,
             # T13 评审 r1 P2-3)
-            top = 1 << 125  # 2000::/3 = [2^125, 2^126)
+            top = 1 << 125  # 2000::/3 = [2^125, 2^126),跨度 2^125
             while len(addrs) < args.n_random:
-                addrs.add(top + rng.randrange(1 << 124))
+                # randrange(1 << 125) 才盖满 /3;1 << 124 只抽到下半区
+                # 2000::/4(OCR 2292 第二轮评论 1)
+                addrs.add(top + rng.randrange(1 << 125))
         else:
             while len(addrs) < args.n_random:
                 addrs.add(rng.randrange(1, 2**32 - 1))
