@@ -2492,8 +2492,9 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
                 pass
             # #2329:SIGTERM / SIGKILL 不经过子进程 build_family 的 except
             # 兜底,暂存纪元目录(segtable.<族>.<纪元>/、buckets-tmp)由
-            # 父进程在确认子进程死后回收;ptr 仍指旧纪元,清理不动现役
-            # 目录(下一次成功提交的尾清仍是第二道回收,保留)。
+            # 父进程回收——确认到就等到死;等不到也清,残缺由下一次
+            # 成功提交的尾清与启动清扫兜底。ptr 仍指旧纪元,清理不动
+            # 现役目录。
             removed = _cleanup_stale_family(family, root)
             if removed:
                 logger.info("segtable %s: cleaned up interrupted build "

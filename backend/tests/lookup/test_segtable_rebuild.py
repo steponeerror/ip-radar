@@ -350,6 +350,36 @@ def test_terminate_cleans_staging_epoch_dir(monkeypatch, v4_root):
     assert (v4_root / f"segtable.v4.{ptr_epoch}").is_dir()
 
 
+def test_kill_fallback_still_cleans_staging_epoch_dir(monkeypatch, v4_root):
+    """#2329 r1 P3-b:wait(grace) 抛 TimeoutExpired 逼出 kill() 兜底,
+    清理仍执行(SIGKILL 路径此前只有读码证据)。"""
+    class _KillPathProc(_FakeProc):
+        def wait(self, timeout=None):
+            self._done.wait(timeout)
+            raise subprocess.TimeoutExpired(cmd="fake-proc", timeout=timeout)
+
+    monkeypatch.setattr(st, "TUNING", {"debounce_s": 600.0, "max_wait_s": 0.3,
+                                       "poll_s": 0.05})
+
+    def _spawn(family, root):
+        base = st.table_base(family, root)
+        staging = root / f"{base.name}.2"
+        staging.mkdir()
+        (staging / "meta.json").write_text("{}")
+        (root / f"{base.name}.buckets-tmp").mkdir()
+        procs.append((family, _KillPathProc(0, hang=True)))
+        return procs[-1][1]
+
+    procs = []
+    ptr_epoch = _lmdb.read_ptr(st.table_base("v4", v4_root))
+    assert st._build_family_now(
+        "v4", v4_root, threading.Event(), _spawn=_spawn) is False
+    assert procs[0][1].returncode == -9
+    assert not (v4_root / "segtable.v4.2").exists()
+    assert not (v4_root / "segtable.v4.buckets-tmp").exists()
+    assert (v4_root / f"segtable.v4.{ptr_epoch}").is_dir()
+
+
 # ---------------------------------------------------------------- 管道排空(R2)----
 
 
