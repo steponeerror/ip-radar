@@ -31,6 +31,7 @@ import bisect
 import heapq
 import itertools
 import logging
+import os
 import sqlite3
 import tempfile
 import time
@@ -66,6 +67,29 @@ from ipdb._sources._lmdb import (
 )
 
 logger = logging.getLogger(__name__)
+
+# 扫描让路步调(#2221 T32,设计稿 §7 第 4 条):每个源读完停这么久,
+# 缺省 0 = 完全不变;机械盘建议 2(登记在 exporter compose 注释行与
+# deploy/blocklist/README.md)。裁决 2027-01-01 16:50 R4:按「放页缓存
+# + 步调」落,不做时段错峰。
+ENV_PACE = "IP_RADAR_SCAN_PACE_S"
+
+
+def scan_pace_s() -> float:
+    """读让路步调(秒)。未设 → 0;非数字或负数 → 0 并打 WARNING
+    (宁不停也不瞎停;步调是让路优化,坏值不能把扫描搞挂)。"""
+    raw = os.environ.get(ENV_PACE)
+    if not raw:
+        return 0.0
+    try:
+        v = float(raw)
+    except ValueError:
+        logger.warning("%s=%r 不是数字,按 0(不停)处理", ENV_PACE, raw)
+        return 0.0
+    if v < 0:
+        logger.warning("%s=%r 为负,按 0(不停)处理", ENV_PACE, raw)
+        return 0.0
+    return v
 
 # 临时 sqlite 表:网段记录原文的落盘 scratch。主键 (source, family,
 # start_hex, end_hex)——任务书 §2.2 写「索引 (source, start)」,实现必须加
@@ -337,6 +361,7 @@ class UnitScanner:
         # 份 conf)。fuse 契约「扫描侧钉同一时刻与查询接口比对」
         # (_registry.fuse docstring)由缺省面补齐;显式传 asof 面不变。
         self._asof = time.time() if asof is None else asof
+        self._pace_s = scan_pace_s()   # 步调开扫钉一次,同 asof 精神
         self._read = list(self._sources)     # 读集(非地理类),传入顺序
         self._threat = {s.name for s in self._read if _is_threat_source(s)}
         self._fam: dict[tuple[str, int], _FamilyState] = {}
@@ -351,6 +376,9 @@ class UnitScanner:
             "units": {"v4_single": 0, "v4_cidr": 0,
                       "v6_single": 0, "v6_cidr": 0},
             "timings": {},
+            # 步调秒数单独记,不进 timings:bench_scan.py 的相位分账 =
+            # sum(timings),混入会把「扫描本身花了多久」算错(#2221 T32)
+            "pace_sleep_s": 0.0,
         }
         self._closed = False
         self._iterated = False    # 只能迭代一遍(#444 评审 P3-7)
@@ -458,6 +486,10 @@ class UnitScanner:
                         txn.abort()
                         del self._probe_txns[key]
                         self._probe_paydb.pop(key, None)   # 句柄绑在那个事务上
+                # 这一族两个相位都结束了:关掉族内全部 env 并对 data.mdb
+                # 做 DONTNEED,扫描不再占页缓存(#2221 T32)。顺序先于本调用:
+                # 探测事务已中止(env 还挂着事务时页逐不掉)。
+                self._release_family(fam)
 
     def _probe_txn(self, name: str, fam: int):
         """(源,族)的常驻读事务:覆盖网段探测与网段遍的单地址探针共用。
@@ -565,6 +597,7 @@ class UnitScanner:
         sqlite + 记进数组(规格规则 5/6)。跳过 payloads 命名库描述符键
         (LMDB 把 sub-db 注册项落在主库键空间,非数据记录)。"""
         txn = st.env.begin()
+        done = False
         try:
             cur = txn.cursor()
             n_single = 0
@@ -626,8 +659,43 @@ class UnitScanner:
                 self.stats["records"].get(src.name, 0) + n_single
             self.stats["cidr_records"][src.name] = \
                 self.stats["cidr_records"].get(src.name, 0) + n_cidr
+            done = True
         finally:
             txn.abort()
+            # 步调只在正常读完时停;消费者提前 break(GeneratorExit)不停
+            # (#2221 T32 §4 口径 2)
+            if done:
+                self._pace()
+
+    def _pace(self) -> None:
+        """让路步调:正常读完一个(源,族)后停 self._pace_s 秒。秒数累进
+        stats["pace_sleep_s"],不进 timings(见 __init__ 注释)。"""
+        if self._pace_s > 0:
+            time.sleep(self._pace_s)
+            self.stats["pace_sleep_s"] += self._pace_s
+
+    def _release_family(self, fam: int | None = None) -> None:
+        """放掉一个地址族(或 fam=None 时剩下全部)的 LMDB 环境并对
+        data.mdb 做 posix_fadvise(DONTNEED)(#2221 T32,设计稿 §7 第 4
+        条)。粒度按地址族而不是每源(裁决 2027-01-01 16:50 R1):解码在
+        CIDR 相位还要对同族每源取记录,环境必须活到族相位结束。顺序固定:
+        pop 载荷缓存 → 关 env → fadvise——有 MAP_SHARED 映射挂着时页逐不掉
+        (scripts/proto_merged.py / proto_flatarray.py 两处同教训);py-lmdb
+        同进程同路径禁双开,先关再 fadvise 同时满足 close 的重开契约。
+        fadvise 丢的是整机页缓存里这份文件的干净页,API 进程正在用的也一起
+        丢——设计稿接受的代价,读数归 T33。self.epochs 不动(只读记录)。"""
+        keys = [k for k in self._fam if fam is None or k[1] == fam]
+        for key in keys:
+            st = self._fam.pop(key)
+            _PAYLOAD_DB_CACHE.pop(st.env.path(), None)
+            epoch_dir = Path(st.env.path())
+            st.env.close()
+            _segtable._fadvise_dontneed(epoch_dir)
+        if fam is None:
+            self._fam_sources[4].clear()
+            self._fam_sources[6].clear()
+        else:
+            self._fam_sources[fam].clear()
 
     def _iter_spilled(self, src, fam: int, st: _FamilyState):
         """网段遍:从 sqlite 按起点序取回该(源,族)的网段记录。
@@ -796,10 +864,8 @@ class UnitScanner:
                 logger.warning("scan probe txn abort failed", exc_info=True)
         self._probe_txns.clear()
         self._probe_paydb.clear()
-        for st in self._fam.values():
-            _PAYLOAD_DB_CACHE.pop(st.env.path(), None)
-            st.env.close()
-        self._fam.clear()
+        # 提前中止的扫描也放页缓存:与正常扫完同一例程(#2221 T32 §4)
+        self._release_family()
         try:
             self._db.commit()
             self._db.close()
