@@ -346,9 +346,10 @@ def _sidecar_header_len(path: Path) -> int:
     ``_strkeys_negidx`` 现行头长(``_negidx_header_len()``)。不按
     magic / 版本自适应是因为两种头都没有 magic / 版本字段——头两字段
     同为 (st_mtime_ns, st_size) 锚,40 字节头只是锚后多 3 个出处整数,
-    长度也判不了(16 字节头 + 3 条摘要的文件总长恰好也是 40 的倍数),
-    只能按来源类型选;类型判别复用 ``_sidecar_source_name`` 的同一
-    文件名口径。"""
+    长度单独判不了(16 字节头 + 3 条摘要的文件总长恰好也是 40 的倍数),
+    但头里 n 是否等于 (size−40)/8 能判——运行时 ``load`` 就是这么拒
+    旧格式的;这里仍按类型选,是与 ``_keytable`` 同口径且更简单。
+    类型判别复用 ``_sidecar_source_name`` 的同一文件名口径。"""
     if _sidecar_source_name(path) == RETENTION_SOURCE:
         return 16
     return _negidx_header_len()
@@ -409,8 +410,7 @@ def _count_unique_digests(path: Path) -> int:
 
 
 def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
-                   bits_per_key: float = 10.0,
-                   header_lens: list[int] | None = None) -> dict:
+                   bits_per_key: float = 10.0) -> dict:
     """归并去重(设计稿 §5.2):每源一个升序数组 + 游标,循环取当前最小
     摘要,``np.searchsorted`` 一次切出该源的整个同摘要游程(任务书 §4.2,
     不逐键进 Python 堆);同摘要取最小源号为首源号,其余进例外表。
@@ -420,16 +420,14 @@ def merge_sidecars(sidecars: list[Path], names: list[str], out_dir: Path,
     评审 #2249 r1 P2-2)。返回里带逐源条数/例外数与两个布隆的
     (bits_per_key, k, nbits),供 build_table 写进 meta(布隆文件头
     只存 k / nbits,bits_per_key 建完复原不了)。"""
-    # header_lens 缺省逐文件按类型自动选(_sidecar_header_len):调用方
-    # 都不知道边车来自哪个版本,统一走同一口径(#2309);显式传入时
-    # 长度必须对齐(zip 静默截断会丢源,同 ipdb._keytable 的防呆)
-    lens = (header_lens if header_lens is not None
-            else [_sidecar_header_len(p) for p in sidecars])
-    if len(lens) != len(sidecars) or len(names) != len(sidecars):
+    # 头长逐文件按类型自动选(_sidecar_header_len):调用方都不知道
+    # 边车来自哪个版本,统一走同一口径(#2309);生产侧 _keytable 的
+    # header_lens 参不移植——原型零调用方,None 语义还与生产侧相反
+    if len(names) != len(sidecars):
         raise ValueError(
             f"merge_sidecars length mismatch: sidecars={len(sidecars)} "
-            f"header_lens={len(lens)} names={len(names)}")
-    arrays = [load_sidecar(p, h) for p, h in zip(sidecars, lens)]
+            f"names={len(names)}")
+    arrays = [load_sidecar(p, _sidecar_header_len(p)) for p in sidecars]
     cursors = [0] * len(arrays)
     # 留档源的下标(H1,#2261,设计稿 D2):同一摘要游程里已有非 retention
     # 源 → retention 只进布隆不写表;整段全是 retention 才写 keys.bin,
