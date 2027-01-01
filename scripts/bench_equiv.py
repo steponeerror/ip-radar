@@ -38,17 +38,13 @@ epochs, epochs_md5, pythonhashseed};#2230 起多三个字段:`keys_n` =
   python3 bench_equiv.py compare a.jsonl b.jsonl
 
 哈希三层两臂比对(#2278,父票「1000 源扩容」,设计稿 D5/D6):键表
-原型(H1,scripts/proto_keytable.py)与今天查询路径的等价门。样本三层:
-① 留档统计表每第 40 个不同摘要、② 「留档有、现役键库没有」全量、
-③ 库里肯定没有的规范哈希;两臂 = 留档开关关 / 开各查一遍,规范化后
-逐键比字段路径。另带变异(删留档边车一条 → 差异恰好 1)与去源对比
-(带 / 不带留档建的两张表,keys.bin 摘要集合差恰等于层 ②)。
-
-量具就位,真跑等接缝(review-2281-r1 P1-1):真代码上 `_load_registry`
-返回的是 `ipdb._registry` 模块(单例 `default` 的模块级转发),同进程
-两次加载是同一个对象、分不了两臂;`hashret-equiv` 遇两臂同一对象
-退 2。真跑读数等接缝票(T25 / T27)定两臂翻法(独立实例 / 子进程各
-dump / 每查读开关)后在 B 步补。
+原型(H1)与今天查询路径的等价门。样本三层:① 留档统计表每第
+40 个不同摘要、② 「留档有、现役键库没有」全量、③ 库里肯定没有
+的规范哈希;两臂 = 子进程双 dump(#2282,修 review-2281-r1 P1-1
+同进程单例病):父进程串行起两个 `hashret-arm` 子进程各查一遍、
+整字典落 ndjson,父进程只读文件比行;臂只由子进程环境变量决定
+(开臂 IP_RADAR_KEYTABLE=1 + IP_RADAR_KEYTABLE_DIR=表根,关臂显式
+=0),父进程自己的 os.environ 一字不改。另带变异与去源对比(不变)。
 """
 from __future__ import annotations
 
@@ -60,6 +56,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -383,11 +380,12 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
 
 # ── 哈希三层两臂比对(#2278,设计稿 D5 / D6)──────────────────────
 
-# 键表读侧开关(设计稿 §13 排在 T25 / T27 的接缝票):master 今天没有
-# 这个环境变量、Registry 也不读它;量具按「开关在加载时读一次」
-# 的假说先写,两臂各加载一次注册表(§4.2);接缝票若定为每查读,这里
-# 改成查中翻环境变量,行为契约(退码 / 尾行)不变。
+# 键表读侧开关(T27 已进 master):_keytable.keytable_enabled() 每查
+# 现读 os.environ(== "1" 才算开),表根走 _KEYTABLE_DIR_ENV;量具自己
+# 的 os.environ 一字不改,两臂的区别只经子进程环境变量传递(#2282,
+# 修 review-2281-r1 P1-1 同进程单例病)
 _KEYTABLE_ENV = "IP_RADAR_KEYTABLE"
+_KEYTABLE_DIR_ENV = "IP_RADAR_KEYTABLE_DIR"
 # 每第 40 个不同摘要抽 1 个(dev/facts-hashret-keytable/probe_server.py
 # 的 SAMPLE_EVERY 同法,目标 ~10 万层 ① 样本)
 _HASHRET_SAMPLE_EVERY = 40
@@ -570,26 +568,101 @@ class _OpenCounter:
         return counted
 
 
+_SPAWN_LOG_TAIL = 30
+
+
+def _keytable_enabled_now() -> bool:
+    """读侧开关现读(#2282):_keytable.keytable_enabled() 每查现读
+    os.environ,子进程臂只看环境;薄包一层免得测试替身去摸两个模块。"""
+    from ipdb import _keytable
+    return _keytable.keytable_enabled()
+
+
+def _spawn_arm(role: str, data: Path, keys: Path, out: Path,
+               env: dict) -> int:
+    """起一个 hashret-arm 子进程(#2282 唯一接缝,测试替身只换这里):
+    stdout/stderr 都落 out 同目录的 <role>.stdout.log,不走管道
+    (没有排空问题,也就没有管道满死锁);不设超时,卡住交给外部
+    看门狗与人工,量具自己不定生死。"""
+    data, keys, out = Path(data), Path(keys), Path(out)
+    log = open(out.with_suffix(".stdout.log"), "w")
+    try:
+        return subprocess.run(
+            [sys.executable, str(_SCRIPTS / "bench_equiv.py"), "hashret-arm",
+             "--data", str(data), "--keys", str(keys), "--out", str(out)],
+            env=env, stdout=log, stderr=subprocess.STDOUT).returncode
+    finally:
+        log.close()
+
+
+def cmd_hashret_arm(data: Path, keys: Path, out: Path) -> int:
+    """单臂子进程入口(#2282 §4.3,由 cmd_hashret_equiv 起进程):
+    读 keys.jsonl(每行 {layer,key}),每键 lookup_key_with_input(...)[0]
+    整字典落 out(结果行 + 摘要行);臂由环境变量决定——开臂
+    IP_RADAR_KEYTABLE=1(+IP_RADAR_KEYTABLE_DIR 表根),关臂显式 =0,
+    本命令自己不翻任何开关。摘要行 kind=hashret-arm-summary,带
+    enabled / _keytable.status() / n / 按层开库计数 / keys 文件 sha256 /
+    纪元指纹 / git 头 / PYTHONHASHSEED / 全文件 sha256(父进程双检
+    keys_sha256 + 全文件 sha256)。退码:0 正常;2 键清单为空。"""
+    from ipdb import _keytable
+    data, keys, out = Path(data), Path(keys), Path(out)
+    rows = [json.loads(l) for l in keys.read_text().splitlines() if l.strip()]
+    if not rows:
+        print("hashret-arm: 键清单为空,退 2", file=sys.stderr)
+        return 2
+    reg = _load_registry(data)
+    enabled = _keytable_enabled_now()
+    counter = _OpenCounter()
+    from ipdb import _hashretention as hr
+    orig_lookup_all = hr.lookup_all
+    hr.lookup_all = counter.wrap(orig_lookup_all)
+    lines: list[str] = []
+    try:
+        for row in rows:
+            counter.arm, counter.layer = ("new" if enabled else "old"), row["layer"]
+            result = reg.lookup_key_with_input(row["key"],
+                                               enforce_key_types=False)[0]
+            lines.append(_canonical({"layer": row["layer"], "key": row["key"],
+                                     "result": result}))
+    finally:
+        hr.lookup_all = orig_lookup_all
+    epochs, epochs_md5 = _epochs_fingerprint(reg)
+    summary = {"schema": SCHEMA, "kind": "hashret-arm-summary",
+               "enabled": enabled, "status": _keytable.status(),
+               "n": len(rows), "opens": counter.opens["new" if enabled else "old"],
+               "keys_sha256": _file_sha256(keys),
+               "epochs": epochs, "epochs_md5": epochs_md5,
+               "git_head": _git_head(),
+               "pythonhashseed": os.environ.get("PYTHONHASHSEED"),
+               "sha256": _sha256_of_lines(lines)}
+    out.write_text("\n".join(lines + [_canonical(summary)]) + "\n")
+    return 0
+
+
 def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
                       table: Path, arm: str = "old-vs-new",
                       only_layer: int | None = None, limit: int | None = None,
-                      ledger_out: Path | None = None) -> int:
-    """两臂逐键比对(#2278 §4.2 第 2 条):旧臂(开关关)与新臂(开,
-    表目录经 IP_RADAR_KEYTABLE 环境变量)各加载一次注册表,逐键
-    lookup_key_with_input(...)[0] 规范化比对。退码:0 全同;1 有差异
-    (over_5y 毛刺条数非 0 同样退 1,裁决 R4 甲);2 前置不对(样本
-    sha 不符 / covered=false / 两臂纪元不同 / 两臂同一注册表对象 /
-    样本空)。注意:真代码上两臂是同一个 `_registry` 单例,本命令会
-    退 2;量具真跑等接缝票 T25 / T27 定两臂翻法(见模块 docstring)。"""
+                      ledger_out: Path | None = None,
+                      dumps_dir: Path | None = None) -> int:
+    """两臂逐键比对(#2282 子进程双 dump 版):父进程串行起两个
+    hashret-arm 子进程各查一遍、各落一份 ndjson,父进程只读文件比行;
+    两臂的区别只在子进程环境变量(开臂 =1 + 表根,关臂显式 =0),
+    父进程自己的 os.environ 一字不改。退码:0 全同;1 有差异(over_5y
+    毛刺批量重跑一致也单列,毛刺条数非 0 同样退 1,R4 甲);2 前置
+    不对(样本 sha 不符 / 表目录认不出 / covered=false / 样本空 /
+    子进程退非零 / 两臂 (layer,key) 序列、键清单 sha、纪元指纹、git
+    头、PYTHONHASHSEED 不同 / 开关没按吩咐开、键表没装上或降级 /
+    旧臂层 ① 一条留档块都没有)。"""
+    from ipdb._sources._lmdb import read_ptr
     data, samples, samples_summary, table = (Path(data), Path(samples),
                                              Path(samples_summary),
                                              Path(table))
-    raw = samples.read_text()
     summary = json.loads(samples_summary.read_text())
     if summary.get("sha256") != _file_sha256(samples):
         print("hashret-equiv: 样本文件 sha256 与摘要不符", file=sys.stderr)
         return 2
-    rows = [json.loads(l) for l in raw.splitlines() if l.strip()]
+    rows = [json.loads(l) for l in samples.read_text().splitlines()
+            if l.strip()]
     if only_layer is not None:
         rows = [r for r in rows if r["layer"] == only_layer]
     if limit is not None:
@@ -598,86 +671,185 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
         print("hashret-equiv: 过滤后样本为 0,没验到任何键,退 2",
               file=sys.stderr)
         return 2
+
+    # 认表根(#2282):IP_RADAR_KEYTABLE_DIR 要表根不是纪元目录;
+    # 平铺的纪元目录(自带 meta.json)先包成表根(根下 keytable.keys.
+    # <纪元> + keytable.keys.ptr);old-vs-old 不用表,跳过
+    root = epoch_dir = None
     if arm != "old-vs-old":
-        meta = json.loads((table / "meta.json").read_text())
+        if (table / "meta.json").is_file():
+            epoch_dir = table
+            root = table.parent
+        elif (table / "keytable.keys.ptr").is_file():
+            root = table
+            epoch = read_ptr(root / "keytable.keys.ptr")
+            epoch_dir = (root / f"keytable.keys.{epoch}"
+                         if epoch is not None else None)
+        if root is None or epoch_dir is None or \
+                not (epoch_dir / "meta.json").is_file():
+            print("hashret-equiv: 表目录认不出:既不是 keytable.keys.<纪元>"
+                  " 也不是带 ptr 的表根;平铺的表先包成表根(根下放 "
+                  "keytable.keys.<纪元> 目录与 keytable.keys.ptr),退 2",
+                  file=sys.stderr)
+            return 2
+        try:
+            meta = json.loads((epoch_dir / "meta.json").read_text())
+        except (OSError, ValueError):
+            meta = {}
         if not meta.get("retention", {}).get("covered"):
-            print(f"hashret-equiv: {table} meta.retention.covered=false,"
+            print(f"hashret-equiv: {epoch_dir} meta.retention.covered=false,"
                   "两臂没法比,退 2", file=sys.stderr)
             return 2
 
-    def _load(with_table: bool):
-        if with_table:
-            os.environ[_KEYTABLE_ENV] = str(table)
+    dumps_dir = (Path(dumps_dir) if dumps_dir else
+                 Path(tempfile.mkdtemp(prefix="hashret-equiv-")))
+    dumps_dir.mkdir(parents=True, exist_ok=True)
+    keys_path = dumps_dir / "keys.jsonl"
+    keys_path.write_text("\n".join(_canonical({"layer": r["layer"],
+                                               "key": r["key"]})
+                                  for r in rows) + "\n")
+
+    def _env_for(role: str) -> dict:
+        env = dict(os.environ)
+        on = role == "new" and arm == "old-vs-new"
+        env[_KEYTABLE_ENV] = "1" if on else "0"  # 关臂显式 0,不吃宿主残留
+        if on:
+            env[_KEYTABLE_DIR_ENV] = str(root)
         else:
-            os.environ.pop(_KEYTABLE_ENV, None)
-        reg = _load_registry(data)
-        return reg, _epochs_fingerprint(reg)[1]
+            env.pop(_KEYTABLE_DIR_ENV, None)
+        return env
 
-    reg_old, md5_old = _load(False)
-    reg_new, md5_new = _load(arm == "old-vs-new")
-    if reg_old is reg_new:
-        # 真代码上 _load_registry 返回 _registry 模块(单例 default 的
-        # 模块级转发),两次加载同一实例、第二臂把旧臂也翻成新状态,
-        # diff 与纪元 md5 恒等 → 假绿;宁可退 2 不出假等价
-        # (review-2281-r1 P1-1 / OCR-2281-1)
-        print("hashret-equiv: 两次加载返回同一个注册表对象"
-              "(_registry 单例),同进程分不了两臂,退 2", file=sys.stderr)
-        os.environ.pop(_KEYTABLE_ENV, None)  # 早退在 try/finally 前,顺手清
-        return 2
-    if md5_old != md5_new:
-        print("hashret-equiv: 两臂注册表纪元指纹不同,不是同一份副本,"
-              "退 2", file=sys.stderr)
-        os.environ.pop(_KEYTABLE_ENV, None)  # 同上:早退在 try/finally 前
+    def _run_pair(keys_file: Path, old_out: Path, new_out: Path) -> int:
+        for role, out in (("old", old_out), ("new", new_out)):
+            rc = _spawn_arm(role, data, keys_file, out, _env_for(role))
+            if rc != 0:
+                log = out.with_suffix(".stdout.log")
+                if log.is_file():
+                    print(f"hashret-equiv: 子进程 {role} 退 {rc},日志末 "
+                          f"{_SPAWN_LOG_TAIL} 行:", file=sys.stderr)
+                    for line in log.read_text().splitlines()[-_SPAWN_LOG_TAIL:]:
+                        print(line, file=sys.stderr)
+                else:
+                    print(f"hashret-equiv: 子进程 {role} 退 {rc}(无日志)",
+                          file=sys.stderr)
+                return rc
+        return 0
+
+    rc = _run_pair(keys_path, dumps_dir / "old.ndjson",
+                   dumps_dir / "new.ndjson")
+    if rc != 0:
         return 2
 
-    counter = _OpenCounter()
-    from ipdb import _hashretention as hr
-    orig_lookup_all = hr.lookup_all
-    hr.lookup_all = counter.wrap(orig_lookup_all)
+    def _read_dump(path: Path):
+        lines = path.read_text().splitlines()
+        try:
+            return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
+        except (IndexError, ValueError):
+            return None, []
+
+    old_sum, old_recs = _read_dump(dumps_dir / "old.ndjson")
+    new_sum, new_recs = _read_dump(dumps_dir / "new.ndjson")
+
+    def _bad(msg: str) -> int:
+        print(f"hashret-equiv: {msg},退 2", file=sys.stderr)
+        return 2
+
+    for name, arm_sum in (("旧臂", old_sum), ("新臂", new_sum)):
+        if not isinstance(arm_sum, dict) or \
+                arm_sum.get("kind") != "hashret-arm-summary":
+            return _bad(f"{name} dump 末行不是 hashret-arm-summary")
+    if old_sum["n"] != len(rows) or new_sum["n"] != len(rows):
+        return _bad("子进程键数与样本行数不符")
+    seq_old = [(r["layer"], r["key"]) for r in old_recs]
+    seq_new = [(r["layer"], r["key"]) for r in new_recs]
+    if seq_old != seq_new or seq_old != [(r["layer"], r["key"]) for r in rows]:
+        return _bad("两臂 (layer, key) 序列不同")
+    if old_sum["keys_sha256"] != new_sum["keys_sha256"]:
+        return _bad("两臂键清单 sha256 不同")
+    if old_sum["epochs_md5"] != new_sum["epochs_md5"]:
+        return _bad("两臂注册表纪元指纹不同,不是同一份副本")
+    if old_sum["git_head"] != new_sum["git_head"]:
+        return _bad("两臂 git 头不同")
+    if old_sum["pythonhashseed"] != new_sum["pythonhashseed"]:
+        if old_sum["pythonhashseed"] is None and \
+                new_sum["pythonhashseed"] is None:
+            print("警告:两臂都没设 PYTHONHASHSEED,键序可能不确定",
+                  file=sys.stderr)
+        else:
+            return _bad("两臂 PYTHONHASHSEED 不同")
+    if old_sum["enabled"] is not False:
+        return _bad("旧臂子进程报开关是开的")
+    if new_sum["enabled"] != (arm == "old-vs-new"):
+        return _bad("新臂子进程报开关没按吩咐开")
+    if arm == "old-vs-new":
+        st = new_sum.get("status") or {}
+        if st.get("epoch") is None or not st.get("retention_covered") \
+                or st.get("degraded"):
+            return _bad(f"新臂键表状态不对:status={st}")
+    # 空留档守卫(R2 采纳):留档库没开成 = 比了等于没比。层 ① 结果
+    # 真带留档时 result 顶层出 "retention" 键(_registry 只在确有留档
+    # 行时出键);一条都没有就退 2,不出假等价
+    l1_old = [r for r in old_recs if r["layer"] == 1]
+    if l1_old and not any("retention" in r["result"] for r in l1_old):
+        return _bad("旧臂层 ① 一条留档块都没有:留档库没开成,"
+                    "比了等于没比")
+
     ledger: list[dict] = []
     time_flakes = 0
     diff_keys: list[str] = []
-    try:
-        for row in rows:
-            key, layer = row["key"], row["layer"]
-            counter.arm, counter.layer = "old", layer
-            so = _canonical(reg_old.lookup_key_with_input(
-                key, enforce_key_types=False)[0])
-            counter.arm = "new"
-            sn = _canonical(reg_new.lookup_key_with_input(
-                key, enforce_key_types=False)[0])
-            if so == sn:
-                ledger.append({"layer": layer, "key": key,
-                               "sha_old": so, "sha_new": sn})
-                continue
-            paths = [p.split(":")[0] for p in _diff_paths(json.loads(so),
-                                                          json.loads(sn))]
-            # over_5y 按 time.time() 现算(_registry 留档段),两臂相隔
-            # 微秒、只有正好卡五年线的哈希会翻:立刻两臂各重跑一次,
-            # 重跑仍不同 = 真差异,重跑相同 = 时钟毛刺单列(R4 甲:
-            # 毛刺条数非 0 判红,见函数尾返回行)
-            if paths and all(p.endswith("over_5y") for p in paths):
-                counter.pause = True
-                so2 = _canonical(reg_old.lookup_key_with_input(
-                    key, enforce_key_types=False)[0])
-                sn2 = _canonical(reg_new.lookup_key_with_input(
-                    key, enforce_key_types=False)[0])
-                counter.pause = False
-                if so2 != sn2:
-                    diff_keys.append(key)
-                else:
-                    time_flakes += 1
-            else:
-                diff_keys.append(key)
-            ledger.append({"layer": layer, "key": key,
+    flake_rows: list[dict] = []
+    for ro, rn in zip(old_recs, new_recs):
+        so, sn = _canonical(ro), _canonical(rn)
+        if so == sn:
+            ledger.append({"layer": ro["layer"], "key": ro["key"],
                            "sha_old": so, "sha_new": sn})
-    finally:
-        hr.lookup_all = orig_lookup_all
-        os.environ.pop(_KEYTABLE_ENV, None)
+            continue
+        paths = [p.split(":")[0] for p in _diff_paths(ro["result"],
+                                                       rn["result"])]
+        # over_5y 按 time.time() 现算(_registry 留档段),两臂相隔
+        # 微秒、只有正好卡五年线的哈希会翻:批量重跑一次,重跑仍不同
+        # = 真差异,重跑相同 = 时钟毛刺单列
+        if paths and all(p.endswith("over_5y") for p in paths):
+            flake_rows.append({"layer": ro["layer"], "key": ro["key"]})
+        else:
+            diff_keys.append(ro["key"])
+        ledger.append({"layer": ro["layer"], "key": ro["key"],
+                       "sha_old": so, "sha_new": sn})
+    if flake_rows:
+        # 批量重跑(#2282):候选合一份清单,两臂各再起一次子进程;
+        # 重跑的开库计数不进读数
+        rerun_keys = dumps_dir / "rerun.jsonl"
+        rerun_keys.write_text("\n".join(_canonical(r) for r in flake_rows)
+                              + "\n")
+        rc2 = _run_pair(rerun_keys, dumps_dir / "rerun-old.ndjson",
+                        dumps_dir / "rerun-new.ndjson")
+        if rc2 != 0:
+            return 2
+        _, rerun_old = _read_dump(dumps_dir / "rerun-old.ndjson")
+        _, rerun_new = _read_dump(dumps_dir / "rerun-new.ndjson")
+        by_key_new = {r["key"]: _canonical(r) for r in rerun_new}
+        for r in rerun_old:
+            sn2 = by_key_new.get(r["key"])
+            if sn2 is None or _canonical(r) != sn2:
+                diff_keys.append(r["key"])
+            else:
+                time_flakes += 1
     if ledger_out is not None:
         Path(ledger_out).write_text(
             "\n".join(json.dumps(r, ensure_ascii=False, sort_keys=True)
                       for r in ledger) + "\n")
+
+    def _arm_line(name: str, arm_sum: dict, path: Path) -> None:
+        st = arm_sum.get("status") or {}
+        opens = arm_sum.get("opens") or [0, 0, 0, 0]
+        print(f"arm {name}: enabled={arm_sum['enabled']} "
+              f"epoch={st.get('epoch')} n={arm_sum['n']} "
+              f"opens=[{','.join(str(x) for x in opens)}] "
+              f"dump={path} sha256={arm_sum['sha256'][:12]}")
+
+    _arm_line("old", old_sum, dumps_dir / "old.ndjson")
+    _arm_line("new", new_sum, dumps_dir / "new.ndjson")
+    print(f"dumps: dir={dumps_dir}")
     layer_of = {r["key"]: r["layer"] for r in rows}  # O(n) 一次建,
     # 免去逐差异键全量扫 rows 的 O(diff × n)(OCR-2281-2)
     per_layer_diff = {l: 0 for l in (1, 2, 3)}
@@ -686,10 +858,10 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
     n_l3 = sum(1 for r in rows if r["layer"] == 3)
     tail = (f"bench-equiv: hashret-equiv arm={arm} n={len(rows)} "
             f"diff={len(diff_keys)} "
-            f"opens_old={sum(counter.opens['old'])} "
-            f"opens_new={sum(counter.opens['new'])}")
+            f"opens_old={sum(old_sum['opens'])} "
+            f"opens_new={sum(new_sum['opens'])}")
     if arm == "old-vs-new" and n_l3:
-        tail += (f" fp_rate_l3={counter.opens['new'][3] / n_l3:.4f}")
+        tail += f" fp_rate_l3={new_sum['opens'][3] / n_l3:.4f}"
     tail += f" time_flakes={time_flakes}"
     print(tail)
     print("diff_by_layer: " + " ".join(f"l{l}={per_layer_diff[l]}"
@@ -697,7 +869,7 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
     for k in diff_keys[:20]:
         print(f"  diff: {k}")
     if time_flakes:
-        print(f"警告:over_5y 时钟毛刺 {time_flakes} 条(重跑后一致),"
+        print(f"警告:over_5y 时钟毛刺 {time_flakes} 条(批量重跑后一致),"
               "判据要求 0,回报主会话", file=sys.stderr)
     # R4 甲(任务书 §8,主会话 2027-01-01 裁):宁多报红——毛刺条数
     # 非 0 与 diff 非 0 同样退 1,不自行放宽(修 review-2281-r1 P2-1)
@@ -804,15 +976,17 @@ def main(argv=None) -> int:
                     help="样本摘要 json(含 sha256,后面三步校验用)")
     he = sub.add_parser(
         "hashret-equiv",
-        help="键表两臂逐键等价门(#2278):开关关 / 开各查一遍,"
-             "规范化逐键比(量具就位;真代码上 registry 是单例、真跑等"
-             "T25 / T27 接缝定两臂翻法,两臂同对象退 2)")
+        help="键表两臂逐键等价门(#2278):子进程双 dump(#2282),"
+             "开关关 / 开各起一个子进程各查一遍、各落一份 dump,父进程"
+             "比行;两臂区别只在子进程环境变量")
     he.add_argument("--data", required=True, help="镜像副本目录(只读)")
     he.add_argument("--samples", required=True,
                     help="hashret-samples 的样本 jsonl")
     he.add_argument("--samples-summary", required=True,
                     help="hashret-samples 的摘要 json(校验样本 sha256)")
-    he.add_argument("--table", required=True, help="H1 的表目录")
+    he.add_argument("--table", required=True,
+                    help="H1 的表目录:表根(含 keytable.keys.ptr)或平铺的"
+                         "纪元目录(自带 meta.json,父目录要能放 ptr)")
     he.add_argument("--arm", choices=("old-vs-new", "old-vs-old"),
                     default="old-vs-new",
                     help="old-vs-old = 两臂都关,自检必须 diff=0")
@@ -822,6 +996,17 @@ def main(argv=None) -> int:
                          "序,K 条偏向一类键,外推不是全程均值)")
     he.add_argument("--ledger-out", default=None,
                     help="逐键台账 jsonl(证据不灭失)")
+    he.add_argument("--dumps-dir", default=None,
+                    help="两臂 dump 与子进程日志的落点(缺省临时目录)")
+    ha = sub.add_parser(
+        "hashret-arm",
+        help="由 hashret-equiv 起的子进程入口(#2282):单臂查一遍落 dump;"
+             "臂只看环境变量(IP_RADAR_KEYTABLE=1 开 / =0 关)")
+    ha.add_argument("--data", required=True, help="镜像副本目录(只读)")
+    ha.add_argument("--keys", required=True,
+                    help="键清单 jsonl(每行 {layer,key})")
+    ha.add_argument("--out", required=True,
+                    help="dump 落点:结果行 + hashret-arm-summary 摘要行")
     hm = sub.add_parser(
         "hashret-mutate",
         help="变异(#2278):复制留档小文件、只删一条 8 字节,头不动")
@@ -851,12 +1036,15 @@ def main(argv=None) -> int:
                                    Path(a.sidecar_dir), Path(a.table),
                                    a.n_l1, a.n_l3, a.seed, Path(a.out),
                                    Path(a.summary_out))
+    if a.cmd == "hashret-arm":
+        return cmd_hashret_arm(Path(a.data), Path(a.keys), Path(a.out))
     if a.cmd == "hashret-equiv":
         return cmd_hashret_equiv(
             Path(a.data), Path(a.samples), Path(a.samples_summary),
             Path(a.table), arm=a.arm, only_layer=a.only_layer,
             limit=a.limit,
-            ledger_out=Path(a.ledger_out) if a.ledger_out else None)
+            ledger_out=Path(a.ledger_out) if a.ledger_out else None,
+            dumps_dir=Path(a.dumps_dir) if a.dumps_dir else None)
     if a.cmd == "hashret-mutate":
         return cmd_hashret_mutate(Path(a.sidecar), a.digest, Path(a.out))
     if a.cmd == "hashret-desource":

@@ -633,21 +633,84 @@ def _write_samples(tmp_path, rows):
 
 
 def _equiv_table(tmp_path, covered=True):
+    # 纪元目录(自带 meta.json)+ 父目录的 ptr:父进程认表根要两样都看(#2282)
     table = tmp_path / "table"
     table.mkdir(exist_ok=True)
     (table / "meta.json").write_text(json.dumps(
         {"retention": {"covered": covered}}))
+    (tmp_path / "keytable.keys.ptr").write_text("2")
     return table
 
 
-def _run_equiv(tmp_path, monkeypatch, fake, rows, arm="old-vs-new",
-               only_layer=None, table=None, ledger=True, tamper=False):
-    def loader(data):
-        # 两臂各加载一次:每次给一个新假体,在环境变量还挂着时打臂标
-        fake2 = _ArmRegistry(fake.mode)
-        fake2.is_new = _os.environ.get(bench_equiv._KEYTABLE_ENV) is not None
-        return fake2
-    monkeypatch.setattr(bench_equiv, "_load_registry", loader)
+class _FakeArmWriter:
+    """_spawn_arm 替身(#2282 §6.1):按 role 持久一个 _ArmRegistry
+    (flaky 的「首查不同、重跑一致」要跨两次子进程成立),按 keys 文件
+    回写 hashret-arm 形状的 dump;enabled / 臂标从收到的环境变量算,
+    不按量具期望什么返回。"""
+
+    def __init__(self, mode="identical", opens_by_role=None,
+                 status_by_role=None, epochs_md5="0" * 32,
+                 rc_by_role=None, git_head="deadbee",
+                 enabled_by_role=None, l1_no_retention=False):
+        self.mode = mode
+        self.opens_by_role = opens_by_role or {}
+        self.status_by_role = status_by_role or {}
+        self.epochs_md5 = epochs_md5
+        self.rc_by_role = rc_by_role or {}
+        self.git_head = git_head
+        self.enabled_by_role = enabled_by_role or {}
+        self.l1_no_retention = l1_no_retention
+        self.calls = []
+        self.fakes = {}
+
+    def __call__(self, role, data, keys, out, env):
+        self.calls.append((role, env.get(bench_equiv._KEYTABLE_ENV),
+                           env.get("IP_RADAR_KEYTABLE_DIR")))
+        rc = self.rc_by_role.get(role, 0)
+        if rc != 0:
+            out.with_suffix(".stdout.log").write_text(
+                "Traceback (most recent call last):\n  boom\n")
+            return rc
+        fake = self.fakes.setdefault(role, _ArmRegistry(self.mode))
+        fake.is_new = env.get(bench_equiv._KEYTABLE_ENV) == "1"
+        rows = [json.loads(l) for l in Path(keys).read_text().splitlines()
+                if l.strip()]
+        lines = []
+        for row in rows:
+            result = fake.lookup_key_with_input(row["key"],
+                                                enforce_key_types=False)[0]
+            if row["layer"] == 1 and not self.l1_no_retention:
+                # 真行为:留档库开成时层 ① 结果带顶层 retention 块
+                result = dict(result)
+                result["retention"] = {"covered": True, "over_5y": False}
+            lines.append(bench_equiv._canonical(
+                {"layer": row["layer"], "key": row["key"],
+                 "result": result}))
+        enabled = self.enabled_by_role.get(
+            role, env.get(bench_equiv._KEYTABLE_ENV) == "1")
+        status = self.status_by_role.get(role, {
+            "epoch": None, "retention_covered": None, "degraded": False}
+            if role == "old" else
+            {"epoch": 2, "retention_covered": True, "degraded": False})
+        md5 = (self.epochs_md5[role] if isinstance(self.epochs_md5, dict)
+               else self.epochs_md5)
+        summary = {"schema": bench_equiv.SCHEMA,
+                   "kind": "hashret-arm-summary", "enabled": enabled,
+                   "status": status, "n": len(rows),
+                   "opens": self.opens_by_role.get(role, [0, 0, 0, 0]),
+                   "keys_sha256": bench_equiv._file_sha256(Path(keys)),
+                   "epochs": {}, "epochs_md5": md5,
+                   "git_head": self.git_head, "pythonhashseed": None,
+                   "sha256": bench_equiv._sha256_of_lines(lines)}
+        Path(out).write_text(
+            "\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
+        return 0
+
+
+def _run_equiv(tmp_path, monkeypatch, writer, rows, arm="old-vs-new",
+               only_layer=None, table=None, ledger=True, tamper=False,
+               dumps_dir=None):
+    monkeypatch.setattr(bench_equiv, "_spawn_arm", writer)
     p, summ = _write_samples(tmp_path, rows)
     if tamper:
         summ.write_text(json.dumps({"sha256": "0" * 64}))
@@ -656,7 +719,8 @@ def _run_equiv(tmp_path, monkeypatch, fake, rows, arm="old-vs-new",
     ledger_out = tmp_path / "ledger.jsonl" if ledger else None
     rc = bench_equiv.cmd_hashret_equiv(tmp_path, p, summ, table, arm=arm,
                                        only_layer=only_layer,
-                                       ledger_out=ledger_out)
+                                       ledger_out=ledger_out,
+                                       dumps_dir=dumps_dir)
     return rc, ledger_out
 
 
@@ -665,17 +729,107 @@ def _hash_rows(keys):
             for i, k in enumerate(keys)]
 
 
+def test_hashret_equiv_real_subprocess_old_vs_old(tmp_path, capsys):
+    """真子进程双 dump(#2282 第 0 步,不替换任何接缝):空数据目录、
+    3 条层 ③ 键,old-vs-old 必须退 0、两份 dump 各 4 行、尾行 diff=0
+    且 opens_old=3 opens_new=3(每键留档 lookup_all 各 1 次)。"""
+    data = tmp_path / "empty"
+    data.mkdir()
+    keys = bench_equiv.gen_miss_keys(random.Random(1), 3, "hash")
+    rows = [{"layer": 3, "key": k,
+             "digest": bench_equiv._retention_digest_u64(k)}
+            for k in keys]
+    p, summ = _write_samples(tmp_path, rows)
+    table = tmp_path / "t"
+    table.mkdir()
+    dumps = tmp_path / "dumps"
+    rc = bench_equiv.main([
+        "hashret-equiv", "--data", str(data), "--samples", str(p),
+        "--samples-summary", str(summ), "--table", str(table),
+        "--arm", "old-vs-old", "--dumps-dir", str(dumps)])
+    assert rc == 0
+    for role in ("old", "new"):
+        lines = (dumps / f"{role}.ndjson").read_text().splitlines()
+        assert len(lines) == 4  # 3 结果 + 摘要
+    out = capsys.readouterr().out
+    assert "diff=0" in out and "opens_old=3 opens_new=3" in out
+
+
+def test_hashret_arm_dumps_rows_and_summary(tmp_path, monkeypatch):
+    """子进程那一侧(进程内):整字典落盘、摘要 kind / enabled / n /
+    opens / sha256 各就各位;开关关时 enabled False;空键清单退 2。"""
+    from ipdb import _hashretention as hr
+    calls = {"n": 0}
+
+    def counting(root, key, *a, **k):
+        calls["n"] += 1
+        return None  # 不调真函数:假根会抛 RetentionUnavailable,计数不需要
+
+    monkeypatch.setattr(hr, "lookup_all", counting)
+
+    class _ArmFake:
+        def enabled_sources(self):
+            return []
+
+        def lookup_key_with_input(self, key, asof=None,
+                                  enforce_key_types=False):
+            if bench_equiv._keytable_enabled_now():
+                hr.lookup_all("root", key)
+            return ({"sources": ["s"], "extra": {"retention":
+                    {"covered": True, "over_5y": False}}}, None, [])
+
+    monkeypatch.setattr(bench_equiv, "_load_registry",
+                        lambda data: _ArmFake())
+    keys_p = tmp_path / "keys.jsonl"
+    ks = [_canon_of(i) for i in range(1, 4)]
+    keys_p.write_text("\n".join(
+        json.dumps({"layer": i, "key": k}, sort_keys=True)
+        for i, k in enumerate(ks, 1)) + "\n")
+    out_p = tmp_path / "arm.ndjson"
+    monkeypatch.setenv(bench_equiv._KEYTABLE_ENV, "1")
+    rc = bench_equiv.cmd_hashret_arm(tmp_path, keys_p, out_p)
+    assert rc == 0
+    lines = out_p.read_text().splitlines()
+    recs = [json.loads(l) for l in lines[:3]]
+    summ = json.loads(lines[3])
+    assert [r["layer"] for r in recs] == [1, 2, 3]
+    assert recs[0]["result"] == {"sources": ["s"], "extra":
+                                 {"retention": {"covered": True,
+                                                "over_5y": False}}}
+    assert summ["kind"] == "hashret-arm-summary" and summ["enabled"] is True
+    assert summ["n"] == 3 and summ["opens"] == [0, 1, 1, 1]
+    assert summ["sha256"] == bench_equiv._sha256_of_lines(lines[:3])
+    assert summ["keys_sha256"] == bench_equiv._file_sha256(keys_p)
+    # 开关关:enabled False,开库计数归旧臂列(空)——不开库
+    monkeypatch.setenv(bench_equiv._KEYTABLE_ENV, "0")
+    out2 = tmp_path / "arm-off.ndjson"
+    rc2 = bench_equiv.cmd_hashret_arm(tmp_path, keys_p, out2)
+    assert rc2 == 0
+    assert json.loads(out2.read_text().splitlines()[3])["enabled"] is False
+    # 空键清单退 2
+    empty = tmp_path / "empty-keys.jsonl"
+    empty.write_text("")
+    assert bench_equiv.cmd_hashret_arm(tmp_path, empty,
+                                       tmp_path / "x.ndjson") == 2
+
+
 def test_hashret_equiv_identical_exit_0(tmp_path, monkeypatch):
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
-                       _hash_rows(keys))
+    table = _equiv_table(tmp_path)
+    writer = _FakeArmWriter("identical")
+    snap = dict(_os.environ)
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys),
+                       table=table)
     assert rc == 0
-    assert _os.environ.get(bench_equiv._KEYTABLE_ENV) is None  # 收尾要清
+    assert dict(_os.environ) == snap  # 父进程环境前后一字不变(#2282)
+    # 关臂显式 0 且无表根;开臂 1 + 表根(#2282)
+    assert writer.calls == [("old", "0", None),
+                            ("new", "1", str(table.parent))]
 
 
 def test_hashret_equiv_missing_retention_exit_1(tmp_path, monkeypatch):
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, ledger = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("missing"),
+    rc, ledger = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("missing"),
                             _hash_rows(keys))
     assert rc == 1
     # 台账逐键落盘:证据不灭失,差异条数可只凭台账复核
@@ -685,14 +839,16 @@ def test_hashret_equiv_missing_retention_exit_1(tmp_path, monkeypatch):
 
 def test_hashret_equiv_samples_sha_mismatch_exit_2(tmp_path, monkeypatch):
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+    writer = _FakeArmWriter("identical")
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer,
                        _hash_rows(keys), tamper=True)
     assert rc == 2
+    assert writer.calls == []  # 前置不过,一个子进程都不该起
 
 
 def test_hashret_equiv_covered_false_exit_2(tmp_path, monkeypatch):
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
                        _hash_rows(keys), table=_equiv_table(tmp_path,
                                                             covered=False))
     assert rc == 2
@@ -701,83 +857,102 @@ def test_hashret_equiv_covered_false_exit_2(tmp_path, monkeypatch):
 def test_hashret_equiv_empty_after_filter_exit_2(tmp_path, monkeypatch):
     rows = _hash_rows([_canon_of(1)])
     rows[0]["layer"] = 2
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("identical"),
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
                        rows, only_layer=3)
     assert rc == 2
 
 
 def test_hashret_equiv_old_vs_old_exit_0(tmp_path, monkeypatch):
     """自检臂:两臂都关。假注册表若真被翻开关就会差(old-vs-old 下
-    新臂环境变量也不设),diff=0 同时证明量具没把开关漏翻。"""
+    两臂都显式 0),diff=0 同时证明量具没把开关漏翻。"""
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("missing"),
+    writer = _FakeArmWriter("missing")
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer,
                        _hash_rows(keys), arm="old-vs-old")
     assert rc == 0
+    assert [c[1] for c in writer.calls] == ["0", "0"]
 
 
-def test_hashret_equiv_same_registry_object_exit_2(tmp_path, monkeypatch):
-    """两臂同一注册表对象 = 同进程分不了两臂,退 2 不落 ledger
-    (review-2281-r1 P1-1:真代码上 _load_registry 返回 _registry 模块
-    单例,测试替身每次 new 假体把这条盖住了;loader 返回同一对象钉住)。"""
-    fake = _ArmRegistry("missing")
-
-    def loader(data):
-        fake.is_new = _os.environ.get(bench_equiv._KEYTABLE_ENV) is not None
-        return fake
-    monkeypatch.setattr(bench_equiv, "_load_registry", loader)
+def test_hashret_equiv_child_failure_exit_2(tmp_path, monkeypatch, capsys):
+    """子进程退非零:日志末几行进 stderr,退 2,台账不落。"""
     keys = [_canon_of(i) for i in range(1, 4)]
-    p, summ = _write_samples(tmp_path, _hash_rows(keys))
-    ledger_out = tmp_path / "ledger.jsonl"
-    rc = bench_equiv.cmd_hashret_equiv(tmp_path, p, summ,
-                                       _equiv_table(tmp_path),
-                                       ledger_out=ledger_out)
+    writer = _FakeArmWriter("identical", rc_by_role={"new": 3})
+    rc, ledger = _run_equiv(tmp_path, monkeypatch, writer,
+                            _hash_rows(keys))
     assert rc == 2
-    assert not ledger_out.exists()
-    assert _os.environ.get(bench_equiv._KEYTABLE_ENV) is None  # 收尾要清
+    assert "boom" in capsys.readouterr().err
+    assert ledger is None or not Path(ledger).exists()
 
 
-def test_hashret_equiv_over5y_flake_single_column(tmp_path, monkeypatch):
-    """首查不同、重跑一致 = over_5y 时钟毛刺:单列不计 diff,但毛刺
-    条数非 0 同样退 1(R4 甲:宁多报红,主会话 2027-01-01 裁,修
-    review-2281-r1 P2-1);一直不同 = 真差异,也退 1。"""
+def test_hashret_equiv_epochs_mismatch_exit_2(tmp_path, monkeypatch):
+    """两臂纪元指纹不同 = 不是同一份副本(H2 契约原有),退 2。"""
     keys = [_canon_of(i) for i in range(1, 4)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("flaky"),
-                       _hash_rows(keys))
-    assert rc == 1
-    rc1, _ = _run_equiv(tmp_path, monkeypatch, _ArmRegistry("persistent"),
+    writer = _FakeArmWriter("identical",
+                            epochs_md5={"old": "a" * 32, "new": "b" * 32})
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys))
+    assert rc == 2
+
+
+def test_hashret_equiv_new_arm_not_enabled_exit_2(tmp_path, monkeypatch):
+    """新臂子进程报开关没开 = 门没有判别力,退 2(顶替旧
+    「两臂同一注册表对象」守卫,#2282)。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    writer = _FakeArmWriter("identical", enabled_by_role={"new": False})
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys))
+    assert rc == 2
+
+
+def test_hashret_equiv_l1_without_retention_exit_2(tmp_path, monkeypatch):
+    """空留档守卫(R2 采纳):层 ① 样本在旧臂一条顶层 retention 块
+    都没有 = 留档库没开成,比了等于没比,退 2;只要有一条带块就不触发。"""
+    rows = [{"layer": 1, "key": _canon_of(i), "digest": _u64_of(_canon_of(i))}
+            for i in (1, 2)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch,
+                       _FakeArmWriter("identical", l1_no_retention=True),
+                       rows)
+    assert rc == 2
+    d2 = tmp_path / "with-retention"
+    d2.mkdir()
+    rc2, _ = _run_equiv(d2, monkeypatch, _FakeArmWriter("identical"), rows)
+    assert rc2 == 0
+
+
+def test_hashret_equiv_over5y_flake_single_column(tmp_path, monkeypatch,
+                                                  capsys):
+    """首查不同、批量重跑一致 = over_5y 时钟毛刺:单列不计 diff,但
+    毛刺条数非 0 同样退 1(R4 甲);重跑只起两臂各一次、keys 只含候选;
+    一直不同 = 真差异,也退 1。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    dumps = tmp_path / "d"
+    writer = _FakeArmWriter("flaky")
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys),
+                       dumps_dir=dumps)
+    out = capsys.readouterr().out
+    assert rc == 1 and "time_flakes=3" in out and "diff=0" in out
+    assert len(writer.calls) == 4  # 第一遍 2 + 批量重跑 2
+    rerun = [json.loads(l)
+             for l in (dumps / "rerun.jsonl").read_text().splitlines()]
+    assert sorted(r["key"] for r in rerun) == sorted(keys)
+    d2 = tmp_path / "persistent"
+    d2.mkdir()
+    rc1, _ = _run_equiv(d2, monkeypatch, _FakeArmWriter("persistent"),
                         _hash_rows(keys))
     # 一直不同 = 真差异,退 1
     assert rc1 == 1
 
 
 def test_hashret_equiv_open_counter_matches(tmp_path, monkeypatch, capsys):
-    """开库计数仪表:假注册表只在开关开时调 _hashretention.lookup_all,
-    monkeypatch 包一层计数,次数必须与尾行 opens_new 一致、opens_old=0。"""
-    from ipdb import _hashretention as hr
-    calls = {"n": 0}
-    orig = hr.lookup_all
-
-    def counting(root, key, *a, **k):
-        calls["n"] += 1
-        return orig(root, key, *a, **k)
-
-    monkeypatch.setattr(hr, "lookup_all", counting)
-
-    class _OpenArm(_ArmRegistry):
-        def lookup_key_with_input(self, key, asof=None,
-                                  enforce_key_types=False):
-            if getattr(self, "is_new", False):
-                hr.lookup_all("root", key)
-            return super().lookup_key_with_input(key, asof=asof,
-                                                 enforce_key_types=enforce_key_types)
-
+    """开库计数进读数:替身按 role 回写 opens(新臂三层各 1、旧臂全
+    0),尾行 opens_new / opens_old 必须等于两臂摘要之和;计数本身由
+    test_hashret_arm_dumps_rows_and_summary 在子进程那一侧验。"""
     keys = [_canon_of(i) for i in range(1, 6)]
-    rc, _ = _run_equiv(tmp_path, monkeypatch, _OpenArm("identical"),
-                       _hash_rows(keys))
+    writer = _FakeArmWriter("identical",
+                            opens_by_role={"old": [0, 0, 0, 0],
+                                           "new": [0, 1, 1, 1]})
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys))
     out = capsys.readouterr().out
     assert rc == 0
-    assert f"opens_new={calls['n']}" in out
-    assert "opens_old=0" in out
+    assert "opens_new=3" in out and "opens_old=0" in out
 
 
 def test_hashret_mutate_removes_exactly_one(tmp_path):
