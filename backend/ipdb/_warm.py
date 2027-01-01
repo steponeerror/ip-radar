@@ -214,6 +214,42 @@ def segtable_files() -> list:
     return out
 
 
+def keytable_files() -> list:
+    """键表必驻三件(#2221 T28):键布隆 / 稀疏索引 / 例外小布隆。
+
+    查询接键表(T27)后布隆与索引页是查询热路径,机械盘上不保温首查
+    就慢(segtable_files 同精神);还没建过(ptr 缺失)返回空列表不打
+    日志,stat 失败 warning 跳过。不归启用源过滤管——表不属于任何源。
+    keys.bin / extra.bin / eidx 是按需 mmap(设计 §3.2「按需」),不进
+    清单。重 import 都在函数体内惰性做(既定纪律)。"""
+    try:
+        from ipdb import _keytable
+        from ipdb._sources import _lmdb
+    except ImportError:
+        logger.warning("keytable warm: lazy import failed, skipping")
+        return []
+    if not _keytable.keytable_enabled():
+        # 开关门(同 segtable_files):开关关零副作用。
+        return []
+    # 根走 _resolve_root(review-T28-r1 P1):DIR_VAR 指表时清单跟过去,
+    # 与 load / get_view / _build_now 同根,不写死缺省数据目录。
+    base = _keytable.table_base(_keytable._resolve_root(None))
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return []
+    d = _lmdb.env_dir(base, epoch)
+    out: list = []
+    for n in ("kbloom.bin", "sparse.idx", "ebloom.bin"):
+        p = d / n
+        try:
+            p.stat()
+        except OSError:
+            logger.warning("keytable warm: %s stat failed, skipping", p)
+            continue
+        out.append(p)
+    return out
+
+
 def flat_files(sources=None) -> list:
     """扁平读派生件四件(#2195 N2):勾选 flat_array 的源、.flat.ptr 与
     主 ptr 同纪元时,其 records.bin / sparse.idx / payloads.bin /
@@ -398,7 +434,7 @@ def _round_all() -> None:
     # 整读轮,keep 传参留页(评审 P2-4)。
     flat = flat_files()
     warm_files(v4_data_files() + retention_index_files() + segtable_files()
-               + flat, keep=set(flat))
+               + keytable_files() + flat, keep=set(flat))
 
 
 def _round_names(names) -> None:
