@@ -185,7 +185,8 @@ def test_render_event_disk_usage_plain_text_buttonless_card(ops_env):
         cause_group="capacity", summary="s\n")
     msg = _ops_notify._render_event(KEYDISK, "event", None)
     assert msg["title"] == "ipradar: 待裁 disk_ledger(数据目录对 60 GB 线)"
-    assert "60 GB 线" in msg["body"]
+    assert "到预警档" in msg["body"]
+    assert "机器不自动删,去运营页看类别表再定。" in msg["body"]
     assert "停用" not in msg["body"] and "持续异常" not in msg["body"]
     card = msg.get("card")
     assert card is not None

@@ -136,6 +136,7 @@ def test_decide_card_disk_usage_no_buttons():
     text = json.dumps(card, ensure_ascii=False)
     assert "停用" not in text and "继续观察" not in text
     assert "60 GB 线" in text
+    assert "机器不自动删,去运营页看类别表再定。" in text  # DISK_LEDGER_TAIL 钉子
 
 
 def test_webhook_card_and_cards_shapes():

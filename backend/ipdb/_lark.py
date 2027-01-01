@@ -41,6 +41,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 logger = logging.getLogger(__name__)
 
 LARK_BASE = "https://open.feishu.cn/open-apis"
+# 盘账本待裁卡片尾巴(#2221;_ops_notify 同引此串,单拼写不登记 roster——
+# 四审 OCR-2321-1:两处字面量并成一处引用)
+DISK_LEDGER_TAIL = "机器不自动删,去运营页看类别表再定。"
 # 验签时间戳自选防线:偏差超此值 401(防重放;文档不要求,adapter 自裁记)
 _MAX_TS_DRIFT_S = 300
 
@@ -243,7 +246,7 @@ def decide_card(item: dict) -> dict:
                                  "content": f"待裁:{source} 数据目录对 60 GB 线"}},
             "elements": [{"tag": "div", "text": {"tag": "lark_md",
                           "content": (f"{item.get('impact', '')}\n"
-                                      "机器不自动删,去运营页看类别表再定。")}}],
+                                      + DISK_LEDGER_TAIL)}}],
         }
     title = f"待裁:{source} 连续探测异常({sig})"
     body_text = (

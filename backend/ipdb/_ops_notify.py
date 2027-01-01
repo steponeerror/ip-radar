@@ -141,11 +141,11 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
         # 越线/预警分叉(PR #2321 二审 P2 = OCR-2321-2):over 档不再
         # 低报成「到预警档」。
         occupied = ("已超 60 GB 线" if sig == "data_over_limit"
-                    else "到预警档(60 GB 线的 80%)")
+                    else "到预警档")
         return {
             "title": f"ipradar: 待裁 {source}(数据目录对 60 GB 线)",
             "body": (f"数据目录占用{occupied}({sig})。"
-                     "机器不自动删,去运营页看类别表再定。"),
+                     + _lark.DISK_LEDGER_TAIL),
             "card": card,
         }
     if sig == "exclusive_rate_low":
