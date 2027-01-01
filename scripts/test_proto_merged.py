@@ -981,6 +981,36 @@ def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
     assert "outside bucket" in capsys.readouterr().err
 
 
+def test_cli_build_broken_pool_leaves_no_partial_out(tmp_path, monkeypatch, capsys):
+    """worker 池坏了(submit 抛 BrokenProcessPool)也要走既有坏输入契约:
+    rc=1、--out 里不留半成品(review-2286-r1 P1-2;变异自查:摘掉
+    cmd_build 里的 BrokenProcessPool → OSError 转换,本条红)。"""
+    import concurrent.futures.process
+
+    sources = [_src("s0", [(0, 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+
+    class BrokenPool:
+        def __init__(self, max_workers=None):
+            pass
+
+        def submit(self, *a, **k):
+            raise concurrent.futures.process.BrokenProcessPool()
+
+        def shutdown(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(proto_merged.concurrent.futures, "ProcessPoolExecutor",
+                        BrokenPool)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", "", "--jobs", "2"])
+    assert rc == 1
+    assert "build worker pool broken" in capsys.readouterr().err
+    assert not any(out.iterdir())
+
+
 def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
     # 桶内记录越界退 1 时清掉半成品输出件,重跑不再撞「out dir not empty」
     sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
@@ -1277,6 +1307,114 @@ def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
     assert proto_merged.main(argv) == 0
     assert "stale=1" in capsys.readouterr().out
 
+
+# ── 2286:build_table 按桶并行,产物逐字节一致 ─────────────────────
+
+def _jobs_equivalence_sources():
+    """跨桶夹具:桶尾真终点 + 下一桶不同点开始(走 prepend 补点)+
+    密集源 + 同源重叠,bits=3(8 桶;300 条随机起点均匀覆盖,无空桶——
+    空桶在 jobs > 1 下经进程池回传的路径暂无专门夹具,review-2286-r1
+    P2-6;桶 0 末记录的 pending 补点覆盖 prepend 主路径)。"""
+    rng = np.random.default_rng(28)
+    sources = [_src("d0", [(100, 2**31 + 5000)]), _src("d1", [(0, 2**32 - 1)])]
+    for i, name in enumerate(("s0", "s1", "s2")):
+        st = np.sort(rng.integers(0, 2**32 - 20, size=300)).astype(np.uint32)
+        en = st + rng.integers(1, 40_000, size=300).astype(np.uint32)
+        pairs = list(zip(st.tolist(), en.tolist()))
+        if i == 0:
+            # 桶 0 末记录恰在桶尾前一点结束(en=2**31-1 → pending 2**31),
+            # 桶 1 最小起点 2**31+5 ≠ 它 → prepend 补轴点(注意:用 en=2**31
+            # 会被 write_buckets 裁成桶 1 的 (2**31, 2**31) 延续片,min_st 恰等
+            # 于 pending,prepend 不触发——那样夹具测不到补点路径)
+            pairs += [(2**31 - 4, 2**31 - 1), (2**31 + 5, 2**31 + 9)]
+        sources.append(_src(name, pairs))
+    return sources
+
+
+def _cmp_tables(dir_a, dir_b):
+    """七个数据文件字节级一致;meta.json 除耗时字段全同。"""
+    for name in proto_merged._DATA_FILES:
+        assert (dir_a / name).read_bytes() == (dir_b / name).read_bytes(), name
+    meta_a = json.loads((dir_a / "meta.json").read_text(encoding="utf-8"))
+    meta_b = json.loads((dir_b / "meta.json").read_text(encoding="utf-8"))
+    meta_a.pop("build_seconds")
+    meta_b.pop("build_seconds")
+    assert meta_a == meta_b
+
+
+def test_build_jobs_1_2_4_outputs_are_byte_identical(tmp_path):
+    bdir = _make_buckets(tmp_path, _jobs_equivalence_sources(), bits=3)
+    outs = []
+    for jobs in (1, 2, 4):
+        out = tmp_path / f"out-j{jobs}"
+        stats, _ = proto_merged.build_table(bdir, out, {"d0", "d1"},
+                                            n_buckets_bits=3, jobs=jobs)
+        outs.append(out)
+        assert stats.n_tseg > 0 and stats.n_members > 0
+    _cmp_tables(outs[0], outs[1])
+    _cmp_tables(outs[0], outs[2])
+
+
+def test_parallel_path_pending_prepend_is_load_bearing(tmp_path, monkeypatch):
+    """变异自证①:prepass 把桶尾真终点丢掉(prepend 补点消失)产物必须
+    变红——证明并行路径真的消费 pending/prepend,不是碰巧同字节。"""
+    sources = [_src("s0", [(2**31 - 4, 2**31 - 1)]),
+               _src("s1", [(2**31 + 5, 2**31 + 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=1)
+    out_ref = tmp_path / "ref"
+    proto_merged.build_table(bdir, out_ref, set(), n_buckets_bits=1, jobs=2)
+    real = proto_merged._bucket_prepass
+
+    def drop_pending(*a, **k):
+        return [(h, m, None) for h, m, _ in real(*a, **k)]
+
+    monkeypatch.setattr(proto_merged, "_bucket_prepass", drop_pending)
+    out_mut = tmp_path / "mut"
+    proto_merged.build_table(bdir, out_mut, set(), n_buckets_bits=1, jobs=2)
+    # prepend 补的轴点落在 starts.u32(members 两版恰好同为 [0,1])
+    assert (out_mut / "starts.u32").read_bytes() != \
+        (out_ref / "starts.u32").read_bytes()
+
+
+def test_bucket_fragment_order_is_load_bearing(tmp_path):
+    """变异自证②:把桶片段按倒序拼接,结果与正序产物不同——桶序不是
+    无关紧要的,任何打乱拼接顺序的实现都会被等价测试抓住。"""
+    bdir = _make_buckets(tmp_path, _jobs_equivalence_sources(), bits=3)
+    out = tmp_path / "out"
+    proto_merged.build_table(bdir, out, {"d0", "d1"}, n_buckets_bits=3, jobs=2)
+    # 全部 8 个桶的片段按倒序拼 members / tseg,对比正序文件;再断言正序拼
+    # 恰等于 build 产物(P2-7:让本条对 build 真用的拼接顺序敏感,不只是
+    # 「倒序不同」的夹具性质断言)
+    shift = 32 - 3
+    # prepend 链与 build 同式从 prepass 展开(随机夹具多个桶有 pending,
+    # 硬编码单点会对不上局部段号)
+    info = proto_merged._bucket_prepass(bdir / "buckets", 8, shift)
+    prepends = []
+    prev_pending = None
+    for has_rec, min_st, pending_end in info:
+        prepends.append(
+            prev_pending if prev_pending is not None
+            and (not has_rec or min_st != prev_pending) else None)
+        prev_pending = pending_end
+    # 与 build 同一套密集参数(d0/d1 密集,成员表只含稀疏源),否则正序拼
+    # 对不上产物
+    frags = [proto_merged._bucket_job(
+        b, bdir / "buckets", shift, prepends[b], [0, 1], 1, 5)
+        for b in range(8)]
+    assert any(f["members"] for f in frags)
+    forward_members = b"".join(f["members"] for f in frags)
+    assert forward_members == (out / "members.u16").read_bytes()
+    forward_tseg_parts = []
+    nseg_before = 0
+    for f in frags:
+        forward_tseg_parts.append((f["tseg"] + nseg_before).astype("<u4"))
+        nseg_before += f["nseg"]
+    assert b"".join(forward_tseg_parts) == (out / "tseg.u32").read_bytes()
+    assert b"".join(f["members"] for f in reversed(frags)) != \
+        (out / "members.u16").read_bytes()
+    assert np.concatenate(
+        [f["tseg"] for f in reversed(frags)]).astype("<u4").tobytes() != \
+        (out / "tseg.u32").read_bytes()
 
 # ── 10. bench(T12,设计稿 §10 量法)────────────────────────────────
 
