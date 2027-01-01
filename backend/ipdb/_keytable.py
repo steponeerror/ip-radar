@@ -1192,7 +1192,18 @@ def on_task_terminal(task: dict) -> None:
         from ipdb._task_state import OPS_ROUND_SOURCE
         if source == OPS_ROUND_SOURCE:
             return
-        mark_source_stale(source)
+        # P1-1(review-T26-r1 / OCR-2299-1):task["source"] 是源名
+        # (Task.to_dict 给 source_name),而 _stale / meta.names 用数据
+        # 文件名 source.filename —— 先按源名找源再取 .filename;找不到
+        # 源不标陈旧(拿不到文件名,宁少算)+ debug,建表登记照旧
+        # (R3:宁多建不漏建)。
+        from ipdb import _registry
+        src = _registry.find_source(source)
+        if src is None or not getattr(src, "filename", None):
+            logger.debug("keytable: done source %r not in registry; "
+                         "stale mark skipped", source)
+        else:
+            mark_source_stale(src.filename)
         request_build(source)
     except Exception:
         logger.exception("keytable terminal hook error")
@@ -1231,6 +1242,7 @@ def _build_now(stop_ev: threading.Event, *, _spawn=None, _valve=None,
     root = _paths.data_dir()
     acquired = False
     valve = None
+    proc = None
     try:
         valve = _valve if _valve is not None else GET_VALVE()
         step_s = _segtable._SHUTDOWN_STEP_S
@@ -1288,9 +1300,17 @@ def _build_now(stop_ev: threading.Event, *, _spawn=None, _valve=None,
             return False
         if proc.returncode == 0:
             try:
-                get_view()   # 原子换视图;开关关 / 读失败只日志
+                # P3-5(review-T26-r1):视图拿不到(降级回 None)不能
+                # 照打 rebuilt and committed —— 按失败重排,下次窗口再试。
+                view = get_view()   # 原子换视图
             except Exception:
                 logger.exception("keytable: view swap after build failed")
+                view = None
+            if view is None:
+                logger.warning("keytable: view unavailable after build; "
+                               "build requeued")
+                _requeue_retry()
+                return False
             with _pending_lock:
                 _pending.discard("__retry__")
             logger.info("keytable: rebuilt and committed")
@@ -1303,6 +1323,17 @@ def _build_now(stop_ev: threading.Event, *, _spawn=None, _valve=None,
         return False
     except Exception:
         logger.exception("keytable: rebuild error; old table kept")
+        # P3-1(review-T26-r1):异常路径也要收掉已起的子进程,不能放任
+        # 它继续建表换 ptr 而槽已放。
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(10)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
         _requeue_retry()
         return False
     finally:
@@ -1397,9 +1428,12 @@ def _spawn_build(root: Path):
     会死锁在子进程里,握着 stdout 管道写端把 communicate 永等;优先级改在
     子进程入口 _keytable.main 设,T23 已接)。stdout/stderr 收进来,失败时
     取尾部入日志。"""
+    # P2-1(review-T26-r1 / OCR-2299-2):--out 走 _resolve_root(优先级
+    # 显式 > IP_RADAR_KEYTABLE_DIR > data_dir),与读侧 get_view 同根,
+    # 否则 DIR_VAR 设着时建出的表读侧永远看不到。
     return subprocess.Popen(
         [sys.executable, "-m", "ipdb._keytable", "build",
-         "--data", str(root), "--out", str(root)],
+         "--data", str(root), "--out", str(_resolve_root(None))],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
 
@@ -1410,8 +1444,9 @@ SPAWN_BUILD = _spawn_build
 
 
 def needs_startup_build(root: Path | None = None) -> bool:
-    """启动是否要排一次建表:开关开且 ptr 缺 / 格式不符(needs_rebuild)。"""
-    return keytable_enabled() and needs_rebuild(root)
+    """启动是否要排一次建表:开关开且 ptr 缺 / 格式不符(needs_rebuild)。
+    根经 _resolve_root 解析(P2-1),与 _spawn_build 的 --out 同根。"""
+    return keytable_enabled() and needs_rebuild(_resolve_root(root))
 
 
 def _log_build_tail(stats: dict) -> None:

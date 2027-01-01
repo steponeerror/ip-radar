@@ -107,16 +107,30 @@ def _wait(cond, timeout=5.0, what="condition"):
 # ---------------------------------------------------------------- 钩子 ----
 
 
+class _Src:
+    """注册表源桩:源名与数据文件名分开(P1-1 的坑就在这俩混用)。"""
+
+    def __init__(self, name, filename):
+        self.name, self.filename = name, filename
+
+
+def _fake_registry(monkeypatch, by_name):
+    monkeypatch.setattr("ipdb._registry.find_source",
+                        lambda n: by_name.get(n))
+
+
 def test_terminal_hook_registers_and_marks_stale(monkeypatch):
     """源任务 done:mark_source_stale 生效 + _pending 含源名 + 不起建表;
     failed / 无 source 不登记(任务书 §4.4 测试 1)。"""
+    _fake_registry(monkeypatch, {"a": _Src("a", "a.json")})
     procs = []
     monkeypatch.setattr(kt, "SPAWN_BUILD",
                         lambda root: procs.append(root) or _FakeProc())
     kt.on_task_terminal({"state": "done", "source": "a"})
     with kt._pending_lock:
         assert "a" in kt._pending
-    assert "a" in kt._stale          # T25 的过期集合:该源直问已生效
+    assert "a.json" in kt._stale     # T25 的过期集合:该源直问已生效
+    assert "a" not in kt._stale      # 入集的是文件名,不是源名(P1-1)
     assert procs == []
     for task in ({"state": "failed", "source": "b"},
                  {"state": "cancelled", "source": "b"},
@@ -128,8 +142,40 @@ def test_terminal_hook_registers_and_marks_stale(monkeypatch):
     assert "b" not in kt._stale
 
 
+def test_stale_uses_filename_not_source_name(monkeypatch):
+    """钉子(P1-1):源名 ≠ 文件名时,标陈旧用的是文件名——与
+    meta.names / skip_sources 返回集合同口径。"""
+    _fake_registry(monkeypatch, {"a": _Src("a", "a.json")})
+    kt.on_task_terminal({"state": "done", "source": "a"})
+    assert kt._stale == {"a.json"}
+
+
+def test_terminal_hook_unknown_source_skips_stale_but_builds(
+        monkeypatch, caplog):
+    """源名在注册表里找不到:不标陈旧(拿不到文件名,宁少算)+
+    debug 日志;建表登记照旧(R3:宁多建不漏建)。"""
+    _fake_registry(monkeypatch, {})
+    with caplog.at_level(logging.DEBUG, logger="ipdb._keytable"):
+        kt.on_task_terminal({"state": "done", "source": "ghost"})
+    assert any("ghost" in r.getMessage() for r in caplog.records)
+    assert kt._stale == set()
+    with kt._pending_lock:
+        assert "ghost" in kt._pending
+
+
+def test_terminal_hook_skips_ops_round_source(monkeypatch):
+    """P3-7 负例:ops 轮源名不登记、不标陈旧。"""
+    from ipdb._task_state import OPS_ROUND_SOURCE
+    _fake_registry(monkeypatch, {"ops": _Src("ops", "ops.txt")})
+    kt.on_task_terminal({"state": "done", "source": OPS_ROUND_SOURCE})
+    assert kt._stale == set()
+    with kt._pending_lock:
+        assert OPS_ROUND_SOURCE not in kt._pending
+
+
 def test_timer_fires_at_debounce(monkeypatch):
     """登记后到点(去抖窗)建表桩恰好被调一次(任务书 §4.4 测试 2)。"""
+    monkeypatch.setattr(kt, "get_view", lambda root=None: object())  # 桩建表无真表
     monkeypatch.setattr(kt, "TUNING",
                         {"debounce_s": 0.05, "max_wait_s": 1800.0,
                          "poll_s": 0.05})
@@ -150,18 +196,25 @@ def test_timer_fires_at_debounce(monkeypatch):
 
 
 def test_debounce_extends_on_new_terminal(monkeypatch):
-    """到点前再登记 → 截止顺延(桩未被调),到点才调(任务书 §4.4 测试 3)。"""
+    """到点前再登记 → 截止顺延(桩未被调),到点才调(任务书 §4.4 测试 3;
+    P2-2:下界按第二次登记时刻 + 去抖窗断言,摘掉顺延行会红)。"""
     monkeypatch.setattr(kt, "TUNING",
                         {"debounce_s": 0.6, "max_wait_s": 1800.0,
                          "poll_s": 0.05})
-    procs = []
-    monkeypatch.setattr(kt, "SPAWN_BUILD",
-                        lambda root: procs.append(root) or _FakeProc())
+    fired_at = []
+
+    def _spawn(root):
+        fired_at.append(time.monotonic())
+        return _FakeProc()
+    monkeypatch.setattr(kt, "SPAWN_BUILD", _spawn)
     kt.on_task_terminal({"state": "done", "source": "a"})
     time.sleep(0.25)
+    t_second = time.monotonic()
     kt.on_task_terminal({"state": "done", "source": "b"})   # 顺延去抖窗
-    assert procs == []               # 第一窗 0.6 s 内未到点(被顺延)
-    _wait(lambda: len(procs) >= 1, timeout=3.0, what="build after extension")
+    assert fired_at == []            # 第一窗 0.6 s 内未到点(被顺延)
+    _wait(lambda: len(fired_at) >= 1, timeout=3.0, what="build after extension")
+    # 顺延后的截止 ≈ 第二次登记时刻 + 0.6 s;CI 慢只会更晚,不飘。
+    assert fired_at[0] >= t_second + 0.6 - 0.05
 
 
 # ---------------------------------------------------------------- 阀门 ----
@@ -193,6 +246,7 @@ def test_build_now_waits_for_valve(monkeypatch, tmp_path):
 
     valve = _Valve()
     procs = []
+    monkeypatch.setattr(kt, "get_view", lambda root=None: object())  # 桩建表无真表
     result = kt._build_now(threading.Event(), _valve=valve, manager=_Mgr(),
                            _spawn=lambda root: procs.append(root)
                            or _FakeProc())
@@ -232,11 +286,21 @@ def test_build_now_failure_keeps_old_table(monkeypatch, tmp_path, caplog):
 
 
 def test_build_now_shutdown_interrupts(monkeypatch, tmp_path):
-    """建表中关停:桩进程收到 terminate、返回 False、get_view 不被调
-    (任务书 §4.4 测试 7)。"""
+    """建表中关停:桩进程收到 terminate、返回 False、get_view 不被调,
+    阀门 on_finish 照放(P2-2:finally 不在异常路径之外也要被测到;
+    任务书 §4.4 测试 7)。"""
     calls = []
     monkeypatch.setattr(kt, "get_view",
                         lambda root=None: calls.append(root) or object())
+    events = []
+
+    class _Valve:
+        def try_acquire(self):
+            return True
+
+        def on_finish(self):
+            events.append("finish")
+
     procs = []
     stop_ev = threading.Event()
     result = []
@@ -247,7 +311,7 @@ def test_build_now_shutdown_interrupts(monkeypatch, tmp_path):
         return p
 
     th = threading.Thread(target=lambda: result.append(kt._build_now(
-        stop_ev, _spawn=_spawn_hang)), daemon=True)
+        stop_ev, _spawn=_spawn_hang, _valve=_Valve())), daemon=True)
     th.start()
     _wait(lambda: len(procs) == 1, what="build started")
     stop_ev.set()
@@ -255,6 +319,69 @@ def test_build_now_shutdown_interrupts(monkeypatch, tmp_path):
     assert result == [False]
     assert procs[0].terminated is True
     assert calls == []               # 关停打断:不换视图、不换 ptr
+    assert events == ["finish"]      # 关停路径也要放阀门槽(P2-2)
+
+
+def test_build_now_spawn_raises_releases_valve(monkeypatch, caplog):
+    """P2-2:建表桩构造抛异常 → 返回 False、on_finish 被调、__retry__
+    入集(finally 不因异常路径缺席)。"""
+    events = []
+
+    class _Valve:
+        def try_acquire(self):
+            return True
+
+        def on_finish(self):
+            events.append("finish")
+
+    class _Mgr:
+        def notify_valve_changed(self):
+            events.append("notify")
+
+    def _boom(root):
+        raise RuntimeError("spawn exploded")
+
+    with caplog.at_level(logging.ERROR, logger="ipdb._keytable"):
+        assert kt._build_now(threading.Event(), _spawn=_boom,
+                             _valve=_Valve(), manager=_Mgr()) is False
+    assert events == ["finish", "notify"]
+    with kt._pending_lock:
+        assert "__retry__" in kt._pending
+
+
+def test_build_now_view_none_requeues(monkeypatch, caplog):
+    """P3-5:rc 0 但 get_view() 降级回 None → 按失败重排,不误报
+    rebuilt and committed。"""
+    monkeypatch.setattr(kt, "get_view", lambda root=None: None)
+    with caplog.at_level(logging.WARNING, logger="ipdb._keytable"):
+        assert kt._build_now(threading.Event(),
+                             _spawn=lambda root: _FakeProc(0, b"ok")) is False
+    with kt._pending_lock:
+        assert "__retry__" in kt._pending
+
+
+# ---------------------------------------------------------------- 子进程 out 根 ----
+
+
+def test_spawn_build_out_and_startup_use_resolve_root(monkeypatch, tmp_path):
+    """P2-1:DIR_VAR 设着时,子进程 --out 与启动排建判定都用
+    _resolve_root 解析的根,不绕开 IP_RADAR_KEYTABLE_DIR。"""
+    monkeypatch.setenv("IP_RADAR_KEYTABLE_DIR", str(tmp_path))
+    captured = {}
+
+    class _P:
+        def __init__(self, cmd, **kw):
+            captured["cmd"] = cmd
+
+    monkeypatch.setattr(kt.subprocess, "Popen", _P)
+    kt._spawn_build(tmp_path / "data")
+    cmd = captured["cmd"]
+    assert cmd[cmd.index("--out") + 1] == str(kt._resolve_root(None))
+
+    seen = {}
+    monkeypatch.setattr(kt, "needs_rebuild", lambda root=None: seen.update(root=root) or False)
+    assert kt.needs_startup_build(None) is False
+    assert str(seen["root"]) == str(kt._resolve_root(None))
 
 
 # ---------------------------------------------------------------- startup 装配 ----
