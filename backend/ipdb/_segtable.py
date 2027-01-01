@@ -118,6 +118,32 @@ _FORMAT2_FILES_V6 = (
     "sbloom.bin",
 )
 
+# 格式 3:成员面四文件(strec.bin / rows.bin / rows.off / blk.off,行字典 +
+# 存在位图,ipdb._memberface 的产物)替换成员表三件 members.u16 / tseg.u32 /
+# toff.u32,轴 / 稀疏索引 / 富化位图 / 段布隆照旧(设计稿 §3,T39 登记处;
+# digest 与逐文件 fsync 名单口径同 _FORMAT2_FILES*)。
+_FORMAT3_FILES = (
+    "starts.u32",
+    "sparse.idx",
+    "enrich.u8",
+    "sbloom.bin",
+    "strec.bin",
+    "rows.bin",
+    "rows.off",
+    "blk.off",
+)
+_FORMAT3_FILES_V6 = (
+    "starts.hi.u64",
+    "starts.lo.u64",
+    "sparse.idx",
+    "enrich.u8",
+    "sbloom.bin",
+    "strec.bin",
+    "rows.bin",
+    "rows.off",
+    "blk.off",
+)
+
 _MASK64 = (1 << 64) - 1
 
 # v6 桶记录与稀疏索引项的 dtype(T13 的 _DT_REC_V6 / _DT_SPARSE_V6;

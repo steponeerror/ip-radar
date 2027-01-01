@@ -1969,20 +1969,77 @@ def _brute_pairs_by_seg_v6(bdir: Path, bs_hi: np.ndarray, bs_lo: np.ndarray,
             yield out
 
 
+def _face_members_by_seg(d: Path) -> dict:
+    """格式 3(T39)成员面解出「段号 → 来源号列表」,verify 门专用:
+    逐页解存在位图与记录号、行字典逐行一次;夹具量级(万段)全装内存,
+    千源生产表不走这条路(读路径归 T38 的 _segtable 分派)。"""
+    from ipdb import _memberface
+    rows_bin = (d / "rows.bin").read_bytes()
+    roff = np.fromfile(d / "rows.off", dtype="<u4")
+    blk_off = np.fromfile(d / "blk.off", dtype="<u4")
+    strec = (d / "strec.bin").read_bytes()
+    rows = [_memberface._decode_row(rows_bin, int(roff[r]), int(roff[r + 1]))
+            for r in range(len(roff) - 1)]
+    out = {}
+    pres = _memberface.PRES_BYTES
+    segs_per_page = _memberface.PAGE_SEGS
+    for p in range(len(blk_off) - 1):
+        block = strec[int(blk_off[p]):int(blk_off[p + 1])]
+        bits = np.unpackbits(np.frombuffer(block[:pres], dtype=np.uint8),
+                             bitorder="little")
+        recs = np.frombuffer(block[pres:], dtype="<u4")
+        for loc, rid in zip(np.flatnonzero(bits), recs):
+            out[p * segs_per_page + int(loc)] = rows[int(rid)]
+    return out
+
+
+def _verify_structure_face(d: Path, meta: dict) -> list[str]:
+    """格式 3 结构自证(T39):rows.off / blk.off 末项哨兵 = 文件长度,
+    存在位图置位总数 = meta 的 n_tseg;只点数、不读内容,口径同
+    _verify_structure。"""
+    from ipdb import _memberface
+    errs: list[str] = []
+    roff = np.fromfile(d / "rows.off", dtype="<u4")
+    blk_off = np.fromfile(d / "blk.off", dtype="<u4")
+    if int(roff[-1]) != (d / "rows.bin").stat().st_size:
+        errs.append("rows.off tail != rows.bin size")
+    if int(blk_off[-1]) != (d / "strec.bin").stat().st_size:
+        errs.append("blk.off tail != strec.bin size")
+    total_bits = 0
+    pres = _memberface.PRES_BYTES
+    strec_all = (d / "strec.bin").read_bytes()
+    for p in range(len(blk_off) - 1):
+        block = strec_all[int(blk_off[p]):int(blk_off[p + 1])]
+        total_bits += int(np.unpackbits(np.frombuffer(block[:pres], dtype=np.uint8),
+                                        bitorder="little").sum())
+    if meta["n_tseg"] != total_bits:
+        errs.append(f"n_tseg {meta['n_tseg']} != face bitmap popcount {total_bits}")
+    return errs
+
+
 def cmd_verify(args) -> int:
     """峰值随内核预读窗口(read_ahead_kb)变:换机器复测先看这个值,
-    300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。"""
+    300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。
+    格式 3(T39):表目录带成员面四文件时,成员侧改从行字典 + 存在位图
+    解出(登记处 _segtable._FORMAT3_FILES*;暴力侧口径不变)。"""
     t0 = time.monotonic()
     d = Path(args.table)
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     v6 = args.family == "v6"
-    dig = content_digest(d, _files_for("v6") if v6 else _DATA_FILES)
+    face = (d / "rows.bin").exists() and (d / "strec.bin").exists()
+    if face:
+        from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
+        files = _FORMAT3_FILES_V6 if v6 else _FORMAT3_FILES
+    else:
+        files = _files_for("v6") if v6 else _DATA_FILES
+    dig = content_digest(d, files)
     if dig != meta["content_digest"]:
         print(f"proto-merged: verify digest mismatch: computed {dig} != meta"
               f" {meta['content_digest']}", file=sys.stderr)
         return 1
-    if errs := (_verify_structure_v6(d, meta) if v6
-                else _verify_structure(d, meta)):
+    if errs := (_verify_structure_face(d, meta) if face else
+                (_verify_structure_v6(d, meta) if v6
+                 else _verify_structure(d, meta))):
         print("proto-merged: verify structure:\n" + "\n".join(errs),
               file=sys.stderr)
         return 1
@@ -1998,24 +2055,28 @@ def cmd_verify(args) -> int:
         starts = np.fromfile(d / "starts.u32", dtype="<u4")
         seg_addr = lambda seg: int(starts[seg])
     segs_set = set(segs)
-    mt = MergedTableV6(d) if v6 else MergedTable(d)
+    seg_members = _face_members_by_seg(d) if face else None
+    mt = None if face else (MergedTableV6(d) if v6 else MergedTable(d))
     try:
         mismatches = 0
 
         # 逐桶对拍:段不跨桶,收到哪桶比哪桶,不积全表字典(P2-1);
         # _check 内每 _DROP_EVERY 段把映射驻留页还给 OS,随机访问的
-        # 预读不积到整表(见 MergedTable.drop_pages)
+        # 预读不积到整表(见 MergedTable.drop_pages);格式 3 成员侧
+        # 从预解的行字典取,无映射页驻留问题
         dropped = 0
 
         def _check(seg, brute_mask):
             nonlocal mismatches, dropped
             table_mask = 0
-            for i in mt.members(seg_addr(seg)):
+            ids = seg_members.get(seg, ()) if face else mt.members(seg_addr(seg))
+            for i in ids:
                 table_mask |= 1 << i
-            dropped += 1
-            if dropped >= _DROP_EVERY:
-                mt.drop_pages()
-                dropped = 0
+            if not face:
+                dropped += 1
+                if dropped >= _DROP_EVERY:
+                    mt.drop_pages()
+                    dropped = 0
             if table_mask != brute_mask:
                 mismatches += 1
                 if mismatches <= 10:
@@ -2034,12 +2095,13 @@ def cmd_verify(args) -> int:
         for seg in segs_set:  # 没被任何桶命中的抽样段:暴力侧为空
             _check(seg, 0)
     finally:
-        mt.close()
+        if mt is not None:
+            mt.close()
     if mismatches:
         print(f"proto-merged: verify seg_mismatch={mismatches}", file=sys.stderr)
         return 1
     print(f"proto-merged: verify ok digest=ok sampled={len(segs)}"
-          f" family={args.family}"
+          f" family={args.family} face={int(face)}"
           f" seg_mismatch=0 secs={time.monotonic() - t0:.1f}"
           f" peak_rss_mb={_peak_rss_mb():.0f}")
     return 0

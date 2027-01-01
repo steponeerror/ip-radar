@@ -108,6 +108,9 @@
 - **harvest 版本戳**:`.rev` sidecar 里存的 harvest 代码代号(rebuild 原子盖章),对照 `HARVEST_REV` 常量;任何 harvest 语义改动必须 bump 常量,否则代码演进静默休眠(2026-10-10/2026-10-25 两起事故判例;存量族缺 .rev = 不匹配 → 首跑自愈重建)。带证据索引的源的小库(`<原始文件名>.strkeys.lmdb`)自 ADR 0031 起走同一套:重建提交时在 `.count` 之后、`.ptr` 之前盖自己的代号 `KEYS_FORMAT_REV`;代号缺失或不等的小库,下次启动时排一次后台重建。出处:_lmdb.py:337(HARVEST_REV)、:325(rev_path,ADR 0009)、_strkeys.py(KEYS_FORMAT_REV)、_registry.py(keys_rebuild_reason,ADR 0031)
 - **ptr**:指向当前 live epoch 的指针文件,唯一事实源;写侧换 ptr 即原子切换,读侧跟随,读者永不见半状态。出处:_lmdb.py(read_ptr)
 - **族**:v4/v6 双套平行 LMDB 存储(base/ptr/reader/disjoint 全套独立);族必须显式声明——小 v6 整数数值上落在 v4 范围,按数值分派会错编 key。出处:_lmdb.py(lookup)、_source_base.py
+- **行字典**:格式 3 成员面的行字典文件 `rows.bin`:每行一条升序来源号列表(LEB128 差分),成员列表相同的段共享同一行号。出处:#2322(backend/ipdb/_memberface.py,write_member_face)
+- **存在位图**:格式 3 成员面每轴页的 128 B 页头位图(strec.bin),位 i 置 1 = 该页第 i 段有成员,其后按段号升序跟等数的 u32 行号。出处:#2322(backend/ipdb/_memberface.py,write_member_face)
+- **前缀快照**:只建前缀段、按正式读侧收尾的合成千源夹具,用来代替等完整 build 出读数;现役一份在主检出 dev/2221-T19/jitter1000-prefix/(untracked 本地件,不入库)。出处:#2259(backend/ipdb/_segtable.py,_read)
 - **disjoint 快路径**:排序区间两两不相交的库可走 O(1) 回扫;前提经 detect_disjoint O(n) 验证才许走,否则保守退到逐前缀 LPM 探测(嵌套库)。算法按数据形状选择,前提显式验证。出处:_lmdb.py(lookup/detect_disjoint)
 - **interning(payloads 字典)**:证据 payload 跨 CIDR 去重存 sub-db,主库值里放 ref_id,命中时解引用;解引用 miss 必炸不降级。出处:_lmdb.py(PAYLOADS_NAME/resolve_evidence)
 - **投影(策展静态源)**:从代码里的常量表生成磁盘数据文件的加工步骤。策展静态源的 _DATA 常量是唯一真相源,data/ 下 csv 是物化投影——缺失或内容不一致即重物化并 bump mtime(needs_convert 入队一次 rebuild 后收敛,无循环;手工改 csv 会被覆写,是特性);epoch 损坏遇内容变更亦借此自愈。出处:_sources/infra_services.py(_sync_projection)、grill Q6(2026-10-11)
