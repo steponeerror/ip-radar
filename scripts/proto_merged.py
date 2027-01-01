@@ -842,6 +842,14 @@ def _bucket_prepass(bdir, n_buckets, shift):
                 rec = flat.reshape(-1, 3)
                 has_rec = True
                 min_st = int(rec[:, 0].min())
+                if ((rec[:, 0] >> shift) != b).any() or \
+                        ((rec[:, 1] >> shift) != b).any():
+                    # 记录落在声称的桶外 = 桶位宽与 bucket 不一致:在开池前
+                    # 拦下(review-2286-r1 P2-2),否则坏桶要等在途窗口算完
+                    # 才在 worker 里冒错
+                    raise ValueError(
+                        f"proto-merged: {path.name} holds records outside bucket"
+                        f" {b} (check --bucket-bits)")
                 if b + 1 < n_buckets:
                     b_end1 = (b + 1) << shift
                     if ((rec[:, 1].astype(np.uint64) + 1) == b_end1).any():
@@ -997,7 +1005,8 @@ def _bucket_job(b, bdir, shift, prepend, dense_idx, nb_dense, n_src):
         cum += run * row.size
         frag["n_tseg"] += run
         frag["n_members"] += run * row.size
-    frag["members"] = bytes(members_buf)
+    # bytearray 原样返回(OCR-2293-4):write 与 pickle 都收,免一次整块拷贝
+    frag["members"] = members_buf
     frag["tseg"] = np.concatenate(tseg_parts)
     frag["toff"] = np.concatenate(toff_parts)
     return frag
@@ -1048,7 +1057,6 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
     nb_dense = (dense + 7) // 8
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    dense_ids = np.array(dense_idx, dtype=np.int64)
     max_bucket_records = 0
     bdir = Path(bucket_dir) / "buckets"
     shift = 32 - n_buckets_bits
@@ -1081,12 +1089,15 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
             # 在途窗口 = 2×jobs 个桶片段:并行度给足,又不把全部桶的片段
             # 同时留在内存(jobs 由 --jobs 传,峰值内存 = 窗口 × 单桶片段)
             ex = concurrent.futures.ProcessPoolExecutor(max_workers=jobs)
-            for _ in range(jobs * 2):
-                try:
-                    futs.append(ex.submit(_bucket_job, *next(args_iter)))
-                except StopIteration:
-                    break
         try:
+            # 预提交在 try 内(OCR-2293-2):submit 抛 OSError / BrokenProcessPool
+            # 时 finally 的 shutdown 也要跑到,库调用方不漏 worker
+            if ex is not None:
+                for _ in range(jobs * 2):
+                    try:
+                        futs.append(ex.submit(_bucket_job, *next(args_iter)))
+                    except StopIteration:
+                        break
             while True:
                 if ex is not None:
                     if not futs:
@@ -1118,6 +1129,9 @@ def build_table(bucket_dir, out_dir, dense_base_names, max_dense: int = 16,
                 n_tseg += frag["n_tseg"]
                 n_members += frag["n_members"]
                 max_bucket_records = max(max_bucket_records, frag["max_rec"])
+                # 释放本桶片段再取下一桶,jobs=1 时不让上一桶的 members 跨轮
+                # 存活叠加峰值(review-2286-r1 P2-3)
+                frag = None
         finally:
             if ex is not None:
                 # cancel_futures=True(OCR-2293-2):worker 报错时不等在途窗口
@@ -2374,9 +2388,10 @@ def main(argv=None) -> int:
                          "由桶内记录归属校验拦下退 1)")
     pd.add_argument("--jobs", type=_bounded_int(1), default=1,
                     help="桶级并行度(2286):每桶片段各自算、按桶序拼接,"
-                         "产物与 --jobs 1 逐字节相同;并行度上限由内存锁口径定"
-                         "(单路峰值 × jobs 要在 8 GB 内);仅 v4 生效,"
-                         "--family v6 时忽略")
+                         "产物与 --jobs 1 逐字节相同;并行度上限按本机内存锁"
+                         "口径定(单路峰值 × jobs 不得超过锁配额);仅 v4 生效,"
+                         "--family v6 时忽略;缺省 jobs=1 时 prepass 会先整读"
+                         "一遍桶文件,多一整遍 I/O(review-2286-r1 P2-9)")
     pd.set_defaults(fn=cmd_build)
 
     pq = sub.add_parser("query", help="读侧:打一个地址该问哪些源(段号 + 成员名单)")

@@ -981,6 +981,36 @@ def test_cli_build_rejects_records_outside_claimed_bucket(tmp_path, capsys):
     assert "outside bucket" in capsys.readouterr().err
 
 
+def test_cli_build_broken_pool_leaves_no_partial_out(tmp_path, monkeypatch, capsys):
+    """worker 池坏了(submit 抛 BrokenProcessPool)也要走既有坏输入契约:
+    rc=1、--out 里不留半成品(review-2286-r1 P1-2;变异自查:摘掉
+    cmd_build 里的 BrokenProcessPool → OSError 转换,本条红)。"""
+    import concurrent.futures.process
+
+    sources = [_src("s0", [(0, 9)])]
+    bdir = _make_buckets(tmp_path, sources, bits=2)
+    out = tmp_path / "out"
+
+    class BrokenPool:
+        def __init__(self, max_workers=None):
+            pass
+
+        def submit(self, *a, **k):
+            raise concurrent.futures.process.BrokenProcessPool()
+
+        def shutdown(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(proto_merged.concurrent.futures, "ProcessPoolExecutor",
+                        BrokenPool)
+    rc = proto_merged.main([
+        "build", "--buckets", str(bdir), "--out", str(out),
+        "--bucket-bits", "2", "--dense-names", "", "--jobs", "2"])
+    assert rc == 1
+    assert "build worker pool broken" in capsys.readouterr().err
+    assert not any(out.iterdir())
+
+
 def test_cli_build_failure_cleans_partial_out_dir(tmp_path, capsys):
     # 桶内记录越界退 1 时清掉半成品输出件,重跑不再撞「out dir not empty」
     sources = [_src("s0", [(2**30 - 5, 2**30 + 5)])]
@@ -1281,8 +1311,10 @@ def test_equiv_compares_against_format1_segtable(tmp_path, monkeypatch, capsys):
 # ── 2286:build_table 按桶并行,产物逐字节一致 ─────────────────────
 
 def _jobs_equivalence_sources():
-    """跨桶夹具:桶尾真终点 + 下一桶不同点开始(走 prepend 补点)+ 空桶 +
-    密集源 + 同源重叠,bits=3(8 桶,桶 2/3 空)。"""
+    """跨桶夹具:桶尾真终点 + 下一桶不同点开始(走 prepend 补点)+
+    密集源 + 同源重叠,bits=3(8 桶;300 条随机起点均匀覆盖,无空桶——
+    空桶在 jobs > 1 下经进程池回传的路径暂无专门夹具,review-2286-r1
+    P2-6;桶 0 末记录的 pending 补点覆盖 prepend 主路径)。"""
     rng = np.random.default_rng(28)
     sources = [_src("d0", [(100, 2**31 + 5000)]), _src("d1", [(0, 2**32 - 1)])]
     for i, name in enumerate(("s0", "s1", "s2")):
@@ -1350,14 +1382,34 @@ def test_bucket_fragment_order_is_load_bearing(tmp_path):
     bdir = _make_buckets(tmp_path, _jobs_equivalence_sources(), bits=3)
     out = tmp_path / "out"
     proto_merged.build_table(bdir, out, {"d0", "d1"}, n_buckets_bits=3, jobs=2)
-    # 全部 8 个桶的片段按倒序拼 members / tseg,对比正序文件
+    # 全部 8 个桶的片段按倒序拼 members / tseg,对比正序文件;再断言正序拼
+    # 恰等于 build 产物(P2-7:让本条对 build 真用的拼接顺序敏感,不只是
+    # 「倒序不同」的夹具性质断言)
     shift = 32 - 3
-    prepends = [None] * 8
-    prepends[1] = 2**31  # 桶 0 桶尾真终点,桶 1 最小起点不等于它 → 补点
+    # prepend 链与 build 同式从 prepass 展开(随机夹具多个桶有 pending,
+    # 硬编码单点会对不上局部段号)
+    info = proto_merged._bucket_prepass(bdir / "buckets", 8, shift)
+    prepends = []
+    prev_pending = None
+    for has_rec, min_st, pending_end in info:
+        prepends.append(
+            prev_pending if prev_pending is not None
+            and (not has_rec or min_st != prev_pending) else None)
+        prev_pending = pending_end
+    # 与 build 同一套密集参数(d0/d1 密集,成员表只含稀疏源),否则正序拼
+    # 对不上产物
     frags = [proto_merged._bucket_job(
-        b, bdir / "buckets", shift, prepends[b], [], 0, 5)
+        b, bdir / "buckets", shift, prepends[b], [0, 1], 1, 5)
         for b in range(8)]
     assert any(f["members"] for f in frags)
+    forward_members = b"".join(f["members"] for f in frags)
+    assert forward_members == (out / "members.u16").read_bytes()
+    forward_tseg_parts = []
+    nseg_before = 0
+    for f in frags:
+        forward_tseg_parts.append((f["tseg"] + nseg_before).astype("<u4"))
+        nseg_before += f["nseg"]
+    assert b"".join(forward_tseg_parts) == (out / "tseg.u32").read_bytes()
     assert b"".join(f["members"] for f in reversed(frags)) != \
         (out / "members.u16").read_bytes()
     assert np.concatenate(
