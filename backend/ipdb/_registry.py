@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+from contextlib import contextmanager
 from collections import defaultdict
 from urllib.parse import urlsplit
 from dataclasses import asdict, dataclass
@@ -61,6 +62,38 @@ _retention_unavailable_warned: set[str] = set()
 照 _verdictless_warned 先例每进程同一根目录只打一次,后续查询静默降级
 (retention_broken 的本查降级语义不变)。按根目录键控而不是按查询键:
 键集会随查询无界增长,而根目录数天然有界(单数据目录部署 = 每进程一次)。"""
+
+# 查询在飞计数(#2221 T30,design-scale-1000 §7 第 3 条):模块级整数 +
+# 锁,两个查询入口(lookup_with_input / lookup_key_with_input)整段
+# try/finally 加一减一,给保温轮(T31)逐文件让路当读数。放模块级不放
+# Registry 实例:保温轮拿到的是模块,不是实例;批池 worker 是 spawn 子进程
+# (_batch_pool 用 multiprocessing.get_context("spawn")),不在本进程计数内
+# (任务书 §8 口径 2)。
+_in_flight_lock = threading.Lock()
+_in_flight = 0
+
+
+def queries_in_flight() -> int:
+    """本进程此刻两个查询入口里的调用数(在飞查询)。
+
+    早退(保留地址 / 解析失败)也算一次;批池 worker 是独立进程,不在
+    内。给 T31 保温轮让路用,不改任何查询返回值。"""
+    with _in_flight_lock:
+        return _in_flight
+
+
+@contextmanager
+def _count_query():
+    """入口整段包裹:进入加一、finally 减一(异常路径也减,任务书 §4)。"""
+    global _in_flight
+    with _in_flight_lock:
+        _in_flight += 1
+    try:
+        yield
+    finally:
+        with _in_flight_lock:
+            _in_flight -= 1
+
 
 # 路径解析(data_dir/source_state/兄弟 db)唯一真源 = _paths(#406 折并):
 # 本模块在导入期对源发现/禁用态取一次快照(与折并前的落地时机相同,
@@ -1533,86 +1566,134 @@ class Registry:
         .observations))。非 IP 键没有守卫短路线,后两项恒有值。返回字典
         形状不变(key / key_type=None / raw=None / classifications /
         attributes / threat / error 键序照旧)。"""
-        inp = new_input(key, None, allowed_sources)
-        # H3(#1044):哈希键才碰留档(设计稿 §4.2:只对 enabled_sources ∩
-        # allowed_sources 内的源取留档;非哈希键绝不调 reader,省一次 LMDB
-        # 环境开销——H1 门 8 实测:命中均值 0.007ms、未命中 p50 0.007ms,
-        # 非哈希键查询不白付这两笔)。键型在这里先认一次,下方哈希分叉
-        # 复用同一结果。
-        key_info = _keys.recognize(key)
-        # 按类型总开关拦截(#1371,decisions.md D8):认出类型且开关关着
-        # → 抛 KeyTypeDisabled(路由层转 403 信封)。enforce_key_types=
-        # False 只给池 worker 的键行片用(worker 的注册表是 fork 时旧快照
-        # 且 load_db 不重读状态文件,拦截面在父进程 LazyExpansion,不重复
-        # 判;改 _batch_pool 指纹会影响别的调用方,不动)。IP 键不经本方法。
-        if (enforce_key_types and key_info is not None
-                and not self.is_key_type_enabled(key_info.type)):
-            raise KeyTypeDisabled(key_info.type)
-        is_hash = key_info is not None and key_info.type == "hash"
-        now_ts = time.time() if is_hash else None
-        # 键表读侧一行(scale-1000 H3,#2221):键表开关开、表带留档摘要、
-        # 布隆说该哈希不在表里 → 留档库也必没有,本查不调 lookup_all。
-        # 判法全在 _keytable.retention_skip(开关关 / 无表 / covered=false /
-        # 布隆说有 → False,今天路径原样,设计稿 D3、裁决 2 与 Q1)。
-        skip_retention = False
-        if is_hash:
-            # 模块级已 import _keytable(T27 并入);开关关时 retention_skip
-            # 自己回 False,零开销语义同段表。
-            skip_retention = _keytable.retention_skip(key_info)
-        retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
-        retention_hits: list | None = None   # P1-1:每查只 lookup_all 一次,命中缓存
-        retention_broken = False        # 留档不可用:本查只告警一次、不再重试
-        # T27(#2221,design-scale-1000 §4.2 ①③):键表读面接线——开关开
-        # 且键表视图在时,布隆说「不在」的键跳过表里有且没过期的源(跳过
-        # 必须等价于「问了也空」;R11 甲的收窄版:命中源不在跳过集,照旧
-        # 各走一次 query_key,sources() 不替代 read_rows)。开关关 / 无表 /
-        # 降级 / 认不出的键 → None,循环与接线前逐字相同。接法与 collect
-        # 的 seg_skip(段表)同形状:循环前算一次,循环里一行判断。
-        key_skip = None
-        if _keytable.keytable_enabled():
-            key_skip = _keytable.skip_sources(key_info)
-        # T27(review-T27-r1 P2-1):哈希键且接线生效时,留档行不在循环
-        # 内挂点拼——部分跳时被跳源的行会排到未跳源之后,两臂顺序不同。
-        # 改记空源,循环后按源序一次拼完(全跳 / 部分跳同一形状;无跳时
-        # defer 只把拼行挪到循环后,顺序不变,两臂仍逐字节相同)。
-        defer_retention = is_hash and key_skip is not None
-        deferred_empty: set[str] = set()   # 循环内问过但回空的哈希源名
-        hash_skipped = False           # 有哈希源被跳 → 循环后补一次留档
-        for source in self.enabled_sources():
-            if allowed_sources is not None and source.name not in allowed_sources:
-                continue
-            if not getattr(source, "has_keys", False):
-                continue      # 没有键库的源不参与,也不计数
-            # 注意键名:skip_sources 回的是数据文件名(meta.names =
-            # ``source.filename``,T25 契约),与段表那条链回源名不同——
-            # 比对键必须用 source.filename(R11 甲;接错成 source.name
-            # 会一个都跳不掉,宁跳错为零也不丢证据)。
-            if key_skip and source.filename in key_skip:
-                if is_hash:
-                    hash_skipped = True
-                continue      # 布隆说本键不在该源;哈希键的留档补调在循环后
-            try:
-                raw = source.query_key(key)
-            except Exception as e:
-                logger.warning(f"{source.name} query_key failed for {key}: {e}")
-                continue
-            if not raw:
-                if defer_retention:
-                    deferred_empty.add(source.name)   # 拼行推迟到循环后(P2-1)
-                elif is_hash and not retention_broken and not skip_retention:
-                    # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
-                    # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
-                    # 动计入举报)。读路径 = lookup_all 一次性帮手(P1-1,
-                    # 评审 2026-12-15):持模块锁「开 reader → 范围扫描 →
-                    # 关」,每查只开一次环境、只扫一遍(P2-5),命中缓存在
-                    # retention_hits,循环内用 source_retention 挑本源;
-                    # reader 不再跨源持有。常驻 reader 会与 H2 主进程播种
-                    # 线程撞 py-lmdb 双开,查询线程彼此也会(_hook.py 169-171
-                    # / cffi.py 759-762 先例)。留档不可用只降级:一行
-                    # WARNING、本查不再重试,查询照常(设计稿 §4.2;
-                    # RetentionUnavailable / RetentionError / OSError 都接住
-                    # ——目录无权限等 OSError 也绝不把查询打 500,P2-1;
-                    # WARNING 每进程同一根目录只打一次,P2-2)。
+        with _count_query():   # 在飞计数整段包(#2221 T30):早退 / 抛错路径也在内
+            inp = new_input(key, None, allowed_sources)
+            # H3(#1044):哈希键才碰留档(设计稿 §4.2:只对 enabled_sources ∩
+            # allowed_sources 内的源取留档;非哈希键绝不调 reader,省一次 LMDB
+            # 环境开销——H1 门 8 实测:命中均值 0.007ms、未命中 p50 0.007ms,
+            # 非哈希键查询不白付这两笔)。键型在这里先认一次,下方哈希分叉
+            # 复用同一结果。
+            key_info = _keys.recognize(key)
+            # 按类型总开关拦截(#1371,decisions.md D8):认出类型且开关关着
+            # → 抛 KeyTypeDisabled(路由层转 403 信封)。enforce_key_types=
+            # False 只给池 worker 的键行片用(worker 的注册表是 fork 时旧快照
+            # 且 load_db 不重读状态文件,拦截面在父进程 LazyExpansion,不重复
+            # 判;改 _batch_pool 指纹会影响别的调用方,不动)。IP 键不经本方法。
+            if (enforce_key_types and key_info is not None
+                    and not self.is_key_type_enabled(key_info.type)):
+                raise KeyTypeDisabled(key_info.type)
+            is_hash = key_info is not None and key_info.type == "hash"
+            now_ts = time.time() if is_hash else None
+            # 键表读侧一行(scale-1000 H3,#2221):键表开关开、表带留档摘要、
+            # 布隆说该哈希不在表里 → 留档库也必没有,本查不调 lookup_all。
+            # 判法全在 _keytable.retention_skip(开关关 / 无表 / covered=false /
+            # 布隆说有 → False,今天路径原样,设计稿 D3、裁决 2 与 Q1)。
+            skip_retention = False
+            if is_hash:
+                # 模块级已 import _keytable(T27 并入);开关关时 retention_skip
+                # 自己回 False,零开销语义同段表。
+                skip_retention = _keytable.retention_skip(key_info)
+            retention_pairs: list = []      # [(源名, 证据行, StatsValue)] 出海过的留档源
+            retention_hits: list | None = None   # P1-1:每查只 lookup_all 一次,命中缓存
+            retention_broken = False        # 留档不可用:本查只告警一次、不再重试
+            # T27(#2221,design-scale-1000 §4.2 ①③):键表读面接线——开关开
+            # 且键表视图在时,布隆说「不在」的键跳过表里有且没过期的源(跳过
+            # 必须等价于「问了也空」;R11 甲的收窄版:命中源不在跳过集,照旧
+            # 各走一次 query_key,sources() 不替代 read_rows)。开关关 / 无表 /
+            # 降级 / 认不出的键 → None,循环与接线前逐字相同。接法与 collect
+            # 的 seg_skip(段表)同形状:循环前算一次,循环里一行判断。
+            key_skip = None
+            if _keytable.keytable_enabled():
+                key_skip = _keytable.skip_sources(key_info)
+            # T27(review-T27-r1 P2-1):哈希键且接线生效时,留档行不在循环
+            # 内挂点拼——部分跳时被跳源的行会排到未跳源之后,两臂顺序不同。
+            # 改记空源,循环后按源序一次拼完(全跳 / 部分跳同一形状;无跳时
+            # defer 只把拼行挪到循环后,顺序不变,两臂仍逐字节相同)。
+            defer_retention = is_hash and key_skip is not None
+            deferred_empty: set[str] = set()   # 循环内问过但回空的哈希源名
+            hash_skipped = False           # 有哈希源被跳 → 循环后补一次留档
+            for source in self.enabled_sources():
+                if allowed_sources is not None and source.name not in allowed_sources:
+                    continue
+                if not getattr(source, "has_keys", False):
+                    continue      # 没有键库的源不参与,也不计数
+                # 注意键名:skip_sources 回的是数据文件名(meta.names =
+                # ``source.filename``,T25 契约),与段表那条链回源名不同——
+                # 比对键必须用 source.filename(R11 甲;接错成 source.name
+                # 会一个都跳不掉,宁跳错为零也不丢证据)。
+                if key_skip and source.filename in key_skip:
+                    if is_hash:
+                        hash_skipped = True
+                    continue      # 布隆说本键不在该源;哈希键的留档补调在循环后
+                try:
+                    raw = source.query_key(key)
+                except Exception as e:
+                    logger.warning(f"{source.name} query_key failed for {key}: {e}")
+                    continue
+                if not raw:
+                    if defer_retention:
+                        deferred_empty.add(source.name)   # 拼行推迟到循环后(P2-1)
+                    elif is_hash and not retention_broken and not skip_retention:
+                        # 留档行挂点(#1044 H3,设计稿 §4.2 表):源现在不列、
+                        # 留档里有 → 由留档证据拼一条行 ingest 进观测(结论自
+                        # 动计入举报)。读路径 = lookup_all 一次性帮手(P1-1,
+                        # 评审 2026-12-15):持模块锁「开 reader → 范围扫描 →
+                        # 关」,每查只开一次环境、只扫一遍(P2-5),命中缓存在
+                        # retention_hits,循环内用 source_retention 挑本源;
+                        # reader 不再跨源持有。常驻 reader 会与 H2 主进程播种
+                        # 线程撞 py-lmdb 双开,查询线程彼此也会(_hook.py 169-171
+                        # / cffi.py 759-762 先例)。留档不可用只降级:一行
+                        # WARNING、本查不再重试,查询照常(设计稿 §4.2;
+                        # RetentionUnavailable / RetentionError / OSError 都接住
+                        # ——目录无权限等 OSError 也绝不把查询打 500,P2-1;
+                        # WARNING 每进程同一根目录只打一次,P2-2)。
+                        if retention_hits is None:
+                            from . import _hashretention   # 惰性:import 零副作用
+                            try:
+                                retention_hits = _hashretention.lookup_all(
+                                    _hashretention.default_root(), key)
+                            except (_hashretention.RetentionUnavailable,
+                                    _hashretention.RetentionError,
+                                    OSError) as e:
+                                _root = str(_hashretention.default_root())
+                                if _root not in _retention_unavailable_warned:
+                                    _retention_unavailable_warned.add(_root)
+                                    logger.warning(
+                                        f"hash retention unavailable for {key}: "
+                                        f"{type(e).__name__}: {e}")
+                                retention_broken = True
+                        if retention_hits is not None:
+                            hit = _hashretention.source_retention(
+                                retention_hits, source.name)
+                            if hit is not None:
+                                sv, ev = hit
+                                self.ingest(
+                                    inp, source,
+                                    _hashretention.apply_retention(ev, sv, now_ts))
+                                retention_pairs.append((source.name, ev, sv))
+                    continue
+                self.ingest(inp, source, raw)
+            # (review-T27-r2 P1-2:此处 retention_broken 恒为初值 False——
+            # defer_retention 为真时循环内挂点走不到,置位点在本块内)
+            if defer_retention and (hash_skipped or deferred_empty):
+                # T27 留档补调(design-scale-1000 §4.2 ③):被跳过的哈希源不
+                # 进循环内 `if not raw` 挂点,全部被跳时 lookup_all 一次都不
+                # 会调、retention 块会消失。D3 免调口径:covered 且布隆说「不
+                # 在」= 留档也没有,不调是对的——建表后新归档的哈希视为已
+                # 覆盖、不核留档头锚(宽松口径,归档窗口归 H5;docs/reports
+                # /2026-12-29-scale-1000/rulings-2026-12-31-1502.md 第 3 条,
+                # 主会话 review-T27-r1
+                # P1-1 的头锚要求据此撤销)。循环内问空但没被跳的源也在这
+                # 里按源序一起拼(P2-1:两臂逐字节相同);get_view 失败按
+                # 降级处理(view = None → 补调),异常语义 / 告警去重与循
+                # 环内挂点同款。
+                try:
+                    view = _keytable.get_view()
+                except Exception as err:   # 键表读侧降级,同 T25 读面口径
+                    _keytable._note_degrade(err)
+                    view = None
+                if not (view is not None and view.retention_covered
+                        and _keytable.bloom_miss(key_info) is True):
                     if retention_hits is None:
                         from . import _hashretention   # 惰性:import 零副作用
                         try:
@@ -1629,125 +1710,78 @@ class Registry:
                                     f"{type(e).__name__}: {e}")
                             retention_broken = True
                     if retention_hits is not None:
-                        hit = _hashretention.source_retention(
-                            retention_hits, source.name)
-                        if hit is not None:
-                            sv, ev = hit
-                            self.ingest(
-                                inp, source,
-                                _hashretention.apply_retention(ev, sv, now_ts))
-                            retention_pairs.append((source.name, ev, sv))
-                continue
-            self.ingest(inp, source, raw)
-        # (review-T27-r2 P1-2:此处 retention_broken 恒为初值 False——
-        # defer_retention 为真时循环内挂点走不到,置位点在本块内)
-        if defer_retention and (hash_skipped or deferred_empty):
-            # T27 留档补调(design-scale-1000 §4.2 ③):被跳过的哈希源不
-            # 进循环内 `if not raw` 挂点,全部被跳时 lookup_all 一次都不
-            # 会调、retention 块会消失。D3 免调口径:covered 且布隆说「不
-            # 在」= 留档也没有,不调是对的——建表后新归档的哈希视为已
-            # 覆盖、不核留档头锚(宽松口径,归档窗口归 H5;docs/reports
-            # /2026-12-29-scale-1000/rulings-2026-12-31-1502.md 第 3 条,
-            # 主会话 review-T27-r1
-            # P1-1 的头锚要求据此撤销)。循环内问空但没被跳的源也在这
-            # 里按源序一起拼(P2-1:两臂逐字节相同);get_view 失败按
-            # 降级处理(view = None → 补调),异常语义 / 告警去重与循
-            # 环内挂点同款。
-            try:
-                view = _keytable.get_view()
-            except Exception as err:   # 键表读侧降级,同 T25 读面口径
-                _keytable._note_degrade(err)
-                view = None
-            if not (view is not None and view.retention_covered
-                    and _keytable.bloom_miss(key_info) is True):
-                if retention_hits is None:
-                    from . import _hashretention   # 惰性:import 零副作用
-                    try:
-                        retention_hits = _hashretention.lookup_all(
-                            _hashretention.default_root(), key)
-                    except (_hashretention.RetentionUnavailable,
-                            _hashretention.RetentionError,
-                            OSError) as e:
-                        _root = str(_hashretention.default_root())
-                        if _root not in _retention_unavailable_warned:
-                            _retention_unavailable_warned.add(_root)
-                            logger.warning(
-                                f"hash retention unavailable for {key}: "
-                                f"{type(e).__name__}: {e}")
-                        retention_broken = True
-                if retention_hits is not None:
-                    for source in self.enabled_sources():
-                        if (allowed_sources is not None
-                                and source.name not in allowed_sources):
-                            continue
-                        if not getattr(source, "has_keys", False):
-                            continue
-                        # 跳过集按数据文件名比(T25 契约);问空名单按源名。
-                        skipped = bool(key_skip
-                                       and source.filename in key_skip)
-                        if not (skipped or source.name in deferred_empty):
-                            continue
-                        hit = _hashretention.source_retention(
-                            retention_hits, source.name)
-                        if hit is not None:
-                            sv, ev = hit
-                            self.ingest(
-                                inp, source,
-                                _hashretention.apply_retention(ev, sv, now_ts))
-                            retention_pairs.append((source.name, ev, sv))
-            # P2-1 收尾:被跳源 + 循环后拼行时,观测顺序会与关臂不同(未
-            # 跳源的 raw 行在循环内 ingest,留档行在循环后)——按 enabled_
-            # sources 源序重排一次(稳定排序,同源相对顺序不变;关臂每源
-            # 至多一行、天然按源序),两臂逐字节相同。
-            order = {s.name: i
-                     for i, s in enumerate(self.enabled_sources())}
-            inp.observations.sort(
-                key=lambda o: order.get(getattr(o, "source", None),
-                                        len(order)))
-        for akey in list(inp.attributes.keys()):
-            inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
-        # 哈希键不打分(#1041,所有者 2026-12-11 裁:不出 0–100 数字,#1667 起
-        # 只动词不动计票):在 fuse 之前分叉走 _hash_conclusion.conclude,出
-        # malicious / suspicious / not_found / benign 四档结论之一 + 证据部分
-        # (档位映射见 _hash_conclusion.conclusion_of)。键型在上面已认(is_hash,即 key_info 的哈希
-        # 判定,_keys.recognize 单一真源),不加参数——三个调用方(routers/query.py
-        # 单键/STIX、_stream.py 批量)一个不动;key_info 为 None(认不出的
-        # 串)时照旧走 fuse 老路,行为与今日相同。P2-7:去掉 info = key_info
-        # 多余别名,分叉直接用 is_hash。
-        if is_hash:
-            result = _hash_conclusion.conclude(key, inp.observations,
-                                               inp.attributes)
-            if retention_pairs:
-                # 顶层 retention 块(#1044,设计稿 §4.4):classifications 之后、
-                # attributes 之前;在调用方拼,conclude 保持纯函数。只在本查
-                # 确有留档行时出键——空块会破 test_hash_conclusion 钉死的
-                # HASH_KEY_ORDER 键序断言(T12:既有断言不动)。
-                block = _hashretention.retention_block(retention_pairs, now_ts)
-                result = {
-                    "key": result["key"], "key_type": result["key_type"],
-                    "raw": result["raw"],
-                    "conclusion": result["conclusion"],
-                    "reporting_source_count": result["reporting_source_count"],
-                    "classifications": result["classifications"],
-                    "retention": block,
-                    "attributes": result["attributes"],
-                    "error": result["error"],
-                }
-            return (result, inp, group_observations(inp.observations))
-        res = self.fuse(inp, asof=asof)
-        # #1511 T4 查询期打标(设计稿 §2.4):评分/位序已定,陈述在 fuse
-        # 之后注入,不进任何判定面。
-        _popular_host_statement(key, key_info, res, inp)
-        # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
-        # classification_to_dict);走到这行的只有非哈希键(哈希在上方
-        # 已分叉走 _hash_conclusion.conclude,自己的序列化面另传)。
-        payload = res.to_dict(by_publisher=True)
-        return ({"key": key, "key_type": None, "raw": None,
-                 "classifications": payload["classifications"],
-                 "attributes": payload["attributes"],
-                 "threat": payload["threat"],
-                 "error": None},
-                inp, group_observations(inp.observations))
+                        for source in self.enabled_sources():
+                            if (allowed_sources is not None
+                                    and source.name not in allowed_sources):
+                                continue
+                            if not getattr(source, "has_keys", False):
+                                continue
+                            # 跳过集按数据文件名比(T25 契约);问空名单按源名。
+                            skipped = bool(key_skip
+                                           and source.filename in key_skip)
+                            if not (skipped or source.name in deferred_empty):
+                                continue
+                            hit = _hashretention.source_retention(
+                                retention_hits, source.name)
+                            if hit is not None:
+                                sv, ev = hit
+                                self.ingest(
+                                    inp, source,
+                                    _hashretention.apply_retention(ev, sv, now_ts))
+                                retention_pairs.append((source.name, ev, sv))
+                # P2-1 收尾:被跳源 + 循环后拼行时,观测顺序会与关臂不同(未
+                # 跳源的 raw 行在循环内 ingest,留档行在循环后)——按 enabled_
+                # sources 源序重排一次(稳定排序,同源相对顺序不变;关臂每源
+                # 至多一行、天然按源序),两臂逐字节相同。
+                order = {s.name: i
+                         for i, s in enumerate(self.enabled_sources())}
+                inp.observations.sort(
+                    key=lambda o: order.get(getattr(o, "source", None),
+                                            len(order)))
+            for akey in list(inp.attributes.keys()):
+                inp.attributes[akey] = _order_asset_stmts(inp.attributes[akey])
+            # 哈希键不打分(#1041,所有者 2026-12-11 裁:不出 0–100 数字,#1667 起
+            # 只动词不动计票):在 fuse 之前分叉走 _hash_conclusion.conclude,出
+            # malicious / suspicious / not_found / benign 四档结论之一 + 证据部分
+            # (档位映射见 _hash_conclusion.conclusion_of)。键型在上面已认(is_hash,即 key_info 的哈希
+            # 判定,_keys.recognize 单一真源),不加参数——三个调用方(routers/query.py
+            # 单键/STIX、_stream.py 批量)一个不动;key_info 为 None(认不出的
+            # 串)时照旧走 fuse 老路,行为与今日相同。P2-7:去掉 info = key_info
+            # 多余别名,分叉直接用 is_hash。
+            if is_hash:
+                result = _hash_conclusion.conclude(key, inp.observations,
+                                                   inp.attributes)
+                if retention_pairs:
+                    # 顶层 retention 块(#1044,设计稿 §4.4):classifications 之后、
+                    # attributes 之前;在调用方拼,conclude 保持纯函数。只在本查
+                    # 确有留档行时出键——空块会破 test_hash_conclusion 钉死的
+                    # HASH_KEY_ORDER 键序断言(T12:既有断言不动)。
+                    block = _hashretention.retention_block(retention_pairs, now_ts)
+                    result = {
+                        "key": result["key"], "key_type": result["key_type"],
+                        "raw": result["raw"],
+                        "conclusion": result["conclusion"],
+                        "reporting_source_count": result["reporting_source_count"],
+                        "classifications": result["classifications"],
+                        "retention": block,
+                        "attributes": result["attributes"],
+                        "error": result["error"],
+                    }
+                return (result, inp, group_observations(inp.observations))
+            res = self.fuse(inp, asof=asof)
+            # #1511 T4 查询期打标(设计稿 §2.4):评分/位序已定,陈述在 fuse
+            # 之后注入,不进任何判定面。
+            _popular_host_statement(key, key_info, res, inp)
+            # #1059:键侧载荷带同发布者三新键(只在真归并时写出,见
+            # classification_to_dict);走到这行的只有非哈希键(哈希在上方
+            # 已分叉走 _hash_conclusion.conclude,自己的序列化面另传)。
+            payload = res.to_dict(by_publisher=True)
+            return ({"key": key, "key_type": None, "raw": None,
+                     "classifications": payload["classifications"],
+                     "attributes": payload["attributes"],
+                     "threat": payload["threat"],
+                     "error": None},
+                    inp, group_observations(inp.observations))
 
     def lookup_key(self, key: str, *,
                    allowed_sources: frozenset[str] | None = None,
@@ -2179,24 +2213,25 @@ class Registry:
         库没加载照旧抛 RuntimeError(端点的 503 由路由依赖 require_ready
         给);地址解析失败 / 保留地址 → (短路线结果, None, None)。
         allowed_sources 必须传给 collect(漏传即越过调用方被允许的范围)。"""
-        if not self.db_loaded():
-            raise RuntimeError("Database not loaded")
-        try:
-            addr = ipaddress.ip_address(ip)
-        except (ipaddress.AddressValueError, ValueError):
-            return _error_result(ip), None, None
-        if addr.version == 6:
-            # v6 bogon 纯 stdlib(spec 2026-08-23 §2 Q6):IANA 特殊用途表驱动,与 v4 同构。
-            # quirk(spec 2026-08-23 §4.2):v4-mapped(::ffff:x)is_global=True→当公网 v6 查,
-            # 各源 miss 显示 clean;6to4(2002::/16)is_global=False→reserved。
-            if not addr.is_global or addr.is_multicast:
+        with _count_query():   # 在飞计数整段包(#2221 T30):早退 / 抛错路径也在内
+            if not self.db_loaded():
+                raise RuntimeError("Database not loaded")
+            try:
+                addr = ipaddress.ip_address(ip)
+            except (ipaddress.AddressValueError, ValueError):
+                return _error_result(ip), None, None
+            if addr.version == 6:
+                # v6 bogon 纯 stdlib(spec 2026-08-23 §2 Q6):IANA 特殊用途表驱动,与 v4 同构。
+                # quirk(spec 2026-08-23 §4.2):v4-mapped(::ffff:x)is_global=True→当公网 v6 查,
+                # 各源 miss 显示 clean;6to4(2002::/16)is_global=False→reserved。
+                if not addr.is_global or addr.is_multicast:
+                    return _reserved_result(ip), None, None
+            elif is_reserved_addr(addr):
                 return _reserved_result(ip), None, None
-        elif is_reserved_addr(addr):
-            return _reserved_result(ip), None, None
 
-        inp = self.collect(ip, addr, allowed_sources=allowed_sources)
-        res = self.fuse(inp, asof=asof)
-        return res, inp, group_observations(inp.observations)
+            inp = self.collect(ip, addr, allowed_sources=allowed_sources)
+            res = self.fuse(inp, asof=asof)
+            return res, inp, group_observations(inp.observations)
 
     def lookup(self, ip: str, allowed_sources: frozenset[str] | None = None, *,
                asof: float | None = None) -> LookupResult:
