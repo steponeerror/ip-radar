@@ -103,7 +103,7 @@ def test_cli_synth_on_small_fixture_prints_count_and_writes_nothing(
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     rc = proto_merged.main([
         "synth", "--data", str(tmp_path), "--family", "v4",
         "--n-sources", "7", "--mode", "copy", "--seed", "2221"])
@@ -124,7 +124,7 @@ def test_cli_synth_jitter_mode_prints_jitter_hosts_and_writes_nothing(
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     rc = proto_merged.main([
         "synth", "--data", str(tmp_path), "--family", "v4",
         "--n-sources", "7", "--mode", "jitter", "--jitter-hosts", "3",
@@ -172,7 +172,7 @@ def test_cli_synth_passes_jitter_hosts_to_replicate(tmp_path, monkeypatch, capsy
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -247,7 +247,7 @@ def test_cli_synth_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -282,7 +282,7 @@ def test_cli_bucket_passes_coverage_to_replicate(tmp_path, monkeypatch, capsys):
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -306,7 +306,7 @@ def test_cli_bucket_n_sources_0_with_coverage_rejected_exit_2(
     small_base = [_src("a", [(i * 10, i * 10 + 5) for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(tmp_path / "o"),
         "--n-sources", "0", "--coverage", "0.5"])
@@ -400,7 +400,7 @@ def test_cli_bucket_on_small_fixture_writes_only_out_dir(tmp_path, monkeypatch, 
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     out = tmp_path / "out"
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(out),
@@ -442,7 +442,7 @@ def test_cli_bucket_passes_args_to_replicate(tmp_path, monkeypatch):
     small_base = [_src("a", [(0, 9), (20, 29)]), _src("b", [(100, 109)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     seen = {}
     real = proto_merged.replicate
 
@@ -479,7 +479,7 @@ def test_cli_bucket_two_buckets_split_record_across_half_address_space(tmp_path,
     small_base = [_src("a", [(2**31 - 5, 2**31 + 5)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": small_base)
+        lambda data_dir, family="v4": small_base)
     out = tmp_path / "out"
     rc = proto_merged.main([
         "bucket", "--data", str(tmp_path), "--out", str(out),
@@ -1850,9 +1850,9 @@ def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
 def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
     # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
     # 分 512 MiB 位图再越界 IndexError(与 OCR 2292 第一轮评论 2 的 width 缺省 32 同款;T13 侧 246df3f6 已同修);钉住 rc=0
-    # 且轴点数按 128 位口径。种子缺省 2221,结果确定:coverage 0.5
-    # 子集后 axis_synth=90(coverage 1.0 时为 100),写成确切值,免得
-    # 「传了 width 但 coverage 没生效」的变异体靠 <= 100 存活。
+    # 且轴点数按 128 位口径。种子 2221,结果确定(当前种子下 90,
+    # coverage 1.0 时为 100,仅作参考值),断言写成与同种子同参参照的
+    # 等式,免得「传了 width 但 coverage 没生效」的变异体靠 <= 100 存活。
     hi = 0x20 << 56
     small_base = [_src_v6("a", [(hi, i * 10, hi, i * 10 + 5)
                                 for i in range(50)])]
