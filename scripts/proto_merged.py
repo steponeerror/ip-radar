@@ -842,14 +842,15 @@ def _bucket_prepass(bdir, n_buckets, shift):
                 rec = flat.reshape(-1, 3)
                 has_rec = True
                 min_st = int(rec[:, 0].min())
-                if ((rec[:, 0] >> shift) != b).any() or \
-                        ((rec[:, 1] >> shift) != b).any():
+                if ((rec[:, 0].astype(np.int64) >> shift) != b).any() or \
+                        ((rec[:, 1].astype(np.int64) >> shift) != b).any():
                     # 记录落在声称的桶外 = 桶位宽与 bucket 不一致:在开池前
                     # 拦下(review-2286-r1 P2-2),否则坏桶要等在途窗口算完
-                    # 才在 worker 里冒错
+                    # 才在 worker 里冒错。int64 里右移,shift=32(bits=0)时
+                    # 得 0 == b,不误报(review-2286-r2 Finding 5)
                     raise ValueError(
                         f"proto-merged: {path.name} holds records outside bucket"
-                        f" {b} (check --bucket-bits)")
+                        f" {b}; --bucket-bits does not match bucket --buckets")
                 if b + 1 < n_buckets:
                     b_end1 = (b + 1) << shift
                     if ((rec[:, 1].astype(np.uint64) + 1) == b_end1).any():
@@ -870,20 +871,11 @@ def _bucket_job(b, bdir, shift, prepend, dense_idx, nb_dense, n_src):
     p = bdir / f"b{b:04d}.u32"
     rec = None
     if p.exists():
+        # 输入已由 _bucket_prepass 校验(review-2286-r2 Finding 1:非 12 字节
+        # 整除与桶归属都在开池前拦下),这里不再重复校验
         flat = np.fromfile(p, dtype="<u4")
-        if flat.size % 3:
-            raise ValueError(
-                f"proto-merged: bucket file not a multiple of 12 bytes: {p}")
         if flat.size:
             rec = flat.reshape(-1, 3)
-            # 桶内记录必须真的属于桶 b:位宽与 bucket --buckets 不一致时
-            # (桶比声称的少)静默写坏段轴,这里按坏输入拦下(int64 里右移,
-            # shift=32(bits=0)时得 0 == b,不误报)
-            if ((rec[:, 0].astype(np.int64) >> shift) != b).any() or \
-                    ((rec[:, 1].astype(np.int64) >> shift) != b).any():
-                raise ValueError(
-                    f"proto-merged: {p.name} holds records outside bucket"
-                    f" {b}; --bucket-bits does not match bucket --buckets")
     frag = {"nseg": 0, "n_tseg": 0, "n_members": 0, "max_rec": 0,
             "starts": None, "enrich": b"", "members": b"",
             "tseg": np.empty(0, dtype=np.int64),
