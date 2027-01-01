@@ -120,6 +120,32 @@ _FORMAT2_FILES_V6 = (
     "sbloom.bin",
 )
 
+# 格式 3:成员面四文件(strec.bin / rows.bin / rows.off / blk.off,行字典 +
+# 存在位图,ipdb._memberface 的产物)替换成员表三件 members.u16 / tseg.u32 /
+# toff.u32;段布隆也由存在位图取代(设计稿 §3 表 F),sbloom.bin 过渡期在
+# 目录里暂留、T41 删,所以不进本清单(T39 一审 P2-A)。
+# 本清单是 digest 名单(cmd_verify 的仓内唯一消费方,scripts/proto_merged.py);
+# fsync 与预热清单由 T38 接线时从登记处取用,不在别处另抄一份(T39 一审 P1-A ④)。
+_FORMAT3_FILES = (
+    "starts.u32",
+    "sparse.idx",
+    "enrich.u8",
+    "strec.bin",
+    "rows.bin",
+    "rows.off",
+    "blk.off",
+)
+_FORMAT3_FILES_V6 = (
+    "starts.hi.u64",
+    "starts.lo.u64",
+    "sparse.idx",
+    "enrich.u8",
+    "strec.bin",
+    "rows.bin",
+    "rows.off",
+    "blk.off",
+)
+
 _MASK64 = (1 << 64) - 1
 
 # v6 桶记录与稀疏索引项的 dtype(T13 的 _DT_REC_V6 / _DT_SPARSE_V6;
