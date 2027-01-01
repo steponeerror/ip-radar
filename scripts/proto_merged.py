@@ -1822,30 +1822,53 @@ def cmd_query(args) -> int:
     return 0
 
 
-def _verify_structure(d: Path, meta: dict) -> list[str]:
-    """结构与计数自证,返回不符项的描述行(空 = 全过)。
-
-    只点数、不读内容:五项检查都是条数核对,由 os.stat 的字节数折算
-    (members.u16 在 copy1000 上 3 GB,fromfile 整读会把 verify 峰值顶到
-    4.4 GB,评审 P2-1);内容完整性由 digest(sha256 全文件)先行把关。
-    """
+def _verify_axis(d: Path, meta: dict, v6: bool) -> list[str]:
+    """轴侧结构与计数自证(格式 2 / 3 共用,T39 一审 P2-C):段数、稀疏
+    索引、富化位图、段布隆。成员三件的核对归各格式的 _verify_structure*;
+    格式 3 的 face 路径也先过这里(轴侧文件仍在目录与 digest 名单里)。
+    只点数、不读内容:条数由 os.stat 的字节数折算,内容完整性由 digest
+    (sha256 全文件)先行把关;只 stat 本函数用到的文件,格式 3 过渡期
+    目录里成员三件可能已被删。"""
     errs: list[str] = []
-    n = {name: (d / name).stat().st_size for name in _DATA_FILES}
-    if meta["nseg"] != n["starts.u32"] // 4:
-        errs.append(f"nseg {meta['nseg']} != starts items {n['starts.u32'] // 4}")
+    if v6:
+        names = ("starts.hi.u64", "starts.lo.u64", "sparse.idx",
+                 "enrich.u8", "sbloom.bin")
+        n = {name: (d / name).stat().st_size for name in names}
+        nseg_items = n["starts.hi.u64"] // 8
+        if (meta["nseg"] != nseg_items
+                or meta["nseg"] != n["starts.lo.u64"] // 8):
+            errs.append(f"nseg {meta['nseg']} != starts.hi/lo items"
+                        f" {nseg_items} / {n['starts.lo.u64'] // 8}")
+        n_sparse = n["sparse.idx"] // 24
+        if n["sparse.idx"] % 24 or n_sparse < 1:
+            errs.append(f"sparse.idx {n['sparse.idx']} bytes not 24B items")
+    else:
+        names = ("starts.u32", "enrich.u8", "sbloom.bin")
+        n = {name: (d / name).stat().st_size for name in names}
+        if meta["nseg"] != n["starts.u32"] // 4:
+            errs.append(f"nseg {meta['nseg']} != starts items {n['starts.u32'] // 4}")
+    want = meta["nseg"] * meta["nb_dense"]
+    if n["enrich.u8"] != want:
+        errs.append(f"enrich.u8 {n['enrich.u8']} bytes != nseg*nb_dense {want}")
+    bloom_len = n["sbloom.bin"]
+    if bloom_len != 14 + meta["bloom"]["nbits"] // 8:
+        errs.append(f"sbloom.bin {bloom_len} bytes != 14+nbits/8"
+                    f" {14 + meta['bloom']['nbits'] // 8}")
+    return errs
+
+
+def _verify_structure(d: Path, meta: dict) -> list[str]:
+    """格式 2(v4)结构与计数自证:轴侧经 _verify_axis,这里只核成员
+    三件(条数由 os.stat 的字节数折算;members.u16 在 copy1000 上 3 GB,
+    fromfile 整读会把 verify 峰值顶到 4.4 GB,评审 P2-1)。"""
+    errs = _verify_axis(d, meta, v6=False)
+    n = {name: (d / name).stat().st_size
+         for name in ("tseg.u32", "toff.u32", "members.u16")}
     if meta["n_tseg"] != n["tseg.u32"] // 4 or n["toff.u32"] // 4 != meta["n_tseg"] + 1:
         errs.append(f"n_tseg {meta['n_tseg']} != tseg {n['tseg.u32'] // 4}"
                     f" or toff {n['toff.u32'] // 4} != tseg+1")
     if meta["n_members"] != n["members.u16"] // 2:
         errs.append(f"n_members {meta['n_members']} != members items {n['members.u16'] // 2}")
-    want = meta["nseg"] * meta["nb_dense"]
-    got = n["enrich.u8"]
-    if got != want:
-        errs.append(f"enrich.u8 {got} bytes != nseg*nb_dense {want}")
-    bloom_len = n["sbloom.bin"]
-    want = 14 + meta["bloom"]["nbits"] // 8
-    if bloom_len != want:
-        errs.append(f"sbloom.bin {bloom_len} bytes != 14+nbits/8 {want}")
     return errs
 
 
@@ -1897,31 +1920,18 @@ def _brute_pairs_by_seg(bdir: Path, starts: np.ndarray,
 
 
 def _verify_structure_v6(d: Path, meta: dict) -> list[str]:
-    """v6(格式 2)结构与计数自证,口径同 v4 版:条数由字节数折算。
-    starts 拆 hi / lo 两个 u64 文件、sparse.idx 24 B 一项(含哨兵)。"""
-    errs: list[str] = []
-    n = {name: (d / name).stat().st_size for name in _files_for("v6")}
-    nseg_items = n["starts.hi.u64"] // 8
-    if (meta["nseg"] != nseg_items
-            or meta["nseg"] != n["starts.lo.u64"] // 8):
-        errs.append(f"nseg {meta['nseg']} != starts.hi/lo items"
-                    f" {nseg_items} / {n['starts.lo.u64'] // 8}")
-    n_sparse = n["sparse.idx"] // 24
-    if n["sparse.idx"] % 24 or n_sparse < 1:
-        errs.append(f"sparse.idx {n['sparse.idx']} bytes not 24B items")
+    """格式 2(v6)结构与计数自证:轴侧经 _verify_axis,这里只核成员
+    三件(条数由字节数折算)。starts 拆 hi / lo 两个 u64 文件、稀疏索引
+    24 B 一项的核对在 _verify_axis。"""
+    errs = _verify_axis(d, meta, v6=True)
+    n = {name: (d / name).stat().st_size
+         for name in ("tseg.u32", "toff.u32", "members.u16")}
     if meta["n_tseg"] != n["tseg.u32"] // 4 or n["toff.u32"] // 4 != meta["n_tseg"] + 1:
         errs.append(f"n_tseg {meta['n_tseg']} != tseg {n['tseg.u32'] // 4}"
                     f" or toff {n['toff.u32'] // 4} != tseg+1")
     if meta["n_members"] != n["members.u16"] // 2:
         errs.append(f"n_members {meta['n_members']} != members items"
                     f" {n['members.u16'] // 2}")
-    want = meta["nseg"] * meta["nb_dense"]
-    if n["enrich.u8"] != want:
-        errs.append(f"enrich.u8 {n['enrich.u8']} bytes != nseg*nb_dense {want}")
-    bloom_len = n["sbloom.bin"]
-    if bloom_len != 14 + meta["bloom"]["nbits"] // 8:
-        errs.append(f"sbloom.bin {bloom_len} bytes != 14+nbits/8"
-                    f" {14 + meta['bloom']['nbits'] // 8}")
     return errs
 
 
@@ -1969,20 +1979,99 @@ def _brute_pairs_by_seg_v6(bdir: Path, bs_hi: np.ndarray, bs_lo: np.ndarray,
             yield out
 
 
+def _face_members_by_seg(d: Path) -> dict:
+    """格式 3(T39)成员面解出「段号 → 来源号列表」,verify 门专用:
+    逐页解存在位图与记录号、行字典逐行一次;夹具量级(万段)全装内存,
+    千源生产表不走这条路(读路径归 T38 的 _segtable 分派)。"""
+    from ipdb import _memberface
+    rows_bin = (d / "rows.bin").read_bytes()
+    roff = np.fromfile(d / "rows.off", dtype="<u4")
+    blk_off = np.fromfile(d / "blk.off", dtype="<u4")
+    strec = (d / "strec.bin").read_bytes()
+    rows = [_memberface._decode_row(rows_bin, int(roff[r]), int(roff[r + 1]))
+            for r in range(len(roff) - 1)]
+    out = {}
+    pres = _memberface.PRES_BYTES
+    segs_per_page = _memberface.PAGE_SEGS
+    for p in range(len(blk_off) - 1):
+        block = strec[int(blk_off[p]):int(blk_off[p + 1])]
+        bits = np.unpackbits(np.frombuffer(block[:pres], dtype=np.uint8),
+                             bitorder="little")
+        recs = np.frombuffer(block[pres:], dtype="<u4")
+        for loc, rid in zip(np.flatnonzero(bits), recs):
+            out[p * segs_per_page + int(loc)] = rows[int(rid)]
+    return out
+
+
+def _verify_structure_face(d: Path, meta: dict) -> list[str]:
+    """格式 3 结构自证(T39):rows.off / blk.off 首项为 0、末项哨兵 =
+    文件长度,逐页块长 = 128 B 位图 + 4 B × 置位数(记录区短字节会在
+    这里红,不让 _face_members_by_seg 的 zip 静默截断,T39 一审 P3-B),
+    存在位图置位总数 = meta 的 n_tseg;只点数、不解行(整读 strec.bin
+    但不碰行内容;成员总数 = meta n_members 由 cmd_verify 在解出
+    seg_members 后核对,一审 P2-C)。轴侧四项由 _verify_axis 先行。"""
+    from ipdb import _memberface
+    errs: list[str] = []
+    roff = np.fromfile(d / "rows.off", dtype="<u4")
+    blk_off = np.fromfile(d / "blk.off", dtype="<u4")
+    if len(roff) < 1 or len(blk_off) < 1:
+        errs.append("rows.off / blk.off 为空(缺哨兵)")
+        return errs
+    if int(roff[0]) != 0 or int(blk_off[0]) != 0:
+        errs.append("rows.off / blk.off 首项非 0")
+    if int(roff[-1]) != (d / "rows.bin").stat().st_size:
+        errs.append("rows.off tail != rows.bin size")
+    if int(blk_off[-1]) != (d / "strec.bin").stat().st_size:
+        errs.append("blk.off tail != strec.bin size")
+    total_bits = 0
+    pres = _memberface.PRES_BYTES
+    strec_all = (d / "strec.bin").read_bytes()
+    for p in range(len(blk_off) - 1):
+        block = strec_all[int(blk_off[p]):int(blk_off[p + 1])]
+        bits = np.unpackbits(np.frombuffer(block[:pres], dtype=np.uint8),
+                             bitorder="little")
+        pb = int(bits.sum())
+        if len(block) != pres + 4 * pb:
+            errs.append(f"page {p}: block {len(block)} bytes != {pres}+4*{pb}")
+        total_bits += pb
+    if meta["n_tseg"] != total_bits:
+        errs.append(f"n_tseg {meta['n_tseg']} != face bitmap popcount {total_bits}")
+    return errs
+
+
 def cmd_verify(args) -> int:
     """峰值随内核预读窗口(read_ahead_kb)变:换机器复测先看这个值,
-    300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。"""
+    300 MB 内存线只对本机读数成立(评审 P3;见 MergedTable.drop_pages)。
+    格式 3(T39):表目录带成员面四文件时,成员侧改从行字典 + 存在位图
+    解出(登记处 _segtable._FORMAT3_FILES*;暴力侧口径不变)。
+    分派按 meta.format == 3(一审 P3-A;与读侧同一套信号,过渡期格式 2
+    七件与成员面并存时文件嗅探会误报 digest mismatch)。"""
     t0 = time.monotonic()
     d = Path(args.table)
     meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
     v6 = args.family == "v6"
-    dig = content_digest(d, _files_for("v6") if v6 else _DATA_FILES)
+    face = meta.get("format") == 3
+    if face:
+        from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
+        files = _FORMAT3_FILES_V6 if v6 else _FORMAT3_FILES
+        # 缺件守卫按登记处名单逐件嗅探(二审 P3-A / OCR-2330-2):
+        # 只查两件会让 rows.off / blk.off 缺失时裸 FileNotFoundError 回溯
+        if missing := [f for f in files if not (d / f).exists()]:
+            print("proto-merged: verify structure:\n"
+                  f"meta.format=3 但缺文件: {', '.join(missing)}",
+                  file=sys.stderr)
+            return 1
+    else:
+        files = _files_for("v6") if v6 else _DATA_FILES
+    dig = content_digest(d, files)
     if dig != meta["content_digest"]:
         print(f"proto-merged: verify digest mismatch: computed {dig} != meta"
               f" {meta['content_digest']}", file=sys.stderr)
         return 1
-    if errs := (_verify_structure_v6(d, meta) if v6
-                else _verify_structure(d, meta)):
+    if errs := ((_verify_axis(d, meta, v6) + _verify_structure_face(d, meta))
+                if face else
+                (_verify_structure_v6(d, meta) if v6
+                 else _verify_structure(d, meta))):
         print("proto-merged: verify structure:\n" + "\n".join(errs),
               file=sys.stderr)
         return 1
@@ -1998,24 +2087,56 @@ def cmd_verify(args) -> int:
         starts = np.fromfile(d / "starts.u32", dtype="<u4")
         seg_addr = lambda seg: int(starts[seg])
     segs_set = set(segs)
-    mt = MergedTableV6(d) if v6 else MergedTable(d)
+    seg_members = None
+    mt = None
+    dense_names = meta.get("dense_names", [])
+    nb_dense = int(meta.get("nb_dense", 0))
+    if face:
+        # 密集源位图(三审 OCR-2334-1):写侧把密集源滤出成员表
+        # (~np.isin,build _bucket_job),暴力侧读桶文件不过滤 → 对拍前
+        # table_mask 要并上 enrich.u8 里密集源按段涂的位;位序 = 来源号
+        # (d_pos 第 p 位 ↔ meta.names.index(dense_names[p]),dense_idx
+        # 建表时升序)。与 v6 格式 2 的 MergedTableV6.members 同款。
+        dense_bits = {p: meta["names"].index(n)
+                      for p, n in enumerate(dense_names)}
+        enrich = (np.fromfile(d / "enrich.u8", dtype=np.uint8)
+                  .reshape(nseg, nb_dense) if nb_dense else None)
+        seg_members = _face_members_by_seg(d)
+        # 成员总数核对(一审 P2-C):_face_members_by_seg 本来就全解了,
+        # 零成本;放在逐段对拍之前,对拍只管内容对不对
+        total = sum(len(v) for v in seg_members.values())
+        if total != meta["n_members"]:
+            print("proto-merged: verify structure:\n"
+                  f"n_members {meta['n_members']} != face 解出成员总数 {total}",
+                  file=sys.stderr)
+            return 1
+    else:
+        mt = MergedTableV6(d) if v6 else MergedTable(d)
     try:
         mismatches = 0
 
         # 逐桶对拍:段不跨桶,收到哪桶比哪桶,不积全表字典(P2-1);
         # _check 内每 _DROP_EVERY 段把映射驻留页还给 OS,随机访问的
-        # 预读不积到整表(见 MergedTable.drop_pages)
+        # 预读不积到整表(见 MergedTable.drop_pages);格式 3 成员侧
+        # 从预解的行字典取,无映射页驻留问题
         dropped = 0
 
         def _check(seg, brute_mask):
             nonlocal mismatches, dropped
             table_mask = 0
-            for i in mt.members(seg_addr(seg)):
+            ids = seg_members.get(seg, ()) if face else mt.members(seg_addr(seg))
+            for i in ids:
                 table_mask |= 1 << i
-            dropped += 1
-            if dropped >= _DROP_EVERY:
-                mt.drop_pages()
-                dropped = 0
+            if face and enrich is not None:
+                row = enrich[seg]
+                for p, si in dense_bits.items():
+                    if row[p >> 3] >> (p & 7) & 1:
+                        table_mask |= 1 << si
+            if not face:
+                dropped += 1
+                if dropped >= _DROP_EVERY:
+                    mt.drop_pages()
+                    dropped = 0
             if table_mask != brute_mask:
                 mismatches += 1
                 if mismatches <= 10:
@@ -2034,12 +2155,13 @@ def cmd_verify(args) -> int:
         for seg in segs_set:  # 没被任何桶命中的抽样段:暴力侧为空
             _check(seg, 0)
     finally:
-        mt.close()
+        if mt is not None:
+            mt.close()
     if mismatches:
         print(f"proto-merged: verify seg_mismatch={mismatches}", file=sys.stderr)
         return 1
     print(f"proto-merged: verify ok digest=ok sampled={len(segs)}"
-          f" family={args.family}"
+          f" family={args.family} face={int(face)}"
           f" seg_mismatch=0 secs={time.monotonic() - t0:.1f}"
           f" peak_rss_mb={_peak_rss_mb():.0f}")
     return 0
