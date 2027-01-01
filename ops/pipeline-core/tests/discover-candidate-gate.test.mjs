@@ -98,7 +98,7 @@ test("appendCandidateCard:PROPOSE 卡行落 queue.md,同候选重提案=dedup �
     assert.equal(first.appended, true);
     const text = fs.readFileSync(queueFile, "utf8");
     assert.match(text, /^\| 日期 \| 轮次 \| action \| source \| predicate \| evidence \| vetoable \|/m, "冻结表头首建");
-    assert.match(text, /\| 2026-\d\d-\d\d \| 2026-06-01-0900-discover \| PROPOSE \| example_com_[0-9a-f]{6} \| — \| /);
+    assert.match(text, /\| \d{4}-\d\d-\d\d \| 2026-06-01-0900-discover \| PROPOSE \| example_com_[0-9a-f]{6} \| — \| /); // 日期列=写入当日,不钉年份(#2297 日期炸弹)
     assert.match(text, /是\(否决=删除本行\) \|/);
     assert.match(text, /candidate:name=/, "evidence 面=指针卡字段(call_id=candidate)");
     const again = await appendCandidateCard(okCand(), { round: "2026-06-01-0900-discover", queueFile });
