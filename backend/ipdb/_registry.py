@@ -1568,7 +1568,11 @@ class Registry:
                 continue
             if not getattr(source, "has_keys", False):
                 continue      # 没有键库的源不参与,也不计数
-            if key_skip and source.name in key_skip:
+            # 注意键名:skip_sources 回的是数据文件名(meta.names =
+            # ``source.filename``,T25 契约),与段表那条链回源名不同——
+            # 比对键必须用 source.filename(R11 甲;接错成 source.name
+            # 会一个都跳不掉,宁跳错为零也不丢证据)。
+            if key_skip and source.filename in key_skip:
                 if is_hash:
                     hash_skipped = True
                 continue      # 布隆说本键不在该源;哈希键的留档补调在循环后
@@ -1652,7 +1656,7 @@ class Registry:
                             continue
                         if not getattr(source, "has_keys", False):
                             continue
-                        if not (key_skip and source.name in key_skip):
+                        if not (key_skip and source.filename in key_skip):
                             continue
                         hit = _hashretention.source_retention(
                             retention_hits, source.name)

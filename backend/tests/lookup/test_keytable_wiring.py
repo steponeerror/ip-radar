@@ -109,7 +109,7 @@ def test_skip_sources_short_circuits_query_key(tmp_path, monkeypatch):
     回空」的关臂逐字节相同。"""
     monkeypatch.setenv(ENV_VAR, "1")
     monkeypatch.setattr(kt, "skip_sources",
-                        lambda ki: {"s1", "p1"})   # p1 同在跳过集
+                        lambda ki: {"s1.csv", "p1.csv"})   # 桩回数据文件名(T25 契约);p1 同在跳过集
     plain = _PlainSrc(tmp_path)
     s1 = _KeySrc(tmp_path, "s1", "s1.csv", ("domain",),
                  {DOMAIN_KEY: [dict(EVIDENCE)]})   # 有行也被跳
@@ -140,7 +140,7 @@ def test_skip_respects_allowed_sources(tmp_path, monkeypatch):
     """allowed_sources 与跳过集正交:s1 既被跳又在其名单内 → 结果与关臂
     相同(跳过 = 问了也空,与 allowed 无关);名单外的 s2 不问。"""
     monkeypatch.setenv(ENV_VAR, "1")
-    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"s1"})
+    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"s1.csv"})   # 桩回数据文件名(T25 契约,name ≠ filename)
     on_reg, s1, s2 = _domain_registry(tmp_path, {DOMAIN_KEY: [dict(EVIDENCE)]})
     on = _result(on_reg, DOMAIN_KEY, allowed_sources=frozenset({"s1"}))
     assert s1.queries == 0 and s2.queries == 0
@@ -187,7 +187,7 @@ def test_hash_retention_block_survives_full_skip(
     """全部哈希源被跳:covered=False → lookup_all 恰一次,retention 块
     在且与关臂逐字节相同。"""
     monkeypatch.setenv(ENV_VAR, "1")
-    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1", "h2"})
+    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv", "h2.csv"})   # 桩回数据文件名(T25 契约)
     monkeypatch.setattr(kt, "get_view",
                         lambda: SimpleNamespace(retention_covered=False))
     on_reg, h1, h2 = _hash_registry(tmp_path)
@@ -208,7 +208,7 @@ def test_hash_retention_block_survives_full_skip(
     # 第二半(D3 免调):covered=True 且布隆说「不在」→ lookup_all 零调,
     # 结果与关臂「留档查无此键」逐字节相同(无 retention 块)。
     monkeypatch.setenv(ENV_VAR, "1")
-    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1", "h2"})
+    monkeypatch.setattr(kt, "skip_sources", lambda ki: {"h1.csv", "h2.csv"})   # 桩回数据文件名(T25 契约)
     monkeypatch.setattr(kt, "get_view",
                         lambda: SimpleNamespace(retention_covered=True))
     monkeypatch.setattr(kt, "bloom_miss", lambda ki: True)
@@ -233,7 +233,7 @@ def test_unknown_key_type_no_skip(tmp_path, monkeypatch):
 
     def _stub(ki):
         seen.append(ki)
-        return None if ki is None else {"s1"}
+        return None if ki is None else {"s1.csv"}
 
     monkeypatch.setattr(kt, "skip_sources", _stub)
     reg, s1, s2 = _domain_registry(tmp_path)
