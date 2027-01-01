@@ -531,7 +531,44 @@ def dns_default_singletons_hygiene():
     _reset_dns_default_singletons()
 
 
-_BACKGROUND_STOP_WAIT_S = 10.0
+_BACKGROUND_STOP_WAIT_BASE_S = 10.0
+# 封顶:#2328——放大只解决「慢」,不掩盖「卡死」;封顶让真卡死仍然
+# 在有界时间内被杀并报错。
+_BACKGROUND_STOP_WAIT_CAP_S = 60.0
+
+
+def _background_stop_wait_s(*, base=None, cap=None, workers=None, cores=None):
+    """#2328:停线程等待预算,按 CPU 争抢比放大。
+
+    依据:CI runner 2 核跑 4 个 xdist worker(2026-12-30 并行化),每个
+    线程平均拿不到半个核,join 的墙钟可比本地慢一倍以上——#2246 诊断与
+    #2244 同族两次 teardown 红(`update-manager-6` 没在 10 秒内停下)。
+    公式 = 基数 10 秒 × max(1, worker 数 ÷ 核数):本地单 worker(1/16)
+    不放大仍是 10 秒;CI 4/2 放大到 20 秒。worker 数取 xdist 注入的
+    PYTEST_XDIST_WORKER_COUNT,没在 xdist 下就是 1。
+
+    base / cap / workers / cores 是测试缝(#557 私名 patch 基线只许降):
+    缺省 None = 生产行为,守卫单测传小值免等真预算。"""
+    base = _BACKGROUND_STOP_WAIT_BASE_S if base is None else base
+    cap = _BACKGROUND_STOP_WAIT_CAP_S if cap is None else cap
+    if workers is None:
+        try:
+            workers = int(os.environ.get("PYTEST_XDIST_WORKER_COUNT") or 1)
+        except ValueError:
+            workers = 1
+    if cores is None:
+        cores = os.cpu_count() or 1
+    return min(cap, base * max(1.0, workers / cores))
+
+
+def _teardown_stop_background(before, *, base=None, cap=None):
+    """停全部后台件并按预算等,回(没等完的名单, 实际等待预算)。
+    拆出来是为了守卫单测可以直接喂一个永不停的假线程钉超时路径;
+    base / cap 是测试缝,透传给 _background_stop_wait_s。"""
+    from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
+    wait_s = _background_stop_wait_s(base=base, cap=cap)
+    unfinished = _background.stop_all_and_wait(wait_s)
+    return unfinished, wait_s
 
 
 @pytest.fixture(autouse=True)
@@ -547,11 +584,11 @@ def background_threads_teardown():
     from ipdb import _background  # 顶部不得 import ipdb(见文件头注)
     before = set(_background.names())
     yield
-    unfinished = _background.stop_all_and_wait(_BACKGROUND_STOP_WAIT_S)
+    unfinished, wait_s = _teardown_stop_background(before)
     for name in set(_background.names()) - before:
         _background.unregister(name)
     assert not unfinished, (
-        f"后台线程没在 {_BACKGROUND_STOP_WAIT_S:g} 秒内停下: {sorted(unfinished)}")
+        f"后台线程没在 {wait_s:g} 秒内停下: {sorted(unfinished)}")
 
 
 @pytest.fixture
