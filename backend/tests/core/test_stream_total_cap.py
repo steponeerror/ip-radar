@@ -52,10 +52,13 @@ def _consume(agen):
 
 def test_cap_fires_on_never_ending_stream(caplog, monkeypatch):
     """桩流 + 帽 1 秒 → 到点收到 done-error 片:code=total_deadline、
-    error 带话、流关闭;日志一行带查询 id / 已发出片数 / 总时长三要素。"""
+    error 带话、recognized / key_type_disabled 与 _stream.py 四处
+    done-error 同口径([OCR-2342-1],去掉任一键本测试即红)、流关闭;
+    日志一行带查询 id / 已发出片数 / 总时长三要素。"""
     monkeypatch.setattr(stream_router, "STREAM_TOTAL_CAP_S", 1)
     inner = _never_ending_stream()
-    expansion = SimpleNamespace(invalid=1, ipv6=0)
+    expansion = SimpleNamespace(invalid=1, ipv6=0, recognized=2,
+                                key_type_disabled=["domain"])
     with caplog.at_level(logging.WARNING, logger="routers.stream"):
         chunks = _consume(stream_router.total_cap_guard(inner, expansion))
     events = [json.loads(c) for c in chunks]
@@ -65,6 +68,8 @@ def test_cap_fires_on_never_ending_stream(caplog, monkeypatch):
     assert last["error"]
     assert last["invalid_lines"] == 1
     assert last["ipv6_unsupported"] == 0
+    assert last["recognized"] == 2
+    assert last["key_type_disabled"] == ["domain"]
     assert inner.ag_frame is None  # 桩流已被关闭,不留挂起的帧
     recs = [r for r in caplog.records if "total_deadline" in r.getMessage()]
     assert len(recs) == 1

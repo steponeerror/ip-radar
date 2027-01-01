@@ -7,7 +7,6 @@ import logging
 import os
 import time
 import uuid
-import orjson
 
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
@@ -60,7 +59,9 @@ async def total_cap_guard(inner, expansion):
     后关闭流。实现:每步 anext 用 asyncio.timeout(剩余预算)罩住;心跳
     (_wait_step_with_heartbeat)让内层每 ≤20 秒让出一次,帽在两拍内生效;
     内层挂在永不完成的 await 上时,超时取消直接打断那个 await(其 finally
-    自会收掉在飞 future)。done 键集不变(#2243 裁定),复用 _done_event。
+    自会收掉在飞 future)。done-error 键口径与 _stream.py 四处内层异常发
+    射点一致(带 recognized / key_type_disabled,[OCR-2342-1]),复用
+    _done_error_line——本模块被 AST 闸禁 orjson,序列化住在 _stream.py。
     客户端断开走 GeneratorExit/CancelledError,原样穿出,不算帽触发、
     不打日志。到点日志一行带查询 id、已发出片数、总时长三要素(#2212),
     ops 健康轮 grep 'code":"total_deadline' 计数(与 _log_internal 同款)。"""
@@ -85,10 +86,9 @@ async def total_cap_guard(inner, expansion):
             '"route": "/api/query/stream", "query_id": "%s", '
             '"events": %d, "elapsed_s": %.1f}',
             query_id, events, time.monotonic() - started)
-        yield orjson.dumps(_stream._done_event(
-            expansion.invalid, expansion.ipv6,
-            error="stream exceeded total time cap",
-            code=ErrorCode.total_deadline.value)) + b"\n"
+        yield _stream._done_error_line(
+            expansion, error="stream exceeded total time cap",
+            code=ErrorCode.total_deadline.value)
     finally:
         # 正常结束 = 已耗尽,幂等;帽到点 = 已取消关闭,幂等;
         # 客户端断开 = 在此收掉未关的内层,GeneratorExit 原样穿出。
