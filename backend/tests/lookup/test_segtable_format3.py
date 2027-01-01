@@ -330,6 +330,39 @@ def test_zero_byte_face_files_dense_family_load(tmp_path):
         t.close()
 
 
+def test_dense_only_format3_load_and_no_rebuild(tmp_path, monkeypatch):
+    """全密集源表(全部源都在 DENSE_SOURCE_NAMES,n_tseg = 0)的格式 3
+    读侧(review-T40-r1 P2-C / OCR-2336-1,T38 归属):write_member_face
+    在 n = 0 时写 rows.bin 0 字节、rows.off 4 字节,load() 要成功、
+    needs_rebuild 为 False、members() 回密集源集合——不得在 _rows is None
+    上抛 TypeError(降级违约)。加载期防线见 r1 P1-A 的 rows_len 折 0。"""
+    from ipdb import _paths
+    from ipdb._sources import _lmdb
+
+    names = ["a_src", "b_src"]
+    ivs = [("a_src", 100, 200), ("b_src", 150, 300)]
+    d = tmp_path / "segtable.v4.1"
+    meta = _write_format2_dir(d, names, names, ivs)  # 全部密集
+    assert meta["n_tseg"] == 0 and meta["n_members"] == 0
+    meta3 = _to_format3_inplace(d)
+    assert (d / "rows.bin").stat().st_size == 0
+    assert (d / "rows.off").stat().st_size == 4
+    monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(st, "segtable_enabled", lambda: True)
+    monkeypatch.setattr(st, "table_base", lambda fam, root: tmp_path / "base")
+    monkeypatch.setattr(_lmdb, "read_ptr", lambda base: 7)
+    monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: d)
+    t = st.load("v4", tmp_path)
+    assert t is not None and t.format == 3
+    try:
+        assert st.needs_rebuild("v4", tmp_path) is False
+        assert t.members(180) == ["a_src", "b_src"]
+        assert t.members(120) == ["a_src"]
+        assert t.members(400) == []
+    finally:
+        t.close()
+
+
 def test_zero_byte_enrich_u8_rejected(tmp_path):
     """enrich.u8 恰 0 字节且 nb_dense > 0、nseg > 0(review-T38-r2 P2-A):
     allow_empty 折成 0 后仍要过同一条长度自检,加载期拒载(不挪到
