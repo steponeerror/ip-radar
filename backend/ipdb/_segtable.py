@@ -15,7 +15,7 @@
 3. 保留地址在 Registry 侧走短路线(``lookup_with_input`` 返回 ``inp=None``,
    不进 collect),本表不特判保留地址——``members()`` 对任意整数地址都按段轴回答。
 
-开关 ``IP_RADAR_SEGTABLE=1`` 才允许 ``load()`` 返回表,缺省关闭;关闭时返回
+开关 ``IP_RADAR_SEGTABLE=1`` 才允许 ``load()`` 返回表,缺省关闭(compose 生效行缺省开,#2221 T24);关闭时返回
 ``None``,开关关的执行路径与接线前逐字相同;开关开时的查询接线见
 ``query_skip_names``(a2 / 工单 #2188)。
 

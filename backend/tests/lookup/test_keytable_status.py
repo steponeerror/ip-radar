@@ -94,3 +94,19 @@ def test_status_line_seg_root(tmp_path, monkeypatch):
     line = _keytable.status_line(tmp_path, seg_root=tmp_path)
     assert "v4=9" in line
     assert "v6=none" in line
+
+
+def test_status_line_no_seg_root_reads_data_dir(tmp_path, monkeypatch):
+    """键表根不转手给段表(review-T24-r2 P3-1):不传 seg_root 时段表段读
+    IP_RADAR_DATA_DIR,不读键表根——修复前实现把键表根转给段表,此测试
+    行为红。"""
+    from ipdb import _segtable
+
+    other = tmp_path / "data"
+    monkeypatch.setenv(_segtable.ENV_VAR, "1")
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(other))
+    _stage(_segtable.table_base("v4", other), 3, "{}")
+    _stage(_keytable.table_base(tmp_path), 9, '{"n_keys": 1}')
+    line = _keytable.status_line(tmp_path)
+    assert "v4=3" in line
+    assert "v4=9" not in line
