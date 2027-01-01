@@ -863,6 +863,67 @@ def test_hashret_equiv_identical_exit_0(tmp_path, monkeypatch):
                             ("new", "1", str(table.parent))]
 
 
+def test_env_for_product_installs_keytable_real_functions(tmp_path,
+                                                          monkeypatch):
+    """钉子(#2312,review-2313-r1 P1):_env_for 的产物套进环境后,真
+    keytable_enabled() 必须读出开、真 _resolve_root() 必须指到表根;
+    关臂的产物套进环境后必须读出关且 DIR 变量不得残留。#2311 的替身只
+    读环境字典,这条用真函数读——env 变量名漂移或 _env_for 写错值都红。"""
+    from ipdb import _keytable
+    keys = [_canon_of(i) for i in range(1, 4)]
+    (tmp_path / "keytable.keys.2").mkdir()
+    (tmp_path / "keytable.keys.2" / "meta.json").write_text(json.dumps(
+        {"retention": {"covered": True}}))
+    (tmp_path / "keytable.keys.ptr").write_text("2")
+    writer = _FakeArmWriter("identical")
+    rc, _ = _run_equiv(tmp_path, monkeypatch, writer, _hash_rows(keys),
+                       table=tmp_path)
+    assert rc == 0
+    old_role, old_switch, old_dir = writer.calls[0]
+    new_role, new_switch, new_dir = writer.calls[1]
+    assert (old_role, new_role) == ("old", "new")
+    assert new_switch == "1" and new_dir == str(tmp_path)
+    assert old_switch == "0" and old_dir is None
+    # 开臂产物:真函数读出开、根指对
+    monkeypatch.setenv(bench_equiv._KEYTABLE_ENV, new_switch)
+    monkeypatch.setenv(bench_equiv._KEYTABLE_DIR_ENV, new_dir)
+    assert _keytable.keytable_enabled() is True
+    assert _keytable._resolve_root(None) == Path(new_dir)
+    # 关臂产物:开关显式 "0" 必须读出关(DIR 缺席由 setenv 的反操作守)
+    monkeypatch.setenv(bench_equiv._KEYTABLE_ENV, old_switch)
+    monkeypatch.delenv(bench_equiv._KEYTABLE_DIR_ENV, raising=False)
+    assert _keytable.keytable_enabled() is False
+
+
+def test_hashret_equiv_new_arm_table_not_installed_exit_2(tmp_path,
+                                                          monkeypatch,
+                                                          capsys):
+    """钉子(#2312,review-2313-r1 P1-1):新臂装不上表(epoch=None /
+    degraded=True 的 status 形态 = 表根不可达或装表失败)守卫必须退 2,
+    stderr 点名「新臂键表状态不对」——不出 diff=0 假等价、不静默。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical",
+                       status_by_role={"new": {"epoch": None,
+                                               "retention_covered": None,
+                                               "degraded": True}}),
+                       _hash_rows(keys))
+    assert rc == 2
+    assert "新臂键表状态不对" in capsys.readouterr().err
+
+
+def test_hashret_equiv_table_root_missing_epoch_exit_2(tmp_path, monkeypatch,
+                                                       capsys):
+    """钉子(#2312,review-2313-r1 P1-1):表根可达但 ptr 指的纪元目录
+    缺失(装不上表的形态之一)——认表阶段必须退 2 并说明,不把空根
+    递给子进程静默比空表。"""
+    keys = [_canon_of(i) for i in range(1, 4)]
+    (tmp_path / "keytable.keys.ptr").write_text("2")  # 纪元目录不存在
+    rc, _ = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("identical"),
+                       _hash_rows(keys), table=tmp_path)
+    assert rc == 2
+    assert "表目录认不出" in capsys.readouterr().err
+
+
 def test_hashret_equiv_missing_retention_exit_1(tmp_path, monkeypatch):
     keys = [_canon_of(i) for i in range(1, 4)]
     rc, ledger = _run_equiv(tmp_path, monkeypatch, _FakeArmWriter("missing"),
