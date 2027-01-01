@@ -22,6 +22,8 @@ import numpy as np
 PAGE_SEGS = 1024  # 轴页大小,与 _segtable 的 _SPARSE_EVERY_DEFAULT 同口径
 PRES_BYTES = PAGE_SEGS // 8  # 128 B 存在位图
 WORDS = PRES_BYTES // 8  # 每页 16 个 u64 字
+# 双多项式指纹的基底(公开名,测试可注入缩小基底构造真撞车,r2 P2-B)
+HASH_BASES = (np.uint64(1099511628211), np.uint64(1469598103934665603))
 
 def _leb128(x: int) -> bytes:
     if x < 0:
@@ -78,28 +80,26 @@ def _decode_row(buf: bytes, a: int, b: int) -> list[int]:
 
 def _group_rows(
     members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+) -> tuple[np.ndarray, np.ndarray]:
     """每段的行组号(0..G-1)及每行首次出现的段下标,按**内容**判等。
 
-    返回 ``(inv, first, pos, fallback)``:inv = 每段行组号;first = 每组首次
-    出现的段下标;pos = 每成员的段内偏移(调用方与组比对共用,避免两处
-    重复计算);fallback = 是否走过逐行 bytes 键退路。
+    返回 ``(inv, first)``:inv = 每段行组号;first = 每组首次出现的段下标。
 
     主路径:双 64 位多项式指纹分桶(np.unique,向量化);分桶后对每段与组代表
-    做逐成员精确比对(宽度 + 全部成员,向量化的 rep 法,出处同原型
-    proto_f.py 的 segment_vs_class_rep_mismatch 核对)。指纹只在桶间起速
-    作用,最终判等一律是内容——所以多项式对「尾零」之类的结构性碰撞
-    (如行 [x] vs [x,0])不会漏成一行。比对发现不合组时退回逐行 bytes 键
-    的精确路径(慢,但只在指纹真撞上时走到)。
+    做逐成员精确比对(宽度已在键里,这里只比全部成员,向量化的 rep 法,
+    出处同原型 proto_f.py 的 segment_vs_class_rep_mismatch 核对)。指纹只在
+    桶间起速作用,最终判等一律是内容——所以多项式对「尾零」之类的结构性
+    碰撞(如行 [x] vs [x,0])不会漏成一行。指纹真撞车(不同内容同键)时
+    精确比对不过,响亮 raise,不退路不写错表(评审 r2 P2-B,主会话裁选修法 1)。
     """
     if n == 0:
         e = np.empty(0, dtype=np.int64)
-        return e, e, e, False
+        return e, e
     q = np.arange(len(members), dtype=np.int64)
     pos = q - np.repeat(st, w)
     pmax = int(pos.max()) + 1
     h = []
-    for base in (np.uint64(1099511628211), np.uint64(1469598103934665603)):
+    for base in HASH_BASES:
         pw = np.ones(pmax, dtype=np.uint64)
         with np.errstate(over="ignore"):
             for j in range(1, pmax):
@@ -109,30 +109,20 @@ def _group_rows(
             s0 = st - 1
             hv = cs[e] - np.where(s0 >= 0, cs[np.maximum(s0, 0)], np.uint64(0))
         h.append(hv)
-    # 结构化键带宽度:尾零类结构性碰撞([x] vs [x,0])在键层即分开,
-    # 退路基本走不到(评审 P3-D)
+    # 结构化键带宽度:尾零类结构性碰撞([x] vs [x,0])在键层即分开
+    # (评审 P3-D)
     rec = np.empty(n, dtype=[("a", "<u8"), ("b", "<u8"), ("w", "<u8")])
     rec["a"], rec["b"], rec["w"] = h[0], h[1], w
     _, inv = np.unique(rec, return_inverse=True)
     inv = inv.ravel().astype(np.int64)
-    # 精确内容比对:每段 vs 其组代表(宽度 + 逐成员)
+    # 精确内容比对:每段 vs 其组代表(逐成员,宽度已在键里)
     first = np.empty(int(inv.max()) + 1, dtype=np.int64)
     first[inv[::-1]] = np.arange(n)[::-1]  # 每组首次出现的段下标
     rep = first[inv]
-    same_w = w == w[rep]
     expected = members[np.repeat(st[rep], w) + pos]
-    bad = int((~same_w).sum() + (expected != members).sum())
-    if bad == 0:
-        return inv, first, pos, False
-    # 退路:逐行 bytes 键,首现序直接成组(指纹撞车才会走到)
-    keys: dict[bytes, int] = {}
-    inv2 = np.empty(n, dtype=np.int64)
-    for i in range(n):
-        k = members[int(st[i]):int(st[i]) + int(w[i])].tobytes()
-        inv2[i] = keys.setdefault(k, len(keys))
-    first2 = np.empty(int(inv2.max()) + 1, dtype=np.int64)
-    first2[inv2[::-1]] = np.arange(n)[::-1]
-    return inv2, first2, pos, True
+    if (expected != members).any():
+        raise ValueError("指纹撞车:不同内容同键,精确比对不过(键应分开它们)")
+    return inv, first
 
 
 def write_member_face(
@@ -145,7 +135,6 @@ def write_member_face(
     """从格式 2 的 (tseg, toff, members, nseg) 写出格式 3 的 4 个文件。
 
     tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数
-    (``fallback`` = 行分组是否走过逐行 bytes 键退路)。
 
     内存预算:对全表一次性建临时数组,约 100 B/成员(每成员 7 个以上
     8 B 临时);实测 base67 1,379 万成员峰值 1,469,124 KB(出处
@@ -165,7 +154,7 @@ def write_member_face(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    inv, first, _pos, fallback = _group_rows(members, st, w, n)
+    inv, first = _group_rows(members, st, w, n)
     D = int(inv.max()) + 1 if n else 0
     order = np.argsort(first, kind="stable")  # 行号按首次出现序
     rank = np.empty(D, dtype=np.int64)
@@ -221,7 +210,6 @@ def write_member_face(
         "n_members": int(len(members)),
         "n_rows": D,
         "n_pages": n_pages,
-        "fallback": bool(fallback),
         "bytes": sizes_b,
     }
 
@@ -233,8 +221,10 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
     (段序, 值) lexsort 后逐成员比。另核文件长度契约(rows.off / blk.off
     末项 = 文件长度)。返回 ``{"mismatch", "n_rows", "n_members"}``。
 
-    内存预算:展开比对改平铺 gather 后临时约 n_members × 2 B(评审 P2-B;
-    解码侧 padded D×maxw 矩阵另计,D ≪ n_tseg);出处 work-log-2221-T37.md 门 2。
+    内存预算:gather 结果 n_members × 2 B,另有约 6 个 n_members × 8 B 的索引
+    临时,合计约 50 B/成员(评审 r2 P2-A);解码侧 padded D×maxw 矩阵另计,
+    D ≪ n_tseg;base67 实测转码 + verify 合计峰值 1,469,124 KB(门 2)/
+    1,536,076 KB(门 2′),出处 work-log-2221-T37.md。
     """
     face_dir = Path(face_dir)
     tseg = np.asarray(tseg, dtype="<u4")
@@ -307,8 +297,8 @@ def transcode(src_dir: Path, out_dir: Path) -> dict:
     """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。
 
     内存预算 = 写入器 + verify 两者之和:写入器约 100 B/成员(实测
-    base67 峰值 1,469,124 KB,出处 work-log-2221-T37.md 门 2),verify
-    约 n_members × 2 B;当前上限 ≈ 2.5 GB。分块流式是 T38 的票。
+    base67 峰值 1,469,124 KB,出处 work-log-2221-T37.md 门 2),verify 合计约
+    50 B/成员(r2 P2-A);当前上限 ≈ 2.5 GB。分块流式是 T38 的票。
     """
     src_dir, out_dir = Path(src_dir), Path(out_dir)
     tseg = np.fromfile(src_dir / "tseg.u32", dtype="<u4")
