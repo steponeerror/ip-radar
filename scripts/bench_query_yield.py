@@ -103,7 +103,7 @@ def _probe_rounds(registry, ips: list[str], *, activity_done,
     i = 0
     while True:
         # 活动判据每轮恰问一次(轮前):活动已完成就不开新一轮。
-        if False and activity_done():
+        if activity_done():
             return rounds, False
         ns = bqs._timed_lookups(registry, ips)
         entry = {"i": i, "t_s": round(time.monotonic() - t0, 3),
