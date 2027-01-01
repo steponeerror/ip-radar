@@ -268,7 +268,8 @@ def test_load_dispatches_format3(tmp_path, monkeypatch):
 
 def test_warm_format3_list(tmp_path, monkeypatch):
     """_warm.segtable_files 认格式 3:清单 = T39 登记处常量(一审
-    P1-A:不各写一份;登记处含 sbloom 就跟着保温)。"""
+    P1-A:不各写一份;登记处不含 sbloom,T39 一审 P2-A 取代旧的
+    Q3(a) 暂留保温口径)。"""
     from ipdb import _paths
     from ipdb import _warm
     from ipdb import _segtable
@@ -280,7 +281,8 @@ def test_warm_format3_list(tmp_path, monkeypatch):
     d3 = tmp_path / "segtable.v4.1"
     _write_format2_dir(d3, _NAMES, _DENSE, _INTERVALS)
     _to_format3_inplace(d3)
-    # sbloom 在目录里(登记处含它);清单跟登记处常量走
+    # sbloom 在目录里(过渡期暂留,T41 删)但不进清单(登记处已不含它,
+    # T39 一审 P2-A);清单跟登记处常量走
     assert (d3 / "sbloom.bin").exists()
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", tmp_path)), "1")
     got = {p.name for p in _warm.segtable_files()}
