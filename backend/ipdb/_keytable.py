@@ -24,21 +24,36 @@ from __future__ import annotations
 import argparse
 import array
 import hashlib
+import mmap
 import json
 import logging
 import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
+# 调度半边(终态钩子 / 计时线程 / 阀门)与段表共用节拍常量(任务书 T26
+# §3,所有者裁决 R2=a 的 10 分钟去抖 / 30 分钟上限不再另裁);_segtable
+# 顶部不回 import 本模块(其 _registry 引用都在函数内惰性),此处顶层
+# import 安全。
+from ipdb import _segtable
+
 # 环境开关名:值恰好 "1" 才启用(读侧 T25 消费);缺省关。
 ENV_VAR = "IP_RADAR_KEYTABLE"
+# 表根目录环境变量(读侧 T25):冒烟 / 门用它把表指到 /tmp/<票号>/root,
+# 不动源库;量具要翻臂只能换子进程(单例 registry)。load 期读。
+DIR_VAR = "IP_RADAR_KEYTABLE_DIR"
+
+# pages_read() 计逻辑页(原型 T14 规格);物理 4 KiB 触盘另见 ru_majflt。
+PAGE_SIZE = 4096
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +63,8 @@ RECORD_FMT = ">QH"          # keys.bin / extra.bin 记录:摘要 + 源号
 RECORD_SIZE = struct.calcsize(RECORD_FMT)   # 10
 IDX_FMT = ">QI"             # eidx / sparse.idx 项:摘要 + 记录号
 IDX_SIZE = struct.calcsize(IDX_FMT)         # 12
+# IDX_FMT 的命名字段视图(P3-7:同布局只此一处定义,frombuffer 取列用)
+_IDX_DTYPE = np.dtype([("d", ">u8"), ("r", ">u4")])
 _DATA_FILES = ("keys.bin", "extra.bin", "eidx", "sparse.idx",
                "kbloom.bin", "ebloom.bin")
 _REC_DTYPE = np.dtype([("d", ">u8"), ("s", ">u2")])
@@ -711,7 +728,6 @@ def needs_rebuild(root: Path | None = None) -> bool:
     """ptr 缺、或现役 meta 的 format / KEYS_FORMAT_REV 与现码不符 →
     True(写法规则一变旧表自动作废;meta 读不出也当要重建,宁重建不
     用旧表,§5.3 纪元与 ptr 口径)。"""
-    from ipdb import _strkeys
     from ipdb._sources import _lmdb
     base = table_base(root)
     epoch = _lmdb.read_ptr(base)
@@ -724,8 +740,789 @@ def needs_rebuild(root: Path | None = None) -> bool:
         return True
     if not isinstance(meta, dict):
         return True
-    return (meta.get("format") != KEYS_FORMAT
-            or meta.get("KEYS_FORMAT_REV") != _strkeys.KEYS_FORMAT_REV)
+    # 版本谓词与读侧 KeyTable.__init__ 共用(P1-1,review-T25-r1),防漂移
+    return not _meta_version_ok(meta)
+
+
+def _meta_version_ok(meta: dict) -> bool:
+    """表版本谓词(review-T25-r1 P1-1):meta 的 format 与
+    KEYS_FORMAT_REV 同现码相符才算现役;``needs_rebuild``(写侧作废)
+    与 ``KeyTable.__init__``(读侧拒装)共用。KEYS_FORMAT_REV 与
+    ``_strkeys`` 的规范化规则配对,升版即摘要口径变,旧表必须拒装
+    (新口径摘要全不在旧布隆 → 会误判「可跳」,静默丢证据)。"""
+    from ipdb import _strkeys
+    return (meta.get("format") == KEYS_FORMAT
+            and meta.get("KEYS_FORMAT_REV") == _strkeys.KEYS_FORMAT_REV)
+
+
+# ---------------------------------------------------------------------------
+# 读侧(T25,#2221;设计稿 §4.2 第 ② ③ 点 / §5.3 / §9,R11 裁决甲):
+# 键表 = 未命中过滤器 + 该问谁。KeyTable 整体移植自
+# scripts/proto_keytable.py(T15,格式与原型逐字节相同);视图缓存 /
+# 对账 / 降级记账仿 _segtable.py 的守卫三件,照抄不抽公共函数(任务书
+# §8 R2:并行期 _segtable.py 是热点冲突,等键表三票合入后另开重构票)。
+
+
+class KeyTable:
+    """键表只读句柄(设计稿 §4.2 读顺序):键布隆说否 → 回 (),0 页;
+    说是 → sparse.idx 定页 → keys.bin 取首源号;例外小布隆说有
+    → eidx 定页 → extra.bin 逐页取其余来源号。布隆与稀疏索引在打开时
+    常驻(mmap + 小数组),keys.bin / extra.bin 按 pages_read() 的逻辑页计读数。
+    移植自 scripts/proto_keytable.py(T15),含 OCR-2256-1 的回探修复。"""
+
+    def __init__(self, table_dir: Path, family=None):
+        from ipdb import _bloom
+        table_dir = Path(table_dir)
+        # family 参数是任务书契约(一张表装全部键源,不分族);不存属性
+        self.meta = json.loads((table_dir / "meta.json").read_text())
+        if not _meta_version_ok(self.meta):
+            # P1-1(review-T25-r1):升版后旧表照装会静默丢证据,宁拒装
+            # 走降级(调用方全源直问),与 needs_rebuild 同一谓词。
+            from ipdb import _strkeys
+            raise ValueError(
+                "keytable: meta version mismatch (format="
+                f"{self.meta.get('format')!r}, KEYS_FORMAT_REV="
+                f"{self.meta.get('KEYS_FORMAT_REV')!r}; expected "
+                f"{KEYS_FORMAT}/{_strkeys.KEYS_FORMAT_REV})")
+        self.n_keys = int(self.meta["n_keys"])
+        self.n_extra = int(self.meta["n_extra"])
+        self.names: list[str] = self.meta["names"]
+        # 每源键型(T23 记的;缺 → 空):键型过滤在读侧按它做,布隆只多报
+        self.key_types: dict[str, tuple[str, ...]] = {
+            k: tuple(v)
+            for k, v in (self.meta.get("key_types") or {}).items()}
+        self._pages = 0
+        self._files: dict[str, object] = {}
+        self._maps: dict[str, object] = {}
+        try:
+            for name in _DATA_FILES:
+                p = table_dir / name
+                f = open(p, "rb")
+                self._files[name] = f
+                self._maps[name] = None if f.seek(0, 2) == 0 else mmap.mmap(
+                    f.fileno(), 0, prot=mmap.PROT_READ)
+            self.kbloom = _bloom.Bloom.from_bytes(
+                self._maps["kbloom.bin"].read(
+                    self._files["kbloom.bin"].seek(0, 2)))
+            self.ebloom = _bloom.Bloom.from_bytes(
+                self._maps["ebloom.bin"].read(
+                    self._files["ebloom.bin"].seek(0, 2)))
+            self._sparse_d, self._sparse_r = self._read_index(
+                "sparse.idx", self.n_keys)
+            self._eidx_d, self._eidx_r = self._read_index("eidx",
+                                                          self.n_extra)
+        except BaseException:
+            self.close()             # P3-6:半开句柄不靠引用计数回收
+            raise
+
+    @property
+    def retention_covered(self) -> bool:
+        """留档摘要是否参与本表(H1 的 meta.retention.covered 只读法;
+        跳留档逻辑与头锚校验归 H3 / T27,本票只供属性)。"""
+        ret = self.meta.get("retention") or {}
+        return bool(ret.get("covered"))
+
+    def _read_index(self, name: str, n: int) -> tuple[np.ndarray, np.ndarray]:
+        """稀疏索引 → (摘要数组, 记录号数组):打开时一次性转原生序
+        numpy 数组挂实例,每查用 ``np.searchsorted``(OCR-2256-3:不每查
+        重建 Python list);哨兵 (0, n) 只做边界校验,不进数组。"""
+        mm = self._maps[name]
+        if mm is None or not len(mm):
+            raise ValueError(f"{name}: 空索引")
+        items = np.frombuffer(mm, dtype=_IDX_DTYPE)
+        if (int(items[-1]["d"]), int(items[-1]["r"])) != (0, n):
+            raise ValueError(f"{name}: 末项不是哨兵 (0, {n})")
+        return (items["d"].astype(np.uint64)[:-1],
+                items["r"].astype(np.int64)[:-1])
+
+    @staticmethod
+    def digest(key: str) -> int:
+        """规范键 → 摘要 u64:sha256 前 8 字节大端,key 须已是规范键
+        (``_keys.recognize`` 的 ``key_info.value``),与建表同口径;
+        实现共同引用 ``_strkeys._digest``(同 _strkeys_negidx.build)。"""
+        from ipdb import _strkeys
+        return int.from_bytes(_strkeys._digest(key)[:8], "big")
+
+    def pages_read(self) -> int:
+        """稀疏索引页读数(逻辑页,每页 ≤400 条),不是物理 4 KiB 页。"""
+        return self._pages
+
+    def _locate(self, idx_d: np.ndarray, name: str, idx_r: np.ndarray,
+                digest: int) -> int | None:
+        """定位游程起始页:先取「最后一个摘要 <= digest」的索引项
+        (side="right" - 1);若该页首摘要 == digest,游程可能从前一页
+        中段开始(索引项记的是页首记录摘要),回探上一页末条记录,
+        是同一摘要再退一页,直到不是或退到首页(OCR-2256-1:不回探
+        会落到跨页游程的尾页,头部页漏读少返回源号)。回探单条记录
+        从 mmap 读,不计入 pages_read。"""
+        j = int(np.searchsorted(idx_d, digest, side="right")) - 1
+        while j > 0 and int(idx_d[j]) == digest:
+            rec = int(idx_r[j])          # 上一页末条 = 记录 idx_r[j] - 1
+            d_prev = int(np.frombuffer(
+                self._maps[name], dtype=_REC_DTYPE, count=1,
+                offset=(rec - 1) * RECORD_SIZE)["d"][0])
+            if d_prev != digest:
+                break
+            j -= 1
+        return j if j >= 0 else None
+
+    def _read_page(self, name: str, idx_r: np.ndarray, n: int,
+                   j: int):
+        """第 j 页的记录数组(记录号 [idx_r[j], idx_r[j+1]) 末页到 n);
+        返回 (起始记录号, 数组),空页回 (start, None)。"""
+        start = int(idx_r[j])
+        end = int(idx_r[j + 1]) if j + 1 < len(idx_r) else n
+        if start >= end:
+            return start, None
+        mm = self._maps[name]
+        length = (end - start) * RECORD_SIZE
+        self._pages += (length + PAGE_SIZE - 1) // PAGE_SIZE
+        arr = np.frombuffer(mm, dtype=_REC_DTYPE, count=end - start,
+                            offset=start * RECORD_SIZE)
+        return start, arr
+
+    def sources(self, digest: int) -> tuple[int, ...]:
+        """摘要 → 升序去重源号元组;未收录回 ()(布隆假阳性回 ())。"""
+        if digest not in self.kbloom:
+            return ()
+        j = self._locate(self._sparse_d, "keys.bin", self._sparse_r, digest)
+        first: int | None = None
+        while j is not None and j < len(self._sparse_d):
+            _, arr = self._read_page("keys.bin", self._sparse_r,
+                                     self.n_keys, j)
+            j += 1                       # OCR-2256-1:游程没到底显式向后翻
+            if arr is None or not len(arr):
+                continue
+            if int(arr["d"][-1]) < digest:
+                continue                 # 游程还在后面的页
+            hit = int(np.searchsorted(arr["d"], digest))
+            if hit >= len(arr) or int(arr["d"][hit]) != digest:
+                return ()                # 布隆假阳性或游程已被越过
+            first = int(arr["s"][hit])
+            break                        # keys.bin 每摘要恰一条
+        if first is None:
+            return ()
+        out = [first]
+        if self.n_extra and digest in self.ebloom:
+            je = self._locate(self._eidx_d, "extra.bin", self._eidx_r, digest)
+            while je is not None and je < len(self._eidx_d):
+                start_e, arr_e = self._read_page("extra.bin", self._eidx_r,
+                                                 self.n_extra, je)
+                je += 1
+                if arr_e is None or not len(arr_e):
+                    break
+                if int(arr_e["d"][-1]) < digest:
+                    continue             # 游程还在后面的页
+                h = int(np.searchsorted(arr_e["d"], digest))
+                while h < len(arr_e) and int(arr_e["d"][h]) == digest:
+                    out.append(int(arr_e["s"][h]))
+                    h += 1
+                if h < len(arr_e) or start_e + len(arr_e) >= self.n_extra:
+                    break                # 页内出现非 digest 记录,或到末页
+                # 页以 digest 结尾且后面还有记录 → 游程跨页,继续翻
+        return tuple(sorted(set(out)))
+
+    def close(self) -> None:
+        for mm in self._maps.values():
+            if mm is not None:
+                mm.close()
+        for f in self._files.values():
+            f.close()
+
+
+def _resolve_root(root: Path | None) -> Path:
+    """表根:显式参数 > ``IP_RADAR_KEYTABLE_DIR`` > 缺省数据目录
+    (两把环境变量都在 load 期读,任务书 §4.2;与
+    ``_strkeys_negidx.DIR_VAR`` 同精神)。"""
+    if root is not None:
+        return Path(root)
+    env = os.environ.get(DIR_VAR)
+    if env:
+        return Path(env)
+    from ipdb import _paths
+    return _paths.data_dir()
+
+
+def load(root: Path | None = None) -> KeyTable | None:
+    """装一张现役键表:开关关 / ptr 缺 → None;坏文件按异常往外抛
+    (OSError / ValueError / KeyError / TypeError / IndexError),调用方
+    (get_view / skip_sources)按表降级。环境变量 ``IP_RADAR_KEYTABLE_DIR``
+    把表指到别处(冒烟 / 门用),不动源库。"""
+    if not keytable_enabled():
+        return None
+    from ipdb._sources import _lmdb
+    base = table_base(_resolve_root(root))
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return None
+    return KeyTable(_lmdb.env_dir(base, epoch))
+
+
+# 视图缓存(仿 _segtable._views 同一理由):键 = 表根字符串(测试用 tmp
+# 根互不串)。旧视图不 close() ——并发读会炸;旧纪元目录已被 build_table
+# 提交尾清掉,Linux 上删文件不影响已开 mmap(inode 活到最后一关),留几
+# 个旧 mmap 的代价可忽略。
+_view_lock = threading.Lock()
+_views: dict[str, tuple] = {}
+
+
+# 新鲜度守卫(仿段表裁决 1a/1b/1c;一张表,元素 = 源名 = 数据文件名):
+# 源重建后到键表跟上之前(去抖 + 建表时长),新纪元的键不在旧表布隆里,
+# 按键表说「没有」跳过该源会丢证据(R11 简报 §5 末条)——过期源必须
+# 永远直问。查询路径只做集合成员判断,零 IO;读不出 / 落后一律留在
+# 集里(宁少算)。
+_stale_lock = threading.Lock()
+_stale: set[str] = set()
+
+# 降级记账(仿段表裁决 2):load / 读失败退回全源直问,warning 每进程
+# 一次、恢复 info 一次;只读计数供 T24 的 status() 读(本票不进 /api)。
+_degrade_lock = threading.Lock()
+_degraded = False
+_degrade_count = 0
+
+
+def mark_source_stale(name: str) -> None:
+    """源重建终态入集(T26 接终态钩子用;现在先交出读面)。
+
+    ``name`` 是**数据文件名** ``source.filename``(= meta.names 元素,
+    与过期集 / ``skip_sources`` 返回集合同口径)——不是
+    ``source.name`` / ``task["source"]``;钩子接线先按源名找到源再取
+    ``.filename``(review-T25-r1 P2-2;段表同名钩子收 source.name,
+    勿照抄,否则过期集永远对不上、静默丢证据)。"""
+    with _stale_lock:
+        _stale.add(name)
+
+
+def reconcile_view(view: KeyTable) -> None:
+    """视图换新(含进程首取)后对账(仿段表裁决 1b/1c):表内名字逐一
+    比表侧纪元(meta["epochs"])与源键库当前纪元(read_ptr),追平的出集、
+    落后 / 读不出 / 源找不到的进集(宁少算)。meta["epochs"] 不是列表或
+    长度与 view.names 不齐 → ValueError(get_view 先对账后发布,坏 meta
+    不入缓存)。逐源兜异常,读不出的入集。只在换视图时跑一次,查询
+    热路径零 IO。"""
+    from ipdb import _registry, _strkeys
+    from ipdb._sources import _lmdb
+
+    # 文件名 → 源 映射一次建好(P3-5:逐表名线性扫全源在千源下是
+    # 百万次比较;不在查询热路径,但换视图对账没必要付)
+    src_by_file = {getattr(s, "filename", None): s
+                   for s in _registry.default.sources()}
+    epochs = view.meta.get("epochs")
+    if not isinstance(epochs, list) or len(epochs) != len(view.names):
+        raise ValueError(
+            f"keytable: meta['epochs'] shape mismatch "
+            f"({type(epochs).__name__}, "
+            f"len={len(epochs) if hasattr(epochs, '__len__') else '?'} "
+            f"vs {len(view.names)})")
+    with _stale_lock:
+        for name, label in zip(view.names, epochs):
+            try:
+                src = src_by_file.get(name)
+                cur = (_lmdb.read_ptr(_strkeys.keys_base(src))
+                       if src is not None else None)
+                if cur is not None and str(cur) == str(label):
+                    _stale.discard(name)
+                else:
+                    _stale.add(name)
+            except Exception:
+                _stale.add(name)         # 读不出 = 落后,宁少算
+
+
+def reconcile_all_sources() -> None:
+    """全源对账一次(批池 worker 用,T28 接线):worker spawn 不跑
+    UpdateManager、终态钩子不触发——换数据后由批池在指纹变化分支调
+    这里,重建过的源留在集里直问。开关关 / 无表跳过(无表本就全源
+    直问);异常只日志,不拖累调用方。"""
+    try:
+        view = get_view()
+        if view is not None:
+            reconcile_view(view)
+    except Exception:
+        logger.exception("keytable: worker-side reconcile failed")
+
+
+def get_view(root: Path | None = None) -> KeyTable | None:
+    """进程内缓存视图:开关关 / 无表 → None;ptr 换纪元后首次访问换新。
+
+    同一纪元反复取不重复 mmap;先对账后发布(仿段表,review-2192-r1 ③):
+    对账抛错时视图不入缓存,每次查询重新 load + 对账,不会停在坏视图上。
+    """
+    if not keytable_enabled():
+        return None
+    from ipdb._sources import _lmdb
+    root = _resolve_root(root)
+    epoch = _lmdb.read_ptr(table_base(root))
+    if epoch is None:
+        return None
+    with _view_lock:
+        hit = _views.get(str(root))
+        if hit is not None and hit[0] == epoch:
+            return hit[1]
+    view = load(root)
+    if view is None:
+        return None
+    reconcile_view(view)
+    with _view_lock:
+        _views[str(root)] = (epoch, view)
+    _note_recovered()
+    return view
+
+
+def _note_degrade(err: Exception) -> None:
+    """降级记账:warning 每进程一次,计数供运营轮 / T24 status() 读。"""
+    global _degraded, _degrade_count
+    with _degrade_lock:
+        _degrade_count += 1
+        first = not _degraded
+        _degraded = True
+    if first:
+        # 栈只随首条 warning 打一次(P2-1,review-T25-r1;照抄源
+        # _segtable 对 members() 抛错的「留 bug 证据」口径;不每次
+        # exception,坏表缓存命中会刷日志)
+        logger.warning("keytable: load/read failed (%s: %s); falls back "
+                       "to direct key queries", type(err).__name__, err,
+                       exc_info=err)
+
+
+def _note_recovered() -> None:
+    """恢复记账:info 一次(只在真正载入新视图的 get_view 里清降级;
+    缓存命中不算恢复,与段表同口径)。"""
+    global _degraded
+    with _degrade_lock:
+        if not _degraded:
+            return
+        _degraded = False
+    logger.info("keytable: view recovered; key-skip path resumed")
+
+
+def skip_sources(key_info) -> frozenset[str] | None:
+    """唯一读面(T27 接线用):key_info = ``_keys.recognize`` 的 Key
+    (只用 ``.value`` 规范键)。回可跳过的源名集合(= 数据文件名,
+    ``source.filename``),None = 不跳任何源(开关关 / 无表 / 降级 /
+    key_info 为 None)。
+
+    顺序(R11 甲的收窄版):布隆说「不在」→ 表里有且没过期的源全部
+    可跳(表里没有的源不在返回集合里,调用方自然直问);布隆说「在」
+    → 表里的源 − 命中源 − 过期源,命中源照旧各走一次 read_rows
+    (sources() 不替代它)。布隆只多报:多报 = 多探一页,不漏问。
+    未命中路径不碰 keys.bin / extra.bin(布隆常驻;get_view 每查一读
+    纪元 ptr,是缓存命中检查,不是数据文件 IO)。
+    """
+    if not keytable_enabled():
+        return None
+    if key_info is None:
+        return None
+    try:
+        view = get_view()
+        if view is None:
+            return None
+        names = view.names
+        digest = view.digest(key_info.value)
+        with _stale_lock:            # P3-4:读 _stale 与段表同款持锁
+            stale = frozenset(_stale)
+        if digest not in view.kbloom:
+            # 未命中:表里有、且没过期的源全部可跳
+            return frozenset(n for n in names if n not in stale)
+        hits = set(view.sources(digest))
+        return frozenset(names[i] for i in range(len(names))
+                         if i not in hits and names[i] not in stale)
+    except Exception as err:
+        _note_degrade(err)
+        return None
+
+
+# ---------------------------------------------------------------------------
+# 只读读数(T24):开关、ptr 纪元、meta 计数、降级计数与过期源数;供运营
+# 轮与 CLI `status` 子命令读,不进 /api/db-status。不新建任何状态,目录缺 /
+# ptr 缺 / meta 坏 → 对应键 None,不记 warning(同 _segtable.ptrs 精神)。
+# ---------------------------------------------------------------------------
+
+def status(root: Path | None = None) -> dict:
+    """键表只读读数:``{"enabled", "epoch", "n_keys", "n_extra",
+    "build_seconds", "content_digest", "retention_covered", "degraded",
+    "degrade_count", "stale_sources", "format_rev"}``;表缺 / meta 坏时
+    对应键为 None。根经 _resolve_root 解析(P2-2,review-T24-r1),与
+    load / get_view 同口径,不绕开 IP_RADAR_KEYTABLE_DIR。"""
+    from ipdb._sources import _lmdb
+
+    with _stale_lock:
+        stale_n = len(_stale)
+    with _degrade_lock:   # P3-2:与 _note_degrade 的先计数后置位配对,防撕裂读
+        degraded, degrade_count = _degraded, _degrade_count
+    out = {"enabled": keytable_enabled(), "epoch": None, "n_keys": None,
+           "n_extra": None, "build_seconds": None, "content_digest": None,
+           "retention_covered": None, "degraded": bool(degraded),
+           "degrade_count": degrade_count, "stale_sources": stale_n,
+           "format_rev": None}
+    base = table_base(_resolve_root(root))
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return out
+    out["epoch"] = epoch
+    try:
+        meta = json.loads(
+            (_lmdb.env_dir(base, epoch) / "meta.json").read_text("utf-8"))
+    except (OSError, ValueError):   # 目录缺 / JSON 坏:宁缺不炸
+        return out
+    if not isinstance(meta, dict):  # P3-1:合法 JSON 但非对象(如 "[]")同样宁缺
+        return out
+    out["n_keys"] = meta.get("n_keys")
+    out["n_extra"] = meta.get("n_extra")
+    out["build_seconds"] = meta.get("build_seconds")
+    out["content_digest"] = meta.get("content_digest")
+    out["retention_covered"] = bool((meta.get("retention") or {}).get("covered"))
+    out["format_rev"] = meta.get("KEYS_FORMAT_REV")
+    return out
+
+
+def _status_word(v) -> str:
+    """读数行里的一个值:None → ``none``,bool → true/false,其余原样。"""
+    if v is None:
+        return "none"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+def status_line(root: Path | None = None, *, seg_root: Path | None = None) -> str:
+    """一行读数:键表段 + 段表段(`_segtable.status` 只读拼进同一行)。
+    root 与 :func:`status` 同口径(经 _resolve_root);seg_root 只给段表段
+    (P2-1,review-T24-r1:段表永远住在数据目录,没有自己的 DIR 变量,
+    缺省走数据目录,不再把键表根转手给段表)。"""
+    s = status(root)
+    line = (f"keytable: status enabled={_status_word(s['enabled'])}"
+            f" epoch={_status_word(s['epoch'])}"
+            f" n_keys={_status_word(s['n_keys'])}"
+            f" n_extra={_status_word(s['n_extra'])}"
+            f" covered={_status_word(s['retention_covered'])}"
+            f" degraded={_status_word(s['degraded'])}"
+            f" degrade_count={_status_word(s['degrade_count'])}"
+            f" stale={_status_word(s['stale_sources'])}")
+    seg = _segtable.status(seg_root)
+    epochs = seg["epochs"]
+    line += (f" segtable: enabled={_status_word(seg['enabled'])}"
+             f" v4={_status_word(epochs.get('v4'))}"
+             f" v6={_status_word(epochs.get('v6'))}"
+             f" degraded={','.join(seg['degraded']) or 'none'}"
+             f" stale={_status_word(seg['stale'])}")
+    return line
+
+
+# --- 调度半边(终态钩子 → 去抖计时 → 等内存阀门 → 子进程建表 → 换视图)
+# ---
+# 链路纪律与 _segtable 模块注释「终态触发重建」整段同款(评审 F1–F8 定下
+# 的链,设计稿 §5.4 / §7;差异:一张表不是两族;过期处理是「该源直问」
+# (T25 的 _stale 直问),不需要补丁布隆;换视图 = get_view())。独立计时
+# 线程不并进段表(任务书 §8 R1:并行期不碰 _segtable.py 热点文件;两把
+# try_acquire 抢同一只内存阀门天然串行)。
+
+# 调度节拍(与段表同一组常量,不另设开关;任务书 §6):
+TUNING = {"debounce_s": _segtable._REBUILD_DEBOUNCE_S,
+          "max_wait_s": _segtable._REBUILD_MAX_WAIT_S,
+          "poll_s": _segtable._POLL_S}
+
+# 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
+# 登记名集合(源名或 __retry__)+ 本窗首个待刷新的 monotonic 时刻 +
+# 当前去抖截止时刻。计时全在内存:进程重启丢,重启前完成、未建进表的
+# 源要等下一次终态重新计时——段表接受,键表同理;键表另有 needs_rebuild
+# (ptr 缺 / 格式不符)→ 启动即排一次(startup._ensure_keytable)。
+_pending_lock = threading.Lock()
+_pending: set[str] = set()
+_pending_since: float | None = None
+_debounce_deadline: float = 0.0
+_timer_wake = threading.Event()
+_timer_stop = threading.Event()
+_timer_thread: threading.Thread | None = None
+
+
+def request_build(reason: str) -> None:
+    """公开排建入口(任务书 §8 R2 推荐):登记一个待建名 + 起/顺延去抖
+    计时,不 mark_source_stale(启动排建用 "__startup__" 这种假名,不拿
+    假任务字典骗钩子)。终态钩子内部也调它,传源名。"""
+    now = time.monotonic()
+    global _pending_since, _debounce_deadline
+    with _pending_lock:
+        if _pending_since is None:
+            _pending_since = now
+        _debounce_deadline = now + TUNING["debounce_s"]
+        _pending.add(reason)
+        _ensure_timer_locked()
+    _timer_wake.set()
+
+
+def on_task_terminal(task: dict) -> None:
+    """终态钩子(吃 Task.to_dict() 快照,形状同 _segtable.on_task_terminal):
+    源任务 done 只 mark_source_stale + 登记进待刷新集合 + 起/顺延去抖计时
+    (评审 F1:钩子不取阀门、不起子进程;阀门在计时线程到点建表时等)。
+    failed / cancelled / queued 不登记;ops 轮任务(段表 F8 同款守卫)与
+    无名任务不登记;开关关时整个不做事(钩子根本不注册,这里再判一道防
+    直调)。任何有键库的源 done 都登记——新源也要进表(collect_key_sources
+    每次全量扫),has_keys 判定不在钩子里做(钩子拿不到源对象,任务书
+    §8 R3:宁多建不漏建)。异常不出钩子(终态钩子契约:单钩异常被 _settle
+    隔离)。"""
+    try:
+        if not keytable_enabled():
+            return
+        source = task.get("source")
+        if task.get("state") != "done" or not source:
+            return
+        from ipdb._task_state import OPS_ROUND_SOURCE
+        if source == OPS_ROUND_SOURCE:
+            return
+        # P1-1(review-T26-r1 / OCR-2299-1):task["source"] 是源名
+        # (Task.to_dict 给 source_name),而 _stale / meta.names 用数据
+        # 文件名 source.filename —— 先按源名找源再取 .filename;找不到
+        # 源不标陈旧(拿不到文件名,宁少算)+ debug,建表登记照旧
+        # (R3:宁多建不漏建)。
+        from ipdb import _registry
+        src = _registry.find_source(source)
+        if src is None or not getattr(src, "filename", None):
+            logger.debug("keytable: done source %r not in registry; "
+                         "stale mark skipped", source)
+        else:
+            mark_source_stale(src.filename)
+        request_build(source)
+    except Exception:
+        logger.exception("keytable terminal hook error")
+
+
+def _requeue_retry() -> None:
+    """失败 / 被打断的建表放回待刷新(照 _segtable._requeue_retry):
+    重试限到去抖节奏(通常持续失败最多每 10 分钟一次);_pending_since
+    已在则不动,30 分钟上限照旧(窗口不因失败重置)。"""
+    now = time.monotonic()
+    global _pending_since, _debounce_deadline
+    with _pending_lock:
+        _pending.add("__retry__")
+        _debounce_deadline = now + TUNING["debounce_s"]
+        if _pending_since is None:
+            _pending_since = now
+    _timer_wake.set()
+
+
+def _build_now(stop_ev: threading.Event, *, _spawn=None, _valve=None,
+               manager=None) -> bool:
+    """到点建键表(照 _segtable._build_family_now,一张表):先等内存阀门
+    (容量不足就 stop_ev 轮询等待,不丢弃——生产机阀门容量 1,钩子时点
+    本任务还占着槽,等必须发生在这里而不是登记时点),再起子进程并轮询
+    (循环用 communicate(timeout=步长) 持续排空管道,评审 R2 / OCR-2177-1:
+    只 poll 不读会撞满 64 KiB 管道缓冲)。rc = 0 → get_view() 换视图 +
+    清重试标记;rc ≠ 0 / 被停 / 超时 → terminate、旧表原样(ptr 未动,
+    T23 两段提交兑住)、按去抖节奏重试。finally 里 on_finish 之后
+    notify_valve_changed(F6:释放的槽要让被压住的源 worker 重新评估)。
+    与段表建表子进程互斥:两把 try_acquire 抢同一只阀门,天然串行,不另
+    加锁(任务书 §4.3)。返回是否成功。_spawn / _valve / manager 仅供
+    测试注入(缺省走生产路径)。"""
+    if manager is None:
+        manager = _segtable._get_manager()
+    from ipdb import _paths
+    root = _paths.data_dir()
+    acquired = False
+    valve = None
+    proc = None
+    try:
+        valve = _valve if _valve is not None else GET_VALVE()
+        step_s = _segtable._SHUTDOWN_STEP_S
+        max_wait_s = TUNING["max_wait_s"]
+        if valve is not None:
+            waited = False
+            while not valve.try_acquire():
+                if not waited:
+                    logger.info("keytable: waiting for memory valve")
+                    waited = True
+                if stop_ev.wait(step_s):
+                    logger.info("keytable: build cancelled at shutdown (valve wait)")
+                    return False
+            acquired = True
+        proc = (_spawn or SPAWN_BUILD)(root)
+        deadline = time.monotonic() + max_wait_s
+        interrupted = False
+        timed_out = False
+        out = b""
+        while True:
+            try:
+                # communicate 持续排空管道(评审 R2);步长用关停感知步长。
+                res = proc.communicate(timeout=step_s)
+                out = (res[0] if isinstance(res, tuple) else res) or b""
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if stop_ev.is_set():
+                interrupted = True
+                logger.info("keytable: build interrupted at shutdown")
+                break
+            if time.monotonic() > deadline:
+                interrupted = True
+                timed_out = True
+                break
+        if interrupted:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except Exception:
+                proc.kill()
+            try:
+                # 补一次 communicate 取日志尾(评审 R2:超时 / 打断也要有尾)。
+                res = proc.communicate(timeout=10)
+                extra = (res[0] if isinstance(res, tuple) else res) or b""
+                if extra:
+                    out = extra
+            except Exception:
+                pass
+            tail = (out or b"")[-400:].decode(errors="replace").strip()
+            if timed_out:
+                logger.warning("keytable: build timed out after %.0f s; old table kept: %s",
+                               max_wait_s, tail)
+            _requeue_retry()
+            return False
+        if proc.returncode == 0:
+            try:
+                # P3-5(review-T26-r1):视图拿不到(降级回 None)不能
+                # 照打 rebuilt and committed —— 按失败重排,下次窗口再试。
+                view = get_view()   # 原子换视图
+            except Exception:
+                logger.exception("keytable: view swap after build failed")
+                view = None
+            if view is None:
+                logger.warning("keytable: view unavailable after build; "
+                               "build requeued")
+                _requeue_retry()
+                return False
+            with _pending_lock:
+                _pending.discard("__retry__")
+            logger.info("keytable: rebuilt and committed")
+            return True
+        tail = (out or b"")[-400:].decode(errors="replace")
+        # build_table 两段提交:ptr 只在成功后写,失败即旧表原样(T23)。
+        logger.warning("keytable: build failed rc=%s; old table kept: %s",
+                       proc.returncode, tail.strip())
+        _requeue_retry()
+        return False
+    except Exception:
+        logger.exception("keytable: rebuild error; old table kept")
+        # P3-1(review-T26-r1):异常路径也要收掉已起的子进程,不能放任
+        # 它继续建表换 ptr 而槽已放。
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(10)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        _requeue_retry()
+        return False
+    finally:
+        if acquired and valve is not None:
+            valve.on_finish()
+        if acquired and manager is not None:
+            try:
+                manager.notify_valve_changed()
+            except Exception:
+                logger.debug("keytable: notify_valve_changed failed",
+                             exc_info=True)
+
+
+def _ensure_timer_locked() -> None:
+    """保证计时线程在跑(调用方持 _pending_lock;照 _segtable._ensure_timer_locked):
+    先建线程对象、登记(stop = 置 _timer_stop、wait = join 该线程对象)再
+    start;start 抛异常就注销登记并上抛(评审 F5:不泄名字;不泄登记)。
+    关停总时限 5 秒按条均分,步长必须用 _SHUTDOWN_STEP_S。"""
+    global _timer_thread
+    from ipdb import _background
+    t = _timer_thread
+    if t is not None and t.is_alive():
+        return
+    _timer_stop.clear()
+    name = _background.unique_name("keytable-timer")
+    t = threading.Thread(target=_timer_loop, args=(_timer_stop, name),
+                         name="keytable-timer", daemon=True)
+    _timer_thread = t
+    _background.register(name, _timer_stop.set,
+                         lambda limit: _background.join_thread(t, limit))
+    try:
+        t.start()
+    except BaseException:
+        _background.unregister(name)
+        _timer_thread = None
+        logger.exception("keytable: timer thread failed to start")
+        raise
+
+
+def _timer_loop(stop_ev: threading.Event,
+                reg_name: str | None = None) -> None:
+    """计时线程(照 _segtable._timer_loop):每 _POLL_S 醒一次,待刷新窗到点
+    (min(去抖截止, 首个待刷新 + 最长等待))就串行建一张表。到点先锁内
+    快照并清空集合;此后新登记重开一窗,不丢。清旗放在读截止之后:期间的
+    登记会重新 set,最多多等一个 _POLL_S。"""
+    try:
+        global _pending_since, _debounce_deadline
+        while not stop_ev.is_set():
+            max_wait_s = TUNING["max_wait_s"]
+            poll_s = TUNING["poll_s"]
+            with _pending_lock:
+                has = bool(_pending) and _pending_since is not None
+                fire_at = (min(_debounce_deadline,
+                               _pending_since + max_wait_s)
+                           if has else None)
+            if not has:
+                _timer_wake.wait(poll_s)
+                continue
+            _timer_wake.clear()
+            wait_s = fire_at - time.monotonic()
+            if wait_s > 0:
+                _timer_wake.wait(min(wait_s, poll_s))
+                continue
+            with _pending_lock:
+                _pending.clear()
+                _pending_since = None
+                _debounce_deadline = 0.0
+            if stop_ev.is_set():
+                return
+            try:
+                _build_now(stop_ev)
+            except Exception:
+                logger.exception("keytable: build attempt error")
+    finally:
+        global _timer_thread
+        _timer_thread = None
+        # 注销登记(评审 R4,照 _segtable._timer_loop 的 finally 写法):
+        # 不注销的话再起时 unique_name 给新名,旧条留着到关停才清。
+        if reg_name is not None:
+            try:
+                from ipdb import _background
+                _background.unregister(reg_name)
+            except Exception:
+                pass
+
+
+def _spawn_build(root: Path):
+    """起建表子进程:现成 CLI ``python -m ipdb._keytable build``(T23 交付,
+    本票不重写建表)。不带 preexec_fn(评审 F3:后端是多线程进程,fork 后
+    exec 前跑 Python 代码要真 import + 加载 ctypes,撞 import / dlopen 锁
+    会死锁在子进程里,握着 stdout 管道写端把 communicate 永等;优先级改在
+    子进程入口 _keytable.main 设,T23 已接)。stdout/stderr 收进来,失败时
+    取尾部入日志。"""
+    # P2-1(review-T26-r1 / OCR-2299-2):--out 走 _resolve_root(优先级
+    # 显式 > IP_RADAR_KEYTABLE_DIR > data_dir),与读侧 get_view 同根,
+    # 否则 DIR_VAR 设着时建出的表读侧永远看不到。
+    return subprocess.Popen(
+        [sys.executable, "-m", "ipdb._keytable", "build",
+         "--data", str(root), "--out", str(_resolve_root(None))],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+
+# 公开测试缝(同 _segtable 口径:私名补丁基线闸禁 monkeypatch 私名,测试
+# 换阀门获取器 / 建表桩一律 setattr 到这几个公开名;生产路径只读)。
+GET_VALVE = _segtable.GET_VALVE            # 同一只内存阀门
+SPAWN_BUILD = _spawn_build
+
+
+def needs_startup_build(root: Path | None = None) -> bool:
+    """启动是否要排一次建表:开关开且 ptr 缺 / 格式不符(needs_rebuild)。
+    根经 _resolve_root 解析(P2-1),与 _spawn_build 的 --out 同根。"""
+    return keytable_enabled() and needs_rebuild(_resolve_root(root))
 
 
 def _log_build_tail(stats: dict) -> None:
@@ -757,7 +1554,13 @@ def main(argv: list[str] | None = None, *, _set_io_priority=None,
     ps.add_argument("--out", required=True,
                     help="输出根(keytable.keys.* 纪元与 keytable-sidecars/ "
                          "都放这下面)")
+    ps = sub.add_parser("status", help="一行只读读数(键表 + 段表;无表也能出)")
+    ps.add_argument("--out", default=None,
+                    help="表根目录(缺省走 IP_RADAR_KEYTABLE_DIR > 数据目录)")
     args = p.parse_args(argv)
+    if args.cmd == "status":
+        print(status_line(args.out))  # 根解析在 status() 内(P2-1/P2-2),外层不再 _resolve_root
+        return 0
     logging.basicConfig(level=logging.INFO)  # 尾行进管道,父进程取尾用
     if _set_io_priority is None or _set_cpu_priority is None:
         from ipdb._rebuild_child import (
