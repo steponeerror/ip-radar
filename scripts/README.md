@@ -83,7 +83,7 @@
 - `test_probe_egress.py` — probe-egress 的测试
 - `test_proto_keytable.py` — proto_keytable 的行为钉子测试(#2221,含读侧九条)
 - `test_psl_update_check.py` — psl_update_check 的测试
-- `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘 / 段轴与位图 / 成员表 / 布隆批量灌入 / 重建摘要 / 读侧 / verify / 对拍 / v6 写侧 / v6 读侧;#2276:coverage 子集口径)
+- `test_proto_merged.py` — proto_merged 的行为钉子测试(#2221:复制 / 边界扰动 / 段轴点数 / CLI 只读 / 切桶落盘 / 段轴与位图 / 成员表 / 布隆批量灌入 / 重建摘要 / 读侧 / verify / 对拍 / v6 写侧 / v6 读侧;#2276:coverage 子集口径;#2286:build --jobs 按桶并行(v4,v6 忽略))
 - `test_pytest_ipradar_wrapper.py` — pytest_ipradar.sh 包装器的测试
 - `test_rebuild_log_export.py` — rebuild_log_export 的行为钉子测试(#2220)
 - `test_reject_roster_shape.py` — 名册形状负例的测试
@@ -147,7 +147,7 @@
 - `pr_body_set.py` — PR 正文设置
 - `probe-egress.sh` — 出口探测
 - `psl_update_check.py` — PSL 更新核查(部署与运营链)
-- `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘,build = 段轴 + 稀疏索引 + 富化位图 + 成员表 + 段号布隆 + meta 摘要;v6 写侧 --family v6 贯通 synth / bucket / build(T13a);读侧 MergedTable + query / verify / equiv,T11;bench 读数(T12);v6 读侧 MergedTableV6,query / verify / equiv / bench 全 --family v6(T13b);#2276:--coverage 副本子集口径)
+- `proto_merged.py` — 合并表原型(#2221,只量不改;synth = 合成记录流并数段轴点数,bucket = 第 1 遍切桶落盘,build = 段轴 + 稀疏索引 + 富化位图 + 成员表 + 段号布隆 + meta 摘要;v6 写侧 --family v6 贯通 synth / bucket / build(T13a);读侧 MergedTable + query / verify / equiv,T11;bench 读数(T12);v6 读侧 MergedTableV6,query / verify / equiv / bench 全 --family v6(T13b);#2276:--coverage 副本子集口径;#2286:build --jobs 按桶并行(v4,v6 忽略))
 - `proto_keytable.py` — 键表原型(#2221,只量不改;build = 边车归并去重 → 10 字节记录 + 例外表 + 布隆;读侧 + verify + bench(T15);+ 留档摘要边车(#2261))
 - `pull_server_bundle.sh` — 从服务器拉取证包
 - `pytest_ipradar.sh` — pytest 包装器(网络标记缺省跳过)
