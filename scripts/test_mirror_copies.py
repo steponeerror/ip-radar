@@ -3,8 +3,6 @@
 import json
 import os
 
-import pytest
-
 import mirror_copies
 
 
@@ -70,6 +68,8 @@ def test_classify_kinds(tmp_path):
     # 扁平暂存 <base>.flat.<n>.new.<pid> 归 residue,不被 flat 分支吃掉(P3-3)
     assert mirror_copies.classify("foo.csv.lmdb.flat.1.new.42", "foo.csv", "2") == "residue"
     assert mirror_copies.classify("foo.csv.lmdb.4.new.7", "foo.csv", "2") == "residue"
+    # v6 暂存 .v6.lmdb.<纪元>.new.<pid> 也归 residue(P3-新1/#2318;r2)
+    assert mirror_copies.classify("foo.csv.v6.lmdb.2.new.42", "foo.csv", "2") == "residue"
 
 
 def test_read_ptr(tmp_path):
@@ -163,9 +163,8 @@ def test_offvolume_monthly_manifest(tmp_path):
     oldmirror = dev / "old-mirror"
     oldmirror.mkdir()
     (oldmirror / "f.bin").write_bytes(b"x" * 100)
-    import os as _os
-    _os.utime(oldmirror, (1_000_000_000, 1_000_000_000))  # 目录与子文件 mtime 都拨老
-    _os.utime(oldmirror / "f.bin", (1_000_000_000, 1_000_000_000))  # _dir_mtime 取顶层最新含子文件
+    os.utime(oldmirror, (1_000_000_000, 1_000_000_000))  # 目录与子文件 mtime 都拨老
+    os.utime(oldmirror / "f.bin", (1_000_000_000, 1_000_000_000))  # _dir_mtime 取顶层最新含子文件
     rows = mirror_copies.offvolume_mirrors(dev, repo, d)
     assert len(rows) == 2
     assert rows[0]["path"] == str(oldmirror)  # 旧 mtime 在前

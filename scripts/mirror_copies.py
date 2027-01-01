@@ -119,10 +119,11 @@ def classify(entry_name: str, filename: str, ptr_epoch: str | None) -> str:
         return "raw"
     rest = entry_name[len(filename):] if entry_name.startswith(filename + ".") else None
     if rest is not None:
-        # 残留判定先行:扁平暂存 <base>.flat.<n>.new.<pid> 也以 .new.<纯数字>
-        # 结尾,先归 residue 才不会被上面 flat 分支吃掉(spec §3.2;一审
-        # P3-3/#2318)
-        if rest.startswith(".lmdb.") and ".new." in rest:
+        # 残留判定先行:扁平暂存 <base>.flat.<n>.new.<pid> 与 v6 暂存
+        # <base>.v6.lmdb.<纪元>.new.<pid> 也以 .new.<纯数字> 结尾,先归
+        # residue 才不会被下面 flat / epoch 分支吃掉(spec §3.2;一审
+        # P3-3/#2318,二审 P3-新1 补 .v6.lmdb. 前缀)
+        if rest.startswith((".lmdb.", ".v6.lmdb.")) and ".new." in rest:
             tail = rest.rsplit(".new.", 1)[1]
             if tail.isdigit():
                 return "residue"
@@ -321,6 +322,7 @@ def offvolume_mirrors(dev_root: Path, repo: Path, data_dir: Path | None = None) 
             "ptr_count": ptr_count, "keep": (t / "KEEP").exists() or (t.parent / "KEEP").exists(),
             "manifest": str(t) + ".manifest.txt" if (t.parent / (t.name + ".manifest.txt")).exists() else None,
             "note": manifest_note or "", "mtime": _dir_mtime(t),
+            "apparent": False,  # 目录行 = 已分配字节,计入卷外合计(二审 P3-新2/#2318)
         })
     if monthly.is_file():
         try:
@@ -374,13 +376,15 @@ def render_markdown(rep: dict) -> str:
             f"| {r['raw_mtime'] or '—'} "
             f"| {k['raw']} | {k['epoch_current']} | {k['epoch_old']} | {k['sidecar']} "
             f"| {k['flat']} | {k['strkeys']} | {k['residue']} | {r['total_bytes']} |{os.linesep}")
-    lines.append(f"{os.linesep}合计(卷内):{rep['volume_total_bytes']} 字节;`other` 类(无法归类)计入各行的合计,真数据当前为 0,不单列(一审 P3-4/#2318)。{os.linesep}")
+    other_bytes = sum(r["kinds"]["other"] for r in rep["volume_rows"])  # 从数据取值,不写死(二审 P2-新1/#2318)
+    lines.append(f"{os.linesep}合计(卷内):{rep['volume_total_bytes']} 字节;`other` 类(无法归类)计入各行的合计,当前为 {other_bytes} 字节,不单列(一审 P3-4/#2318)。{os.linesep}")
     lines.append(f"{os.linesep}## 卷外整卷镜像{os.linesep}")
     lines.append(f"{os.linesep}按顶层 mtime 从旧到新排(「最老的镜像副本」这一维)。{os.linesep}")
     lines.append(f"{os.linesep}| 路径 | 已分配字节 | 文件项数 | ptr 数 | KEEP | 备注 |{os.linesep}|---|---|---|---|---|---|{os.linesep}")
     for m in rep["offvolume_mirrors"]:
+        bytes_cell = m["bytes"] if not m.get("apparent") else f"{m['bytes']}(记录值)"  # 清单记录值行标注,防误读本机占用(二审 P3-新2/#2318)
         lines.append(
-            f"| {m['path']} | {m['bytes']} | {m['entries']} | {m['ptr_count']} "
+            f"| {m['path']} | {bytes_cell} | {m['entries']} | {m['ptr_count']} "
             f"| {'有' if m['keep'] else '—'} | {m['note']} |{os.linesep}")
     lines.append(f"{os.linesep}合计(卷外):{rep['offvolume_total_bytes']} 字节(只加目录行的已分配字节;备注带「清单」的行是表观大小 / 清单记录值,另计如下,不混入合计——宁少算,一审 P2-1/#2318){os.linesep}")
     lines.append(f"清单记录值(不计入合计):{rep['offvolume_manifest_bytes']} 字节{os.linesep}")
