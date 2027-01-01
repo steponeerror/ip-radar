@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-PAGE_SEGS = 1024  # 轴页大小,与 _segtable 的 _SPARSE_EVERY 同口径
+PAGE_SEGS = 1024  # 轴页大小,与 _segtable 的 _SPARSE_EVERY_DEFAULT 同口径
 PRES_BYTES = PAGE_SEGS // 8  # 128 B 存在位图
 WORDS = PRES_BYTES // 8  # 每页 16 个 u64 字
 
@@ -48,6 +48,8 @@ def _encode_row(srcs) -> bytes:
 
 
 def _decode_row(buf: bytes, a: int, b: int) -> list[int]:
+    # b = 本行终点(rows_off[r+1]);解码完必须正好落在终点上,否则 rows.off
+    # 损坏或 rows.bin 尾部多字节——静默读进行外字节是自检盲区(评审 P2-A)。
     pos, k, s = a, 0, 0
     while True:
         c = buf[pos]
@@ -69,11 +71,19 @@ def _decode_row(buf: bytes, a: int, b: int) -> list[int]:
             s += 7
         cur += v
         out.append(cur)
+    if pos != b:
+        raise ValueError(f"行解码终点不符:期望 {b},实际 {pos}(rows.off 损坏或 rows.bin 尾部多字节)")
     return out
 
 
-def _group_rows(members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int) -> np.ndarray:
-    """每段的行组号(0..G-1),按**内容**判等。
+def _group_rows(
+    members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
+    """每段的行组号(0..G-1)及每行首次出现的段下标,按**内容**判等。
+
+    返回 ``(inv, first, pos, fallback)``:inv = 每段行组号;first = 每组首次
+    出现的段下标;pos = 每成员的段内偏移(调用方与组比对共用,避免两处
+    重复计算);fallback = 是否走过逐行 bytes 键退路。
 
     主路径:双 64 位多项式指纹分桶(np.unique,向量化);分桶后对每段与组代表
     做逐成员精确比对(宽度 + 全部成员,向量化的 rep 法,出处同原型
@@ -83,7 +93,8 @@ def _group_rows(members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int) -> n
     的精确路径(慢,但只在指纹真撞上时走到)。
     """
     if n == 0:
-        return np.empty(0, dtype=np.int64)
+        e = np.empty(0, dtype=np.int64)
+        return e, e, e, False
     q = np.arange(len(members), dtype=np.int64)
     pos = q - np.repeat(st, w)
     pmax = int(pos.max()) + 1
@@ -98,8 +109,10 @@ def _group_rows(members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int) -> n
             s0 = st - 1
             hv = cs[e] - np.where(s0 >= 0, cs[np.maximum(s0, 0)], np.uint64(0))
         h.append(hv)
-    rec = np.empty(n, dtype=[("a", "<u8"), ("b", "<u8")])
-    rec["a"], rec["b"] = h[0], h[1]
+    # 结构化键带宽度:尾零类结构性碰撞([x] vs [x,0])在键层即分开,
+    # 退路基本走不到(评审 P3-D)
+    rec = np.empty(n, dtype=[("a", "<u8"), ("b", "<u8"), ("w", "<u8")])
+    rec["a"], rec["b"], rec["w"] = h[0], h[1], w
     _, inv = np.unique(rec, return_inverse=True)
     inv = inv.ravel().astype(np.int64)
     # 精确内容比对:每段 vs 其组代表(宽度 + 逐成员)
@@ -107,17 +120,19 @@ def _group_rows(members: np.ndarray, st: np.ndarray, w: np.ndarray, n: int) -> n
     first[inv[::-1]] = np.arange(n)[::-1]  # 每组首次出现的段下标
     rep = first[inv]
     same_w = w == w[rep]
-    expected = members[np.repeat(st[rep], w) + (q - np.repeat(st, w))]
+    expected = members[np.repeat(st[rep], w) + pos]
     bad = int((~same_w).sum() + (expected != members).sum())
     if bad == 0:
-        return inv
+        return inv, first, pos, False
     # 退路:逐行 bytes 键,首现序直接成组(指纹撞车才会走到)
     keys: dict[bytes, int] = {}
     inv2 = np.empty(n, dtype=np.int64)
     for i in range(n):
         k = members[int(st[i]):int(st[i]) + int(w[i])].tobytes()
         inv2[i] = keys.setdefault(k, len(keys))
-    return inv2
+    first2 = np.empty(int(inv2.max()) + 1, dtype=np.int64)
+    first2[inv2[::-1]] = np.arange(n)[::-1]
+    return inv2, first2, pos, True
 
 
 def write_member_face(
@@ -129,7 +144,14 @@ def write_member_face(
 ) -> dict:
     """从格式 2 的 (tseg, toff, members, nseg) 写出格式 3 的 4 个文件。
 
-    tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数。
+    tseg 必须按段号严格升序(格式 2 的写侧口径)。返回字节数与计数
+    (``fallback`` = 行分组是否走过逐行 bytes 键退路)。
+
+    内存预算:对全表一次性建临时数组,约 100 B/成员(每成员 7 个以上
+    8 B 临时);实测 base67 1,379 万成员峰值 1,469,124 KB(出处
+    work-log-2221-T37.md 门 2),当前上限 ≈ 2.5 GB(ulimit -v 2500000)。
+    真千源 2 亿成员约 20 GB,会撞上限——分块流式写入是 T38 的票
+    (见 task-T38.md),本票不流式。
     """
     tseg = np.asarray(tseg, dtype="<u4")
     toff = np.asarray(toff, dtype="<u4")
@@ -137,15 +159,14 @@ def write_member_face(
     n = len(tseg)
     st = toff[:-1].astype(np.int64)
     w = np.diff(toff.astype(np.int64))
-    assert int((w <= 0).sum()) == 0, "toff 必须严格递增(每段至少一个成员)"
+    if int((w <= 0).sum()):
+        raise ValueError("toff 必须严格递增(每段至少一个成员)")
     n_pages = (int(nseg) + PAGE_SEGS - 1) // PAGE_SEGS
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    inv = _group_rows(members, st, w, n)
+    inv, first, _pos, fallback = _group_rows(members, st, w, n)
     D = int(inv.max()) + 1 if n else 0
-    first = np.empty(D, dtype=np.int64)
-    first[inv[::-1]] = np.arange(n)[::-1]
     order = np.argsort(first, kind="stable")  # 行号按首次出现序
     rank = np.empty(D, dtype=np.int64)
     rank[order] = np.arange(D)
@@ -165,16 +186,16 @@ def write_member_face(
     rows_bin = b"".join(rows_parts)
 
     # strec.bin:位图按 u64 字归并(逐段写单字节会覆盖同字节里邻段的位,原型踩过)
-    pg = tseg.astype(np.int64) >> 10
+    pg = tseg.astype(np.int64) // PAGE_SEGS
     loc = tseg.astype(np.int64) & (PAGE_SEGS - 1)
     wid = pg * WORDS + (loc >> 6)
     bits = np.uint64(1) << (loc & 63).astype(np.uint64)
     if n:
         wst = np.concatenate(([0], np.flatnonzero(np.diff(wid)) + 1))
-        pres = np.zeros(n_pages * WORDS, dtype=np.uint64)
+        pres = np.zeros(n_pages * WORDS, dtype="<u8")  # 显式小端,与平台无关
         pres[wid[wst]] = np.bitwise_or.reduceat(bits, wst)
     else:
-        pres = np.zeros(n_pages * WORDS, dtype=np.uint64)
+        pres = np.zeros(n_pages * WORDS, dtype="<u8")
     # 页内记录按段号升序(tseg 全局升序 ⇒ 直接按页切)
     per_page = np.bincount(pg, minlength=n_pages)
     page_start = np.concatenate(([0], np.cumsum(per_page))).astype(np.int64)
@@ -200,6 +221,7 @@ def write_member_face(
         "n_members": int(len(members)),
         "n_rows": D,
         "n_pages": n_pages,
+        "fallback": bool(fallback),
         "bytes": sizes_b,
     }
 
@@ -207,8 +229,12 @@ def write_member_face(
 def verify(face_dir: Path, tseg, toff, members) -> dict:
     """自检:解 face_dir 的 4 个文件,与格式 2 输入逐段比对。
 
-    比对口径与读侧 ``_member_ids_at`` 的 ``sorted(out)`` 一致:两边都按
-    排序后的成员列表比(写入器不排序,行按存入顺序判等;自检比的是排序后)。返回 ``{"mismatch", "n_rows", "n_members"}``。
+    比对口径与读侧 ``_member_ids_at`` 的 ``sorted(out)`` 一致:两边各按
+    (段序, 值) lexsort 后逐成员比。另核文件长度契约(rows.off / blk.off
+    末项 = 文件长度)。返回 ``{"mismatch", "n_rows", "n_members"}``。
+
+    内存预算:展开比对改平铺 gather 后临时约 n_members × 2 B(评审 P2-B;
+    解码侧 padded D×maxw 矩阵另计,D ≪ n_tseg);出处 work-log-2221-T37.md 门 2。
     """
     face_dir = Path(face_dir)
     tseg = np.asarray(tseg, dtype="<u4")
@@ -241,29 +267,33 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
         bitarr = np.unpackbits(np.frombuffer(block[:PRES_BYTES], dtype=np.uint8), bitorder="little")
         set_loc = np.flatnonzero(bitarr).astype(np.int64)
         rec = np.frombuffer(block[PRES_BYTES:], dtype="<u4")
-        assert len(set_loc) == len(rec), f"页 {p} 位图数 {len(set_loc)} ≠ 记录数 {len(rec)}"
+        if len(set_loc) != len(rec):
+            raise ValueError(f"页 {p} 位图数 {len(set_loc)} ≠ 记录数 {len(rec)}")
         locs.append(set_loc + p * PAGE_SEGS)
         rids.append(rec.astype(np.int64))
     seg_segno = np.concatenate(locs) if locs else np.empty(0, dtype=np.int64)
     seg_rid = np.concatenate(rids) if rids else np.empty(0, dtype=np.int64)
 
     mismatch = 0
+    # 文件长度契约:末项 = 文件长度,不核则尾部多字节 / 末项损坏是静默盲区(评审 P2-A)
+    mismatch += int(int(rows_off[-1]) != len(rows_bin))
+    mismatch += int(int(blk_off[-1]) != len(strec))
     if n:
         # 覆盖核对:文件的段集合与输入一致
         if not np.array_equal(seg_segno, tseg.astype(np.int64)):
             mismatch += int(len(set(seg_segno.tolist()) ^ set(tseg.tolist())))
         else:
-            exp = padded[seg_rid]  # n × maxw(每段一段垫平行)
             mismatch += int((lens[seg_rid] != w).sum())
             if w.sum():
                 seg_idx = np.repeat(np.arange(n), w)
-                ok = np.arange(maxw) < w[:, None]
-                exp_vals = exp[ok]
-                in_vals = members  # 段主序连续,已是逐段展开序
+                # 平铺 gather:每输入成员取其行在段内偏移处的值,只建
+                # n_members × 2 B 临时,不再复制 n × maxw 展开行(评审 P2-B)
+                in_col = np.arange(len(members), dtype=np.int64) - np.repeat(st, w)
+                exp_vals = padded[np.repeat(seg_rid, w), in_col]
                 # 两边各按 (段序, 值) 排序后比 = 比排序后的成员列表
                 eo = np.lexsort((exp_vals, seg_idx))
-                io = np.lexsort((in_vals, seg_idx))
-                mismatch += int((exp_vals[eo] != in_vals[io]).sum())
+                io = np.lexsort((members, seg_idx))
+                mismatch += int((exp_vals[eo] != members[io]).sum())
     else:
         mismatch += int(len(seg_segno))
     return {
@@ -274,7 +304,12 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
 
 
 def transcode(src_dir: Path, out_dir: Path) -> dict:
-    """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。"""
+    """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。
+
+    内存预算 = 写入器 + verify 两者之和:写入器约 100 B/成员(实测
+    base67 峰值 1,469,124 KB,出处 work-log-2221-T37.md 门 2),verify
+    约 n_members × 2 B;当前上限 ≈ 2.5 GB。分块流式是 T38 的票。
+    """
     src_dir, out_dir = Path(src_dir), Path(out_dir)
     tseg = np.fromfile(src_dir / "tseg.u32", dtype="<u4")
     toff = np.fromfile(src_dir / "toff.u32", dtype="<u4")
@@ -286,6 +321,13 @@ def transcode(src_dir: Path, out_dir: Path) -> dict:
 
 
 if __name__ == "__main__":
+    try:  # 子命令读整表,自加与门同口径的地址空间帽(评审 P3-F)
+        import resource
+
+        cap = 2_500_000 * 1024  # = ulimit -v 2500000(work-log 门 2/3 口径)
+        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+    except (ImportError, OSError):
+        pass
     if len(sys.argv) >= 4 and sys.argv[1] == "transcode":
         print(json.dumps(transcode(Path(sys.argv[2]), Path(sys.argv[3])), ensure_ascii=False))
     elif len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
