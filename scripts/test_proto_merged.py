@@ -1946,16 +1946,16 @@ def test_cli_v6_rejects_buckets_1_exit_2(tmp_path, capsys):
 
 def test_v6_synth_selfcheck_not_a_tautology(tmp_path, monkeypatch):
     # T13 评审 r1 P2-2:count_axis_points(128) 与 _merge_axis_base 的生产
-    # 去重必须不同源,否则自检同义反复。变异生产 _merge_v6_starts 丢终点
-    # 事件:base 轴错、count 轴仍对 → synth 自检必须退 1(若两者同源,
+    # 去重必须不同源,否则自检同义反复。变异生产 _v6_merge_base_starts
+    # (原 _segtable._merge_v6_starts 同款,T17 删格式 1 后内联到这里)
+    # 丢终点事件:base 轴错、count 轴仍对 → synth 自检必须退 1(若两者同源,
     # 变异后两边一起错,rc=0 = 本测试红)
-    import ipdb
-    orig = ipdb._segtable._merge_v6_starts
+    orig = proto_merged._v6_merge_base_starts
 
-    def broken(st_pts, en_pts, np_mod):
-        return orig(st_pts, en_pts[:len(st_pts) // 2], np_mod)
+    def broken(st_pts, en_pts):
+        return orig(st_pts, en_pts[:len(st_pts) // 2])
 
-    monkeypatch.setattr(ipdb._segtable, "_merge_v6_starts", broken)
+    monkeypatch.setattr(proto_merged, "_v6_merge_base_starts", broken)
     mask = (1 << 64) - 1
     v6_base = [_src_v6("a", [(0x20, 0x100, 0x20, 0x9000),
                              (0x2f, 0xffff0000, mask, mask)])]

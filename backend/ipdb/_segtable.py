@@ -1062,8 +1062,14 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
             # 事件数组与 change)
             del rec, order, st_h, st_l, en_h, en_l, src, en1h, en1l
             del lo, hi, span, total
-            del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
-            del counts, members
+            del ev_src, ev_add, ev_del, ev_src_del, dsel, dord
+            # members 在 if len(change) 外有绑定;counts 只在块内建过——
+            # 密集源全滤空(change 为空)时无条件 del counts 会
+            # UnboundLocalError(OCR-2308-1);change 还要拿来判空,最后删
+            del members
+            if len(change):
+                del counts
+            del change
         _check_toff_u32(n_members)
         np.array([n_members], dtype="<u4").tofile(f_toff)
         for f in (f_hi, f_lo, f_enrich, f_members, f_tseg, f_toff):

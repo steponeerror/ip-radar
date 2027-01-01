@@ -305,3 +305,47 @@ def test_build_family_v6_writes_format2(tmp_path):
         assert t.members(int(ipaddress.ip_address("::2"))) == []
     finally:
         t.close()
+
+
+def test_build_family_v6_dense_only_bucket_survives(tmp_path):
+    """密集源独占的桶:稀疏事件流全滤空(change 为空)时建表不崩。
+
+    OCR-2308-1:`del counts` 曾写在 `if len(change)` 块外,块没跑过时
+    counts 未绑定 → UnboundLocalError。钉法 = 密集源(rir_abuse)与稀疏
+    源的记录落进不同桶(bits=8 → 桶号 = hi >> 56),密集独占桶的
+    change 为空,旧代码在此必红。"""
+    root = tmp_path / "segdata"
+    root.mkdir()
+    da = root / "dense.lmdb.1"
+    da.mkdir()
+    db = root / "sparse.lmdb.1"
+    db.mkdir()
+    env = _make_env(da)
+    # 8000::/1 → hi 顶字节 0x80 → 桶 0x80;只此一条,桶内全是密集源
+    _put(env, *_v6_new_cidr("8000::/1"))
+    env.close()
+    env = _make_env(db)
+    # 2001:db8::/32 → 桶 0x20,与密集桶分离
+    _put(env, *_v6_new_cidr("2001:db8::/32"))
+    env.close()
+    specs = [
+        st.SourceSpec(name="rir_abuse", epoch_dir=da, epoch_label="1",
+                      disjoint=True, category=None, is_threat=False,
+                      is_private=False),
+        st.SourceSpec(name="bsrc", epoch_dir=db, epoch_label="1",
+                      disjoint=False, category="geo_asn", is_threat=False,
+                      is_private=False),
+    ]
+    meta = st.build_family("v6", root, sources=specs)
+    target = Path(meta.get("dir", root / "segtable.v6.1"))
+    if not target.exists():
+        target = sorted(root.glob("segtable.v6.*"))[-1]
+    t = st.SegTable("v6", meta, target)
+    try:
+        assert t.width == 16
+        # 密集桶成员走位图:8000::/1 盖到整尾
+        assert t.members(int(ipaddress.ip_address("8000::2"))) == ["rir_abuse"]
+        assert t.members(int(ipaddress.ip_address("2001:db8::1"))) == ["bsrc"]
+        assert t.members(int(ipaddress.ip_address("2001:db9::1"))) == []
+    finally:
+        t.close()
