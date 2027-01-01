@@ -135,12 +135,14 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
     if probe_class == "disk_usage":
         # PR #2321 评审 OCR-2321-3(按 #2178 R3 先例,本 PR 同理由修):
         # 盘账本条目不是「源持续异常」,停用/继续观察的按钮语义不成立
-        # (机器只报不删,测量建言人裁终局)。纯文本指路不带卡,同缺
-        # key 族(分叉 D)。
+        # (机器只报不删,测量建言人裁终局)。文案单独分支;卡照附——
+        # _lark.decide_card 对这类条目只陈述不带两键(r2 OCR-2321-1:
+        # 不附卡则那条分支在生产不可达,两处注释也对不上)。
         return {
             "title": f"ipradar: 待裁 {source}(数据目录对 60 GB 线)",
             "body": (f"数据目录对 60 GB 线的占用到预警档({sig})。"
                      "机器不自动删,去运营页看类别表再定。"),
+            "card": card,
         }
     if sig == "exclusive_rate_low":
         # PR #2178 二轮评审 R3:exclusive_rate_low 不走「停用 / 继续观察」

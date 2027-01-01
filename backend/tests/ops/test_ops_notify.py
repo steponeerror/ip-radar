@@ -171,15 +171,26 @@ def test_after_round_echo_round_zero_feed(ops_env, delivered):
         _ops_notify.ITEMIZE_SCOPE_PREFIX + "health") == [KEYGEN]
 
 
-def test_render_event_disk_usage_plain_text_no_card(ops_env):
-    """PR #2321 评审 OCR-2321-3(#2178 R3 先例):盘账本条目不是
-    「源持续异常」,停用/继续观察文案不成立——纯文本指路,不带卡
-    (同缺 key 族,分叉 D)。"""
+def test_render_event_disk_usage_plain_text_buttonless_card(ops_env):
+    """PR #2321 评审 OCR-2321-3(#2178 R3 先例)+ r2 OCR-2321-1:盘账本
+    条目不是「源持续异常」,文案单独分支;卡照附但无两键(decide_card
+    对这类条目只陈述——不附卡则该分支生产不可达)。"""
+    from ipdb import _lark, _ops_items
+    _ops_items.create_item(
+        source="disk_ledger", probe_class="disk_usage",
+        error_signature="data_gt_80pct", action="review_disk_ledger",
+        args={"ratio": 0.85, "headroom_bytes": 100},
+        evidence={"observed_at": "2027-01-01T00:00:00Z"},
+        impact="i", rollback="r", severity="medium",
+        cause_group="capacity", summary="s\n")
     msg = _ops_notify._render_event(KEYDISK, "event", None)
     assert msg["title"] == "ipradar: 待裁 disk_ledger(数据目录对 60 GB 线)"
     assert "60 GB 线" in msg["body"]
     assert "停用" not in msg["body"] and "持续异常" not in msg["body"]
-    assert msg.get("card") is None
+    card = msg.get("card")
+    assert card is not None
+    assert not any(el.get("tag") == "action" for el in card["elements"])
+    assert "60 GB 线" in json.dumps(card, ensure_ascii=False)
 
 
 def test_render_event_copy_forks_on_card_leg(ops_env):
