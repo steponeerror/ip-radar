@@ -28,14 +28,13 @@ def _load_conftest():
 def test_budget_is_10s_per_registered_waiter_capped_at_60(k):
     """登记 k 条假等待动作(k = 1、3、7):每条都等到,且每条收到的
     份额至少 5 秒,总时限 = min(60, 10 × 当时登记的带等待动作条数;
-    环境里已有的登记一并计入)。假等待只记下收到的 budget 并回
-    budget >= 5.0,不睡(三审裁决 2027-01-02:5 秒睡眠不贡献杀伤力,
+    环境里已有的登记一并计入)。假等待只记 budget、恒回真,不睡(三审裁决 2027-01-02:5 秒睡眠不贡献杀伤力,
     白付 CI 约 65 秒;「每条封顶前至少拿到自己的 10 秒份额」改由
     min(收到值) >= 5.0 直接钉住)。变异:条数系数改 5 → 三腿全红
     (10 ≠ 20、20 ≠ 40、40 ≠ 60,n0 = 1);删掉封顶 → k=7 腿
     80 ≠ 60 红(封顶由本参数化打死,永不停那条 n = 2 碰不到封顶);
-    返回正确的 wait_s 却给 stop_all_and_wait 传常数 10 → 每条份额
-    10/8 < 5 假等待回假 → unfinished 非空,本条红。"""
+    返回正确的 wait_s 却给 stop_all_and_wait 传常数 10 → 变异 B 红
+    在 `min(budgets) >= 5.0`(k=7 腿 10/8 = 1.25)。"""
     conftest = _load_conftest()
     from ipdb import _background
     # 环境里可能已有别的带等待动作的登记(如 import 过 startup 的单例);
@@ -61,8 +60,9 @@ def test_budget_is_10s_per_registered_waiter_capped_at_60(k):
 def test_never_stopping_waiter_is_reported_within_bounded_time():
     """兜底仍在:一条永不停的等待动作 → 进「没等完」名单,总耗时有界
     (环境里已有 1 条登记,n0 = 1 → 预算 20 秒,留 1 秒余量)。变异:
-    teardown 把名单吞掉(恒回空名单)→ 本条红(其余 3 条参数化腿
-    照常过,夹具收尾各出一条 error,合 4 failed + 4 error)。"""
+    teardown 把名单吞掉(恒回空名单)→ 本条红,吞名单是 1 failed +
+    3 passed;`wait_count` 恒回 0 时另有夹具 error,合 4 failed +
+    4 error。"""
     conftest = _load_conftest()
     from ipdb import _background
     _background.register("永不停的", stop=None,
