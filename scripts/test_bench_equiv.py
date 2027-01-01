@@ -407,12 +407,14 @@ def test_segtable_readings_none_on_failure(monkeypatch):
 
 def test_compare_warns_on_disabled_segtable_arm(tmp_path):
     """OCR-2336-1 二跑:开关关(enabled=False)的臂不许被当成「验过
-    且零降级」——compare 警告一句、不退。"""
+    且零降级」——compare 警告一句、不退。夹具带 epochs 且断言钉住
+    「enabled=False」字样(评审 P2-A:不带 epochs 时删掉 enabled 分支
+    会落进 epochs 分支,仅验「跳过门未被验到」照样绿,钉不住)。"""
     a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
-    seg = {"start": {"enabled": False, "degrade_count": {},
-                     "fullskip_streak_max": {}},
-           "end": {"enabled": False, "degrade_count": {},
-                   "fullskip_streak_max": {}}}
+    seg = {"start": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                     "degrade_count": {}, "fullskip_streak_max": {}},
+           "end": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                   "degrade_count": {}, "fullskip_streak_max": {}}}
     for p in (a, b):
         recs = bench_equiv._sorted_records([_rec("1.1.1.1", 1)])
         lines = [bench_equiv._canonical(r) for r in recs]
@@ -424,7 +426,7 @@ def test_compare_warns_on_disabled_segtable_arm(tmp_path):
         p.write_text("\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
     rc, out = _run_compare(a, b)
     assert rc == 0
-    assert "跳过门未被验到" in out
+    assert "enabled=False" in out
 
 
 def test_compare_warns_on_missing_table_epochs(tmp_path):
