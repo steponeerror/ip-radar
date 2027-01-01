@@ -50,7 +50,8 @@ def _write_sidecar(path: Path, digests: list[int]) -> None:
 def _build_table(root: Path, names: list[str], epochs: list[int],
                  keys_by_source: dict[str, list[str]],
                  *, epochs_override: list[int] | None = None,
-                 rev: int | None = None) -> Path:
+                 rev: int | None = None,
+                 covered: bool | None = None) -> Path:
     """合成边车 → merge_sidecars 小表 + 手写 meta(names / epochs / 计数 /
     版本戳),落到 ``root/keytable.keys.<epoch>`` 并写 .ptr;回表根。"""
     sc = root / "sc"
@@ -67,6 +68,8 @@ def _build_table(root: Path, names: list[str], epochs: list[int],
             "format": kt.KEYS_FORMAT,
             "KEYS_FORMAT_REV": (rev if rev is not None
                                 else _strkeys.KEYS_FORMAT_REV)}
+    if covered is not None:
+        meta["retention"] = {"covered": bool(covered)}
     if epochs_override is not None:
         meta["epochs"] = list(epochs_override)
     (tbl / "meta.json").write_text(json.dumps(meta) + "\n")
@@ -285,3 +288,186 @@ def test_sources_equivalent_to_sidecars(tmp_path):
             assert t.sources(_digest_of(f"s{i}.test")), f"s{i}.test 漏报"
     finally:
         t.close()
+
+
+# ── retention_skip + Registry 留档挂点(scale-1000 H3,#2221)─────────
+# 判法:开关开 + covered=true + 布隆说没有 → 本查不调 lookup_all;
+# 布隆说有 / covered=false / 开关关 → 今天路径原样(裁决 Q1「命中照旧
+# 走原键库」)。夹具照 tests/core/test_hashretention_query.py:
+# RetentionStore 直播一轮 + CsvSource 子类假源 + Registry 实例。
+
+from datetime import datetime, timezone
+
+from ipdb import _hashretention, _registry
+from ipdb._hashretention import RetentionStore
+from ipdb._sources._base import CsvSource
+
+_HKEY = "md5:d41d8cd98f00b204e9800998ecf8427e"      # 表里有的哈希
+_HKEY_MISS = "md5:0123456789abcdef0123456789abcdef"  # 表里没有(布隆说没)
+_RET_EV = {"classification_type": "c2-server", "verdict": "malicious",
+           "malware_name": "fam", "confidence": 100,
+           "first_seen": "2026-10-01 17:39:09",
+           "last_seen": "2026-11-01T00:00:00Z"}
+_ROUND_AT = datetime(2026, 12, 11, 4, 10, 0, tzinfo=timezone.utc)
+
+
+class _HashKeySrc(CsvSource):
+    """带键库证据面的假哈希源:query_key 恒空 → 留档行只能从留档库出。"""
+
+    name = "keysrc"
+    filename = "keysrc.csv"
+    fields = ("marker",)
+    stale_days = 1
+    reliability = 0.8
+    has_keys = True
+    key_types = ("domain", "url", "hash")   # #1371 守卫:声明键型
+
+    def parse_row(self, row):
+        return {"_ip": row[0]}
+
+    def query_key(self, key: str) -> list[dict]:
+        return []
+
+
+def _seed_retention(root, key: str) -> None:
+    store = RetentionStore(root)
+    store.apply_round("keysrc", _ROUND_AT, [{"k": key, "e": dict(_RET_EV)}],
+                      epoch=1)
+
+
+def _count_lookup_all(monkeypatch) -> dict:
+    """包一层计数:_hashretention.lookup_all 原函数照调。"""
+    calls = {"n": 0}
+    orig = _hashretention.lookup_all
+
+    def _counting(root, key):
+        calls["n"] += 1
+        return orig(root, key)
+
+    monkeypatch.setattr(_hashretention, "lookup_all", _counting)
+    return calls
+
+
+def _retained_detail(res: dict):
+    for cls in res.get("classifications", {}).values():
+        for d in cls.get("details", []):
+            if d.get("extra", {}).get("retention", {}).get("retained"):
+                return d
+    return None
+
+
+def _lookup(reg, key):
+    return reg.lookup_key_with_input(key)[0]
+
+
+def test_retention_skip_disabled_today_path(tmp_path, monkeypatch):
+    """开关关(缺省):布隆没得用 → 留档独有哈希照旧 lookup_all 一次,
+    结果含 retention 块。表在场也不翻判法(开关优先)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(kt.ENV_VAR, raising=False)
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": [_HKEY]}, covered=True)
+    _seed_retention(tmp_path / "hash-retention", _HKEY_MISS)
+    calls = _count_lookup_all(monkeypatch)
+    res = _lookup(_registry.Registry(sources=[_HashKeySrc(tmp_path)]),
+                  _HKEY_MISS)
+    assert calls["n"] == 1
+    assert _retained_detail(res) is not None
+
+
+def test_retention_skip_bloom_miss_skips_lookup_all(tmp_path, monkeypatch):
+    """开关开 + covered=true + 布隆说没有 + 留档库也没有 → lookup_all
+    0 次;同键在开关关时的结果逐字节相同(两条路都是空手而归)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": [_HKEY]}, covered=True)
+    _seed_retention(tmp_path / "hash-retention", _HKEY)
+    src = _HashKeySrc(tmp_path)
+    calls = _count_lookup_all(monkeypatch)
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    res_on = _lookup(_registry.Registry(sources=[src]), _HKEY_MISS)
+    assert calls["n"] == 0
+    monkeypatch.delenv(kt.ENV_VAR, raising=False)
+    res_off = _lookup(_registry.Registry(sources=[src]), _HKEY_MISS)
+    assert calls["n"] == 1
+    assert res_on == res_off
+
+
+def test_retention_skip_bloom_hit_keeps_lookup_all(tmp_path, monkeypatch):
+    """开关开 + covered=true + 布隆说有 → 今天路径:lookup_all 1 次,
+    extra.retention 五字段在(裁决 Q1:命中照旧走原键库 / 留档)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": [_HKEY]}, covered=True)
+    _seed_retention(tmp_path / "hash-retention", _HKEY)
+    calls = _count_lookup_all(monkeypatch)
+    res = _lookup(_registry.Registry(sources=[_HashKeySrc(tmp_path)]), _HKEY)
+    assert calls["n"] == 1
+    d = _retained_detail(res)
+    assert d is not None
+    ret = d["extra"]["retention"]
+    assert set(ret) >= {"retained", "first_seen", "last_listed",
+                        "rounds_listed", "over_5y"}
+
+
+def test_retention_skip_covered_false_today_path(tmp_path, monkeypatch):
+    """开关开 + covered=false(不带留档建的表)→ 布隆说没有也照旧
+    lookup_all 1 次(covered 只读法不许替调用方拍脑袋)。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": [_HKEY]})          # 不写 retention 键
+    _seed_retention(tmp_path / "hash-retention", _HKEY_MISS)
+    calls = _count_lookup_all(monkeypatch)
+    _lookup(_registry.Registry(sources=[_HashKeySrc(tmp_path)]), _HKEY_MISS)
+    assert calls["n"] == 1
+
+
+def test_retention_skip_non_hash_untouched(tmp_path, monkeypatch):
+    """非哈希键:开关开也不碰 retention_skip → lookup_all 0 次,结果与
+    开关关相同。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": ["alpha.test"]}, covered=True)
+    src = _HashKeySrc(tmp_path)
+    calls = _count_lookup_all(monkeypatch)
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    res_on = _lookup(_registry.Registry(sources=[src]), "alpha.test")
+    assert calls["n"] == 0
+    monkeypatch.delenv(kt.ENV_VAR, raising=False)
+    res_off = _lookup(_registry.Registry(sources=[src]), "alpha.test")
+    assert calls["n"] == 0
+    assert res_on == res_off
+    assert _retained_detail(res_on) is None
+
+
+def test_retention_skip_bloom_false_positive_today_path(tmp_path,
+                                                        monkeypatch):
+    """布隆误报(假表:缓存视图的布隆被强喂一个不在表里的摘要)→
+    走今天代码,lookup_all 1 次,留档行照常出。"""
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    _build_table(tmp_path, ["keysrc.csv"], [7],
+                 {"keysrc.csv": [_HKEY]}, covered=True)
+    _seed_retention(tmp_path / "hash-retention", _HKEY_MISS)
+    view = kt.get_view()
+    assert view is not None
+    # kbloom 的 bits 是 mmap 只读视图,不能原地加位——换一个可写布隆,
+    # 只喂假阳性摘要,模拟「布隆说有、表里没有」。
+    from ipdb import _bloom
+    fp = _bloom.Bloom.sized(2)
+    fp.add(view.digest(_HKEY))
+    fp.add(view.digest(_HKEY_MISS))
+    view.kbloom = fp
+    calls = _count_lookup_all(monkeypatch)
+    res = _lookup(_registry.Registry(sources=[_HashKeySrc(tmp_path)]),
+                  _HKEY_MISS)
+    assert calls["n"] == 1
+    assert _retained_detail(res) is not None

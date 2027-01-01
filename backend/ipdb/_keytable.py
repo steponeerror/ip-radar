@@ -1131,6 +1131,27 @@ def skip_sources(key_info) -> frozenset[str] | None:
         return None
 
 
+def retention_skip(key_info) -> bool:
+    """哈希键的留档跳过判法(scale-1000 H3,#2221):开关开、表带留档
+    摘要(``retention_covered``)且布隆说该键的摘要不在表里 → 留档库也
+    必没有(留档摘要与现役键库是同一批摘要建的表,设计稿
+    hashret-keytable D3;裁决 2026-12-31-1502 第 2 条「先证明新路径 =
+    旧路径」、2027-01-01-0150 Q1「命中照旧走原键库」),查询可整段跳过
+    ``_hashretention.lookup_all``。布隆只多报:说「有」→ False,今天
+    路径原样(裁决 Q1)。开关关 / 无表 / 表没带留档 / key_info 为 None /
+    表读坏(降级记账与 skip_sources 同款)→ False,今天路径。"""
+    if not keytable_enabled() or key_info is None:
+        return False
+    try:
+        view = get_view()
+        if view is None or not view.retention_covered:
+            return False
+        return view.digest(key_info.value) not in view.kbloom
+    except Exception as err:
+        _note_degrade(err)
+        return False
+
+
 # --- 调度半边(终态钩子 → 去抖计时 → 等内存阀门 → 子进程建表 → 换视图)
 # ---
 # 链路纪律与 _segtable 模块注释「终态触发重建」整段同款(评审 F1–F8 定下
