@@ -1159,10 +1159,6 @@ def _probe_fadvise(monkeypatch):
     return calls
 
 
-def _dontneed_paths(calls):
-    return [p for flag, p in calls if flag == 4]  # POSIX_FADV_DONTNEED == 4
-
-
 def test_family_envs_released_after_full_iteration(scan_env):
     """全量迭代结束后,这一族全部 env 已关、_fam 清空;epochs 只读不动。"""
     with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
@@ -1208,7 +1204,6 @@ def test_release_happens_after_family_cidr_phase(scan_env, monkeypatch):
         # 夹具里 v4 有网段单元(放早一个相位会因 env 已关而把它们整个
         # 弄丢,本断言就是那发变异的钉子)
         assert any(u.is_cidr and not u.is_v6 for u in units)
-        first_v6 = next(i for i, u in enumerate(units) if u.is_v6)
         last_v4 = max(i for i, u in enumerate(units) if not u.is_v6)
         # 把 fadvise 事件换算到单元计数轴:它前面已吐出的单元数
         unit_i = -1
