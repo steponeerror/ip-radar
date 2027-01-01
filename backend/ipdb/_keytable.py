@@ -1158,6 +1158,81 @@ def retention_skip(key_info) -> bool:
     except Exception as err:
         _note_degrade(err)
         return False
+# ---------------------------------------------------------------------------
+# 只读读数(T24):开关、ptr 纪元、meta 计数、降级计数与过期源数;供运营
+# 轮与 CLI `status` 子命令读,不进 /api/db-status。不新建任何状态,目录缺 /
+# ptr 缺 / meta 坏 → 对应键 None,不记 warning(同 _segtable.ptrs 精神)。
+# ---------------------------------------------------------------------------
+
+def status(root: Path | None = None) -> dict:
+    """键表只读读数:``{"enabled", "epoch", "n_keys", "n_extra",
+    "build_seconds", "content_digest", "retention_covered", "degraded",
+    "degrade_count", "stale_sources", "format_rev"}``;表缺 / meta 坏时
+    对应键为 None。根经 _resolve_root 解析(P2-2,review-T24-r1),与
+    load / get_view 同口径,不绕开 IP_RADAR_KEYTABLE_DIR。"""
+    from ipdb._sources import _lmdb
+
+    with _stale_lock:
+        stale_n = len(_stale)
+    with _degrade_lock:   # P3-2:与 _note_degrade 的先计数后置位配对,防撕裂读
+        degraded, degrade_count = _degraded, _degrade_count
+    out = {"enabled": keytable_enabled(), "epoch": None, "n_keys": None,
+           "n_extra": None, "build_seconds": None, "content_digest": None,
+           "retention_covered": None, "degraded": bool(degraded),
+           "degrade_count": degrade_count, "stale_sources": stale_n,
+           "format_rev": None}
+    base = table_base(_resolve_root(root))
+    epoch = _lmdb.read_ptr(base)
+    if epoch is None:
+        return out
+    out["epoch"] = epoch
+    try:
+        meta = json.loads(
+            (_lmdb.env_dir(base, epoch) / "meta.json").read_text("utf-8"))
+    except (OSError, ValueError):   # 目录缺 / JSON 坏:宁缺不炸
+        return out
+    if not isinstance(meta, dict):  # P3-1:合法 JSON 但非对象(如 "[]")同样宁缺
+        return out
+    out["n_keys"] = meta.get("n_keys")
+    out["n_extra"] = meta.get("n_extra")
+    out["build_seconds"] = meta.get("build_seconds")
+    out["content_digest"] = meta.get("content_digest")
+    out["retention_covered"] = bool((meta.get("retention") or {}).get("covered"))
+    out["format_rev"] = meta.get("KEYS_FORMAT_REV")
+    return out
+
+
+def _status_word(v) -> str:
+    """读数行里的一个值:None → ``none``,bool → true/false,其余原样。"""
+    if v is None:
+        return "none"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return str(v)
+
+
+def status_line(root: Path | None = None, *, seg_root: Path | None = None) -> str:
+    """一行读数:键表段 + 段表段(`_segtable.status` 只读拼进同一行)。
+    root 与 :func:`status` 同口径(经 _resolve_root);seg_root 只给段表段
+    (P2-1,review-T24-r1:段表永远住在数据目录,没有自己的 DIR 变量,
+    缺省走数据目录,不再把键表根转手给段表)。"""
+    s = status(root)
+    line = (f"keytable: status enabled={_status_word(s['enabled'])}"
+            f" epoch={_status_word(s['epoch'])}"
+            f" n_keys={_status_word(s['n_keys'])}"
+            f" n_extra={_status_word(s['n_extra'])}"
+            f" covered={_status_word(s['retention_covered'])}"
+            f" degraded={_status_word(s['degraded'])}"
+            f" degrade_count={_status_word(s['degrade_count'])}"
+            f" stale={_status_word(s['stale_sources'])}")
+    seg = _segtable.status(seg_root)
+    epochs = seg["epochs"]
+    line += (f" segtable: enabled={_status_word(seg['enabled'])}"
+             f" v4={_status_word(epochs.get('v4'))}"
+             f" v6={_status_word(epochs.get('v6'))}"
+             f" degraded={','.join(seg['degraded']) or 'none'}"
+             f" stale={_status_word(seg['stale'])}")
+    return line
 
 
 # --- 调度半边(终态钩子 → 去抖计时 → 等内存阀门 → 子进程建表 → 换视图)
@@ -1506,7 +1581,13 @@ def main(argv: list[str] | None = None, *, _set_io_priority=None,
     ps.add_argument("--out", required=True,
                     help="输出根(keytable.keys.* 纪元与 keytable-sidecars/ "
                          "都放这下面)")
+    ps = sub.add_parser("status", help="一行只读读数(键表 + 段表;无表也能出)")
+    ps.add_argument("--out", default=None,
+                    help="表根目录(缺省走 IP_RADAR_KEYTABLE_DIR > 数据目录)")
     args = p.parse_args(argv)
+    if args.cmd == "status":
+        print(status_line(args.out))  # 根解析在 status() 内(P2-1/P2-2),外层不再 _resolve_root
+        return 0
     logging.basicConfig(level=logging.INFO)  # 尾行进管道,父进程取尾用
     if _set_io_priority is None or _set_cpu_priority is None:
         from ipdb._rebuild_child import (
