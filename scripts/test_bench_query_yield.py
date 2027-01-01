@@ -226,6 +226,7 @@ def test_summary_table_columns():
 
 def test_probe_rounds_extra_once_per_round_outside_timing():
     reg = _CountingRegistry()
+    ips = ["1.2.3.4", "5.6.7.8"]
     n_done = {"n": 0}
 
     def _done():
@@ -235,14 +236,18 @@ def test_probe_rounds_extra_once_per_round_outside_timing():
     seen = []
 
     def _extra():
-        seen.append(1)
-        return {"x": len(seen)}
+        # extra 在每轮计时段之外调用:此刻本轮样本已全部收集完,reg.calls
+        # 恰是「已收集的查询样本数」(评审 r1 P2-5:原断言数的是 extra
+        # 自己被调几次,extra 挪到计时前照样绿 —— 名不副实,改成数真样本)
+        seen.append(reg.calls)
+        return {"x": seen[-1]}
 
-    rounds, truncated = qy._probe_rounds(reg, ["a"], activity_done=_done,
+    rounds, truncated = qy._probe_rounds(reg, ips, activity_done=_done,
                                          max_min=1.0, round_gap_s=0.0,
                                          mem=lambda: 1.0, extra=_extra)
     assert truncated is False
     assert len(rounds) == 2
-    assert len(seen) == 2  # 每轮恰调一次
-    assert [r["x"] for r in rounds] == [1, 2]  # extra 的返回并进了 entry
+    # 第 i 次调用时已收集 i 轮 × 每 ip 一样本 = [len(ips), 2*len(ips)]
+    assert seen == [len(ips), 2 * len(ips)]
+    assert [r["x"] for r in rounds] == [len(ips), 2 * len(ips)]  # 返回值并进 entry
     assert "p50_ms" in rounds[0]  # 原有计时键不丢

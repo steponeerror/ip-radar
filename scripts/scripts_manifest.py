@@ -49,7 +49,7 @@ MANIFEST = {
     "test_bench_members_cap.py": {"cat": "test", "use": "bench_members_cap 的行为钉子测试(#2221 T43:采样避开尾段 / 预核补抽 / 探针三格与哨兵 / 无帽拒跑 / 清页核对不过跳臂 / 超预算缩窗 / 窗口截断非失败 / 汇总表与 verdict 四布尔)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_bench_query_speed.py": {"cat": "test", "use": "bench_query_speed 的行为钉子测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_bench_query_speed_ext.py": {"cat": "test", "use": "bench_query_speed 扩展(#2196:冷态有效性断言/IO 与缺页计数/噪声下限)的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
-    "test_bench_query_yield.py": {"cat": "test", "use": "bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_bench_query_yield.py": {"cat": "test", "use": "bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列 / extra 每轮回调)", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_bench_serializer.py": {"cat": "test", "use": "序列化基准的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_browser_shim.py": {"cat": "test", "use": "_browser.py 垫层的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_caddyfile_headers.py": {"cat": "test", "use": "Caddyfile 头配置的测试", "callers": ["ci:repo_gates pytest ../scripts", "deploy"], "tests": []},

@@ -13,6 +13,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 
 _SCRIPTS = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location(
@@ -176,7 +178,7 @@ def test_run_all_skips_arm_when_not_evicted(tmp_path, monkeypatch):
 
     rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
                          runner=_runner)
-    assert rc == 0
+    assert rc == 1  # 评审 r1 P2-3:全跳不许退 0,调度方要能看出没跑完
     doc = json.loads((out / "run-all.json").read_text())
     assert calls["n"] == 0  # 一臂都没起
     assert doc["arms"] == []
@@ -216,6 +218,81 @@ def test_run_all_shrinks_window_over_budget(tmp_path, monkeypatch):
     assert ("all-f3-c1500", "window_s->120") in shrunk
     assert ("all-f2-c1500", "window_s->120") in shrunk
     assert doc["stop_reason"] is None  # 缩不是停,硬线才是停
+
+
+# ── 6b. _shrink_specs 目标值幂等:二次调用不再减半(评审 r1 P2-1)─────
+
+
+def test_shrink_specs_idempotent_targets():
+    specs = [
+        {"arm": "rebuild", "fmt": 3, "cap_mb": bcm.CAP_MAIN, "n": 100_000,
+         "window_s": 180.0},
+        {"arm": "all", "fmt": 3, "cap_mb": bcm.CAP_MAIN, "n": 100_000,
+         "window_s": 180.0},
+        {"arm": "all", "fmt": 2, "cap_mb": bcm.CAP_MAIN, "n": 8_000},
+    ]
+    shrunk: list[dict] = []
+    once = bcm._shrink_specs(specs, shrunk)
+    assert [s["n"] for s in once] == [50_000, 50_000, 1_000]  # 一步到位
+    assert all(s["window_s"] == 120.0 for s in once[:2])
+    assert len(shrunk) == 5  # 2 窗口 + 3 n,一次收缩记满
+    twice = bcm._shrink_specs(once, shrunk)
+    assert [s["n"] for s in twice] == [50_000, 50_000, 1_000]
+    assert len(shrunk) == 5  # 二次调用零新增(原实现每过一臂连着减半再记 3 条)
+
+
+# ── 6c. run-all:探针被杀(无臂 JSON)行记 oom_kill null + 取证途径 ──
+
+
+def test_run_all_oom_row_notes_scope_gone(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(bcm, "verify_sample",
+                        lambda *a, **k: ([1, 2, 3], 0))
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.0,
+                                         "fadvise_files": 6})
+
+    def _runner(argv):
+        return 137, 1.0  # OOM 杀典型退码;scope 退了,臂 JSON 没写出来
+
+    bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                    runner=_runner)
+    doc = json.loads((out / "run-all.json").read_text())
+    row = doc["arms"][0]
+    assert row["json_written"] is False
+    assert row["oom_kill"] is None  # scope 已退,cgroup 读不到,写明 null
+    assert "scope 已退" in row["note"]
+    assert "journalctl" in row["note"]
+
+
+# ── 6d. 守卫:pgrep 之外的错不许静默放行(评审 r1 P2-6)────────────
+
+
+def test_data_dir_guard_does_not_swallow_unexpected_errors(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    real_run = bcm.subprocess.run
+
+    def _boom(*a, **k):
+        if a and a[0] and a[0][0] == "pgrep":
+            raise ValueError("pgrep 之外的错不许吞(祖先链算错要响)")
+        return real_run(*a, **k)
+
+    monkeypatch.setattr(bcm.subprocess, "run", _boom)
+    # 臂机器缝全关掉(runner / evict):别让后面环节的偶发异常(如 mmap)
+    # 顶替守卫的 ValueError,变异才红得干净(r1 自查,2027-01-02)
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.3,
+                                         "fadvise_files": 6})
+    with pytest.raises(ValueError, match="pgrep 之外的错不许吞"):
+        bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                        runner=lambda argv: (0, 1.0))
 
 
 # ── 7. run:重建臂窗口截断记「窗口」,不是失败 ───────────────────────
@@ -280,6 +357,17 @@ def test_rebuild_window_is_not_failure(tmp_path, monkeypatch):
     assert doc["empty_members"] == 0
 
 
+# ── 7b. 活动格打实际活动耗时,不是名义窗口(评审 r1 P2-2)────────────
+
+
+def test_cap_activity_cell_reports_activity_wall_s():
+    doc = {"truncated_by_window": True, "window_s": 180.0,
+           "activity_wall_s": 177.4}
+    cell = bcm._cap_activity_cell(doc)
+    assert "177" in cell
+    assert "180" not in cell
+
+
 # ── 8. summarize:三张表 + verdict 四布尔(带读数)──────────────────
 
 
@@ -329,3 +417,62 @@ def test_summarize_tables_and_verdict(tmp_path):
     assert idle["p95_le_150us"] is False  # (b) 线备查
     assert idle["pass_a"] is True
     assert v["a_line_all_pass"] is True
+    assert v["missing_arms"] == []
+
+
+# ── 8b. verdict 缺保温臂:a_line_all_pass 记 null + missing_arms ─────
+
+
+def test_summarize_verdict_missing_warm_arm(tmp_path):
+    """评审 r1 P1:两臂(空载 + 保温)都在才判 all;只剩空载臂(保温臂被
+    跳 / 探针被 OOM 杀 / 哨兵两响停)不许报 a_line_all_pass: true。"""
+    (tmp_path / "idle-f3-c1500.json").write_text(
+        json.dumps(_arm_doc("idle", 3, 1500)))
+    assert bcm.cmd_summarize(tmp_path) == 0
+    v = json.loads((tmp_path / "verdict.json").read_text())
+    assert v["a_line_all_pass"] is None
+    assert v["missing_arms"] == ["warm"]
+    # 臂级布尔照算,只是合判不许报
+    assert v["arms"]["idle-f3-c1500"]["pass_a"] is True
+
+
+# ── 9. run:resident_ratio_before 是开表前的独立读数,不抄冷轮后 ────
+
+
+def test_resident_before_measured_before_opening_table(tmp_path, monkeypatch):
+    """评审 r1 P1:开跑前常驻比必须由 run 进程在开表前真量一次(此刻还没
+    碰夹具页缓存);冷轮后的读数只在 extra 里另测,两键来自不同读数。
+    冒烟件两键同为 0.9958 就是抄数病的读数。"""
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    out.mkdir()
+    fixture.mkdir()
+    for name in bcm.MEMBER_FACE_FILES[3] + bcm.AXIS_FILES:
+        (fixture / name).write_bytes(b"")
+    a = array.array("I", [0x01020304, 0x05060708])
+    with open(out / bcm.SAMPLE_FILE, "wb") as f:
+        a.tofile(f)
+    monkeypatch.setattr(bcm, "cgroup_dir", lambda: tmp_path)
+    monkeypatch.setattr(bcm, "read_cgroup",
+                        lambda cg: {"memory_max": "1572864000",
+                                    "memory_max_bytes": 1572864000,
+                                    "memory_current_bytes": 0,
+                                    "memory_peak_bytes": 0,
+                                    "memory_swap_max": "0",
+                                    "memory_stat": {}, "memory_events": {}})
+    calls = {"n": 0}
+
+    def _fake_stats(files):
+        calls["n"] += 1
+        return {"resident_ratio": 0.0 if calls["n"] == 1 else 0.9}
+
+    monkeypatch.setattr(bcm.bqs, "_resident_stats", _fake_stats)
+    rc = bcm.cmd_run("idle", fixture, data, out, fmt=3, cap_mb=1500,
+                     n=2, idle_rounds=1, registry=object(),
+                     tb=_OnePageTable(), activity=_NeverDoneActivity())
+    assert rc == 0
+    doc = json.loads((out / "idle-f3-c1500.json").read_text())
+    assert calls["n"] >= 3  # 开表前 + 冷轮后(extra)+ 结束,至少三次独立读数
+    assert doc["resident_ratio_before"] == 0.0  # 开表前那次
+    assert doc["resident_ratio_after_cold"] == 0.9  # 冷轮后那次,不是抄 before

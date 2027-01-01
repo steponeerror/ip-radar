@@ -108,7 +108,7 @@
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
 - `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
-- `bench_members_cap.py` — 千源成员面内存帽量测(#2221 T43,只量不改;五臂 × 两格式 × 1.5 GB / 8 GB cgroup 帽,每臂一个新 systemd-run scope,清页核对 + 逐轮缺页 / 页数 / cgroup 读数,verdict 判 Q1(a) 三线)
+- `bench_members_cap.py` — 千源成员面内存帽量测(#2221 T43,只量不改;五臂 × 两格式 × 1.5 GB / 8 GB cgroup 帽,每臂一个新 systemd-run scope,开跑前 sync -f + posix_fadvise + mincore 核对常驻为 0,逐轮 µs 分位 / 缺页 / 页数 / cgroup 读数,run-all 预算缩窗、summarize 出 summary.md 与 verdict.json 判 Q1(a) 三线)
 - `bench_family_baseline.py` — 五族基线量具(#2220,只量不改;sample 三格样本 / run 三档计时 / report 对照验收线)
 - `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键;#2278 起哈希三层两臂比对 hashret-samples/hashret-equiv/hashret-mutate/hashret-desource;#2282 起 hashret-equiv 改子进程双 dump,新增 hashret-arm 子进程入口,臂只看环境变量;正式比对显式传 --dumps-dir dev/2282-<用途>/(dump 缺省落临时目录))
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)

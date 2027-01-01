@@ -33,7 +33,8 @@ cProfile 够用),psutil 不用(/proc 自给)。
   # 汇总(任意处):结果目录 → summary.md + verdict.json
   $PY ../scripts/bench_members_cap.py summarize --out <同上>
 退出码:run = 0 正常 / 2 不在帽下(或 empty_members 哨兵响);run-all =
-0 全部臂落盘 / 2 预检不过(preflight、夹具、采样);summarize = 0。
+0 全部臂落盘且无跳臂 / 1 有臂被跳(清页核对不过)或中途停(哨兵两响 /
+超硬线)/ 2 预检不过(preflight、夹具、采样);summarize = 0。
 量具不替读数找理由,读数报告由 summarize 之后的分析写。
 """
 from __future__ import annotations
@@ -75,6 +76,11 @@ IDLE_ROUNDS = 6  # 冷 + 5 热轮(空载臂判据数到 idle_rounds 即停)
 BUDGET_S = 1620.0  # 预算线:任一臂开跑前累计已超 → 按固定顺序缩
 HARD_S = 1800.0  # 硬线:超 → 跳过余下的臂
 SEED = 2221
+# 超预算线的收缩目标(任务书 §3.6「一步」口径;目标值幂等,评审 r1 P2-1:
+# 每过一臂重调一次不许连着减半)
+SHRINK_WINDOW_S = 120.0  # 窗口臂的目标窗口
+SHRINK_N_FMT3 = 50_000   # 格式 3 样本的目标(100,000 → 50,000,只一步)
+SHRINK_N_FMT2 = 1_000    # 格式 2 样本的目标(下限 1,000)
 
 SAMPLE_FILE = "sample.u32"
 
@@ -356,7 +362,9 @@ def _cap_activity_cell(doc: dict) -> str:
     """汇总表「活动结果」格:窗口截断标「窗口」(T43 是设计,T33 的
     截断 = 失败,任务书 §3.6);其余沿用 T33 的口径。"""
     if doc.get("truncated_by_window"):
-        w = doc.get("window_s")
+        # 打实际活动耗时(activity_wall_s),不是名义窗口(评审 r1 P2-2:
+        # 装注册表那几秒不算活动,名义 180 秒实际活动窗短几秒)
+        w = doc.get("activity_wall_s")
         return f"窗口 {w:.0f} 秒(活动未完)" if w else "窗口(活动未完)"
     # qy._activity_cell 读的是 T33 键名 truncated;本量具的臂 JSON 用
     # rounds_truncated(轮循环截断)与 truncated_by_window(窗口截断)两个键
@@ -389,8 +397,13 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
               "max),拒绝裸跑;用 run-all(它经 systemd-run 起 run)",
               file=sys.stderr)
         return 2
+    face_files = _fixture_files(fixture, fmt)
+    # 评审 r1 P1:resident_ratio_before 必须是 run 进程开表前的独立读数
+    # (此刻还没碰夹具页缓存),不许抄冷轮后的;冷轮后的读数只在 extra
+    # 里另测一次,两键来自不同读数 —— 这是 §0 判据「开跑前常驻比 0.0」
+    # 的唯一证据键,抄数 = 冷启动证据灭失
+    resident_before = bqs._resident_stats(face_files)
     os.environ["IP_RADAR_DISK_CACHE_TIER"] = "1"  # 保温臂要它,同 T33 口径
-    t0 = time.monotonic()
     injected_registry = registry is not None
     if registry is None:
         reg_t0 = time.monotonic()
@@ -398,12 +411,12 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
         registry_load_s = round(time.monotonic() - reg_t0, 3)
     else:
         registry_load_s = 0.0
-    rss_after_registry_mb = _vm_hwm_mb()
+    # VmHWM(进程峰值 RSS,非当下 RSS;键名照实,评审 r1 顺手项)
+    vm_hwm_after_registry_mb = _vm_hwm_mb()
     table = tb if tb is not None else _open_table(fixture, fmt)
     addrs = _load_sample(Path(out) / SAMPLE_FILE, n)
     ip_to_int = {str(ipaddress.IPv4Address(a)): a for a in addrs}
     probe = TableProbe(table, ip_to_int)
-    face_files = _fixture_files(fixture, fmt)
     fixture_bytes = {p.name: p.stat().st_size
                      for p in face_files if p.is_file()}
     started = time.strftime("%Y-%m-%dT%H:%M:%S")
@@ -428,7 +441,7 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
         if arm in WINDOW_ARMS and window_s is not None:
             if activity.done():
                 return True
-            if time.monotonic() - t0 >= window_s:
+            if time.monotonic() - act_t0 >= window_s:
                 window_hit["v"] = not activity.done()
                 return True
             return False
@@ -436,6 +449,8 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
 
     # 窗口臂至少探 1 轮(窗口极小也不许 0 轮);保温臂补探到 3 轮,同 T33。
     min_rounds = 3 if arm == "warm" else (1 if arm in WINDOW_ARMS else 0)
+    # 活动窗口从 activity.start() 起算(评审 r1 P2-2:装注册表、开表、
+    # 读样本那几秒不算活动,名义窗口不许被它们吃掉)
     act_t0 = time.monotonic()
     activity.start()
     try:
@@ -455,9 +470,11 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
     if callable(getattr(registry, "enabled_sources", None)):
         epochs_after = be._epochs_fingerprint(registry)[0]
     cg_end = read_cgroup(cg)
-    resident_before = next((r["resident_after_cold"]
-                            for r in rounds
-                            if "resident_after_cold" in r), None)
+    # 冷轮后的读数(extra 第 1 轮测的),与开表前的 resident_before 是
+    # 两次独立读数,不许互抄(评审 r1 P1)
+    resident_cold = next((r["resident_after_cold"]
+                          for r in rounds
+                          if "resident_after_cold" in r), None)
     doc = {
         "schema": SCHEMA, "kind": "members-cap-arm",
         "arm": arm, "fmt": fmt, "cap_mb": cap_mb,
@@ -468,11 +485,12 @@ def cmd_run(arm, fixture, data, out, *, fmt: int, cap_mb: int, n: int,
         "cgroup": cg_end,
         "sample_n": n, "sample_file": SAMPLE_FILE,
         "registry_load_s": registry_load_s,
-        "rss_after_registry_mb": rss_after_registry_mb,
+        "vm_hwm_after_registry_mb": vm_hwm_after_registry_mb,
         "rss_peak_mb": _vm_hwm_mb(),
-        # 顶层放 before / after_cold:§0 判据直接看这两个键
+        # 顶层放 before / after_cold:§0 判据直接看这两个键;before = 开表
+        # 前读数,after_cold = 冷轮后读数(两次独立读数,评审 r1 P1)
         "resident_ratio_before": (resident_before or {}).get("resident_ratio"),
-        "resident_ratio_after_cold": (resident_before or {}).get("resident_ratio"),
+        "resident_ratio_after_cold": (resident_cold or {}).get("resident_ratio"),
         "resident_before": resident_before,
         "resident_end": resident_end,
         "resident_files": [p.name for p in face_files],
@@ -531,16 +549,15 @@ def _cap_preflight() -> bool:
     """开跑探针(任务书 §3.3 末条):拿 64 MB 的帽读 memory.max,读数必须等于
     设定值;systemd 用户级不可用就停,不改裸跑。"""
     unit = f"t43-capcheck-{int(time.time())}"
-    argv = _systemd_argv(
-        unit, 64, ["--arm", "idle", "--fixture", "/nonexistent",
-                   "--data", "/nonexistent", "--out", "/nonexistent",
-                   "--fmt", "3", "--cap-mb", "64", "--n", "1"])
-    argv = argv[:argv.index("--")] + ["--", sys.executable, "-c",
-        "import sys,json,os;"
-        "p=[l for l in open('/proc/self/cgroup') if l.startswith('0::')][0];"
-        "cg='/sys/fs/cgroup/'+p.split(':',2)[2].lstrip('/');"
-        "mx=open(cg+'/memory.max').read().strip();"
-        "sys.exit(0 if mx=='67108864' else 3)"]
+    # 只起一个内联探针读 memory.max,不拼 run 参数(评审 r1 顺手项:
+    # 原来先拼一套没人用的 run_args 再切掉)
+    argv = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
+            "-pMemoryMax=64M", "-pMemorySwapMax=0", "--", sys.executable, "-c",
+            "import sys,json,os;"
+            "p=[l for l in open('/proc/self/cgroup') if l.startswith('0::')][0];"
+            "cg='/sys/fs/cgroup/'+p.split(':',2)[2].lstrip('/');"
+            "mx=open(cg+'/memory.max').read().strip();"
+            "sys.exit(0 if mx=='67108864' else 3)"]
     try:
         return subprocess.run(argv, stdin=subprocess.DEVNULL,
                               capture_output=True).returncode == 0
@@ -573,21 +590,21 @@ def _plan(n_fmt3: int, n_fmt2: int, window_s: float) -> list[dict]:
 
 def _shrink_specs(specs: list[dict], shrunk: list[dict]) -> list[dict]:
     """超预算线的收缩(任务书 §3.6,顺序固定;8 GB 对照档不缩):窗口
-    180 → 120、格式 3 样本减半、格式 2 样本减半(下限 1000)。"""
+    180 → 120、格式 3 样本 → 50,000、格式 2 样本 → 1,000。目标值幂等
+    (评审 r1 P2-1:每过一臂拿剩余臂重调一次,不许连着减半)。"""
     out = []
     for s in specs:
         s = dict(s)
         if s["cap_mb"] == CAP_C8:
             out.append(s)
             continue
-        if s["arm"] in WINDOW_ARMS and s.get("window_s", 0) > 120:
-            s["window_s"] = 120.0
+        if s["arm"] in WINDOW_ARMS and s.get("window_s", 0) > SHRINK_WINDOW_S:
+            s["window_s"] = SHRINK_WINDOW_S
             shrunk.append({"spec": _spec_name(s), "what": "window_s->120"})
-        floor = 1000
-        half = max(floor, s["n"] // 2)
-        if half < s["n"]:
-            s["n"] = half
-            shrunk.append({"spec": _spec_name(s), "what": f"n->{half}"})
+        target = {3: SHRINK_N_FMT3, 2: SHRINK_N_FMT2}.get(s["fmt"])
+        if target is not None and s["n"] > target:
+            shrunk.append({"spec": _spec_name(s), "what": f"n->{target}"})
+            s["n"] = target
         out.append(s)
     return out
 
@@ -606,7 +623,9 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
                 preflight=True) -> int:
     """驱动:采样 + 预核 → 逐臂「清页 → 核对常驻为 0 → systemd-run 起
     run」→ 收尾 cleanup_stale → 写 run-all.json。预算线内按固定顺序缩,
-    硬线外跳过;缩与跳全部记档。runner / evict 是测试缝。"""
+    硬线外跳过;缩与跳全部记档。退码:0 全部臂落盘且无跳臂;1 有臂被跳
+    或中途停(run-all.json 照写,看 skipped / stop_reason);2 预检不过。
+    runner / evict 是测试缝。"""
     fixture, data, out = Path(fixture), Path(data), Path(out)
     if only:
         only_set = {s.strip() for s in only.split(",") if s.strip()}
@@ -634,51 +653,69 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
             return 2
     # 别的车道在用 base 数据目录就停:清页会让别人重新读盘(任务书 §3.4);
     # 自己这条车道不算——memlock 包装链靠 setsid 起独立进程组,进程组判不出,
-    # 改走进程树:候选进程的祖先链撞上自己或自己的祖先 = 同一条车道,排除
-    try:
-
-        def _ppid(pid: int) -> "int | None":
-            try:
-                with open(f"/proc/{pid}/stat", "rb") as f:
-                    stat = f.read()
-            except OSError:
-                return None
-            # stat 的 comm 可能带括号空格,取最后一个 ")" 之后:ppid 是第 2 字段
+    # 改走进程树:候选进程的祖先链撞上自己或自己的祖先 = 同一条车道,排除。
+    # 漏判面(已知局限,保守方向):pgrep -f 只匹配命令行里带数据目录路径
+    # 的进程,别的车道用 cwd / 环境变量指向该目录时看不见——放行只影响
+    # 那一条车道自己重新读盘,量测本身不拦(评审 r1 P2-6)
+    def _ppid(pid: int) -> "int | None":
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as f:
+                stat = f.read()
+        except OSError:
+            return None
+        try:
             after = stat[stat.rindex(b')') + 2:].split()
-            try:
-                return int(after[1])
-            except (IndexError, ValueError):
-                return None
+        except ValueError:
+            # stat 解析不出:按「别人的进程」保守处理,不许静默失效
+            # (评审 r1 P2-6:祖先链算错守卫就瞎 = 更危险)
+            return None
+        try:
+            return int(after[1])
+        except (IndexError, ValueError):
+            return None
 
-        mine = os.getpid()
-        my_ancestors = {mine}
-        cur = mine
+    mine = os.getpid()
+    my_ancestors = {mine}
+    cur = mine
+    for _ in range(64):
+        cur = _ppid(cur)
+        if cur is None or cur <= 1:
+            break
+        my_ancestors.add(cur)
+
+    def _same_lane(pid: int) -> bool:
+        cur = pid
         for _ in range(64):
+            if cur in my_ancestors:
+                return True
             cur = _ppid(cur)
             if cur is None or cur <= 1:
-                break
-            my_ancestors.add(cur)
+                return False
+        return False
 
-        def _same_lane(pid: int) -> bool:
-            cur = pid
-            for _ in range(64):
-                if cur in my_ancestors:
-                    return True
-                cur = _ppid(cur)
-                if cur is None or cur <= 1:
-                    return False
-            return False
-
+    try:
+        # try 只包 pgrep 这一次调用(评审 r1 P2-6):pgrep 本身不可用才
+        # 放行;祖先链计算不许吞异常
         pg = subprocess.run(["pgrep", "-f", str(data)], capture_output=True,
                             text=True)
+    except OSError:
+        pg = None  # pgrep 不可用:放行,清页只影响自己
+    if pg is not None:
         others = [int(x) for x in pg.stdout.split() if x.strip().isdigit()
                   and not _same_lane(int(x))]
         if others:
+            # 打出 pid + cmdline,人才知道拦的是谁
+            for pid in others[:5]:
+                try:
+                    cl = (Path(f"/proc/{pid}/cmdline").read_bytes()
+                          .replace(b"\x00", b" ").decode("utf-8", "replace"))
+                except OSError:
+                    cl = "?"
+                print(f"bench-members-cap:   pid {pid} cmdline: {cl}",
+                      file=sys.stderr)
             print(f"bench-members-cap: 数据目录 {data} 有别的进程在用 "
                   f"({others[:5]}),停,不清别人的页", file=sys.stderr)
             return 2
-    except (OSError, ValueError):
-        pass  # pgrep 不可用:放行,清页只影响自己
 
     # 采样 + 预核(帽外直开格式 3 表;之后关表,再清页)
     sample_path = out / SAMPLE_FILE
@@ -758,7 +795,7 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
         unit = f"t43-{name}-{seq['n']}"
         argv = _systemd_argv(unit, spec["cap_mb"], run_args)
         row = {"spec": name, "unit": unit, "n": spec["n"],
-               "window_s": spec.get("window_s"), "argv_unit": unit}
+               "window_s": spec.get("window_s")}
         t0 = time.monotonic()
         rc, wall = runner_fn(argv)
         row["rc"] = rc
@@ -774,6 +811,11 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
         row["json_written"] = doc is not None
         if doc is None:
             row["error"] = "run 退了但臂 JSON 没写出来(探针进程可能被 OOM 杀)"
+            # scope 一退 cgroup 就删了,oom_kill 读不到是真的(任务书 §3.6
+            # 要记 systemd-run 退码和 oom_kill):写明 null 与取证途径,
+            # 不留「可能」给读数人猜(评审 r1 P2-4)
+            row["oom_kill"] = None
+            row["note"] = "scope 已退,cgroup 读不到;看 journalctl --user -u <unit>"
             arm_rows.append(row)
             if rc != 0:
                 continue
@@ -840,7 +882,9 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
     print(f"bench-members-cap: run-all wall_s={run_doc['wall_s']} "
           f"skipped={len(skipped)} shrunk={len(shrunk)} "
           f"stop_reason={stop_reason}")
-    return 0
+    # 评审 r1 P2-3:全跳 / 中途停不许报 0(调度方看退码以为跑完);
+    # 退 1 = 有臂被跳或停,2 留给预检不过
+    return 1 if (skipped or stop_reason) else 0
 
 
 # ── summarize(任意处)─────────────────────────────────────────────
@@ -947,9 +991,10 @@ def cmd_summarize(out) -> int:
     verdict = {"schema": "bench-members-cap-verdict-v1",
                "note": "判据出处 rulings-2027-01-02-0455 Q1:(a) 常驻比 ≥ 95%、"
                        "每查缺页 ≤ 0.05、p95 ≤ 500 µs 三条一起判;(b) p95 ≤ 150 µs "
-                       "备查。只对格式 3 的空载 / 保温臂热轮中位算。",
-               "arms": {}, "a_line_all_pass": None}
-    a_arms = []
+                       "备查。只对格式 3 的空载 / 保温臂热轮中位算。缺任一臂 "
+                       "a_line_all_pass 记 null 并列 missing_arms(评审 r1 P1:无证据 ≠ 清白)。",
+               "arms": {}, "a_line_all_pass": None, "missing_arms": []}
+    a_arms = {}
     for d in docs:
         if d["fmt"] != 3 or d["arm"] not in ("idle", "warm"):
             continue
@@ -973,9 +1018,17 @@ def cmd_summarize(out) -> int:
                        and b["p95_le_500us"])
         verdict["arms"][f"{d['arm']}-f{d['fmt']}-c{d['cap_mb']}"] = b
         if d["cap_mb"] == CAP_MAIN:
-            a_arms.append(b)
-    if a_arms:
-        verdict["a_line_all_pass"] = all(b["pass_a"] for b in a_arms)
+            a_arms[d["arm"]] = b
+    # 评审 r1 P1:两臂(空载 + 保温)都在才判 all;缺一臂 = 证据不全,
+    # 不许把「只有一臂」当全过(保温臂被跳 / 探针被 OOM 杀 / 哨兵两响停
+    # 都会只剩空载臂)
+    missing = [a for a in ("idle", "warm") if a not in a_arms]
+    verdict["missing_arms"] = missing
+    if missing:
+        verdict["a_line_all_pass"] = None
+    else:
+        verdict["a_line_all_pass"] = all(a_arms[a]["pass_a"]
+                                         for a in ("idle", "warm"))
     (out / "verdict.json").write_text(
         json.dumps(verdict, indent=1, ensure_ascii=False) + "\n")
     (out / "summary.md").write_text("\n".join(lines) + "\n")
