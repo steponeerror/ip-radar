@@ -93,6 +93,12 @@ def table_base(root: Path | None = None) -> Path:
     return Path(root) / "keytable.keys"
 
 
+def current_epoch(root: Path | None = None) -> int | None:
+    """.ptr 当前纪元(读不出 → None)。批池指纹用(T28),同段表口径。"""
+    from ipdb._sources._lmdb import read_ptr
+    return read_ptr(table_base(root))
+
+
 @dataclass(frozen=True, slots=True)
 class KeySource:
     """一个键库:名字(数据文件名)与 base 路径。"""
@@ -1388,6 +1394,16 @@ def _build_now(stop_ev: threading.Event, *, _spawn=None, _valve=None,
                                "build requeued")
                 _requeue_retry()
                 return False
+            # 保温收尾(同 _segtable._build_family_now,设计 §7「建表读库
+            # 后表的页在 10 秒内重新读热」):建表成功后同步整读一次必驻
+            # 三文件(保温总开关开着才做);失败只记 debug 不挡建表。
+            try:
+                from ipdb import _warm
+                if _warm.enabled():
+                    _warm.warm_files(_warm.keytable_files())
+            except Exception:
+                logger.debug("keytable: post-build warm skipped",
+                             exc_info=True)
             with _pending_lock:
                 _pending.discard("__retry__")
             logger.info("keytable: rebuilt and committed")
