@@ -82,7 +82,7 @@ describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
 });
 
 describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无停用键", () => {
-  it("disk_usage 条目显标题/impact 但不显停用键与后果行,观察键保留(伪源不可停用,decide 会 422;watch 是唯一人裁出口)", async () => {
+  it("disk_usage 条目显标题/impact 但不显停用键与后果行,观察键保留(伪源不可停用,decide 会 422;关单出口是「关」键,watch 是暂缓出口)", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([mkItem({
       action: "review_disk_ledger",
       cause_group: "capacity",
@@ -94,7 +94,7 @@ describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无停用键",
     renderSection();
     // args 无 source → 标题显「—」(二审评审同款读数);条目仍在需裁决 tab
     expect(await screen.findByText("Source — needs your ruling")).toBeTruthy();
-    // 只隐藏停用键及其后果行(OCR-2321-3:watch 是盘账本条目唯一的人裁出口)
+    // 只隐藏停用键及其后果行(OCR-2321-3:关单出口是「关」键,watch 是盘账本条目的暂缓出口)
     expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Watch for/ })).not.toBeNull();
     expect(screen.queryByText(/stops downloading/)).toBeNull();
@@ -110,6 +110,9 @@ describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
       executed: false, precedent: null, wake_at: "2027-01-09T00:00:00Z", already_done: false,
     });
     renderSection();
+    // 普通条目(noDisable 门外)不显「关」键——若门失效、所有条目都出关键,这里红
+    expect(await screen.findByRole("button", { name: "Disable" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
     fireEvent.change(await screen.findByRole("combobox", { name: "Watch days" }), { target: { value: "30" } });
     expect(screen.getByRole("button", { name: "Watch for 30 more days" })).toBeTruthy();
     expect(screen.getByText(/no reminders for 30 days/)).toBeTruthy();
@@ -146,12 +149,14 @@ describe("OpsPendingSection — #2324 容量条目「关」键", () => {
       created: null, superseded: null, queue_appended: null, wake_at: null,
     });
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+    // 后果随键(ui-guidelines B 组):「关」旁必带后果行
+    expect(await screen.findByText("Close = dismiss the ticket and record a precedent; no more reminders")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     expect(vi.mocked(postOpsReview)).toHaveBeenCalledWith(
-      CAPACITY_ITEM.id, "ignore", { reason: expect.stringContaining("容量条目") },
+      CAPACITY_ITEM.id, "ignore", { reason: "运营页人工关闭:容量条目" },
     );
     // 裁完即消:行移除 + role=status 回执(不随行消失,#156)
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Ignore" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close" })).toBeNull());
     const notice = screen.getByRole("status");
     expect(notice.textContent).toContain("Capacity item closed (recorded as a precedent)");
   });
@@ -160,9 +165,9 @@ describe("OpsPendingSection — #2324 容量条目「关」键", () => {
     vi.mocked(getOpsItems).mockResolvedValue([CAPACITY_ITEM]);
     vi.mocked(postOpsReview).mockRejectedValue(new Error("boom"));
     renderSection();
-    fireEvent.click(await screen.findByRole("button", { name: "Ignore" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Ignore" })).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Close" })).not.toBeNull();
   });
 });
 

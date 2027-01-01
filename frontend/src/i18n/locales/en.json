@@ -1053,6 +1053,7 @@
   "export.keyType.hash": "Hash",
   "export.keysDupNote": "A key present in several sources appears once per source.",
   "export.keysPickSource": "Pick at least one source",
-  "ops.pending.ignore": "Ignore",
+  "ops.pending.ignore": "Close",
+  "ops.pending.consequence.ignore": "Close = dismiss the ticket and record a precedent; no more reminders",
   "ops.pending.done.ignore": "Capacity item closed (recorded as a precedent)"
 }

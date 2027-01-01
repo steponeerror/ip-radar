@@ -282,7 +282,7 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
             // 盘账本条目(PR #2321 二审 P2):伪源 disk_ledger 没有可停用
             // 的源,decide disable 后端 422 —— 只隐藏停用键与它的后果行。
             // watch 键保留(OCR-2321-3 已复现):capacity 不进自动关集、
-            // Lark 卡片无键,watch(snooze)是该类条目在 UI 上唯一的人裁出口。
+            // Lark 卡片无键,关单出口是「关」键(#2324),watch(snooze)是暂缓出口。
             const noDisable =
                 (it.dedup_key as { probe_class?: string }).probe_class === "disk_usage";
             return (
@@ -347,6 +347,9 @@ export default function OpsPendingSection({ onUnauthorized, onDecided }: {
                     </div>
                     {!noDisable && (
                       <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.disable")}</p>
+                    )}
+                    {noDisable && (
+                      <p className="mt-1 text-xs text-muted-foreground">{t("ops.pending.consequence.ignore")}</p>
                     )}
                     <p className="mt-0.5 text-xs text-muted-foreground">{t("ops.pending.consequence.watch", { days: watchDays })}</p>
                   </>
