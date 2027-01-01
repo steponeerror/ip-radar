@@ -44,7 +44,9 @@ import threading
 import time
 from array import array
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入第 2 遍失败
 
@@ -624,7 +626,8 @@ def _check_toff_u32(n_members: int) -> None:
 def _build_format2(family: str, target: Path, specs: list[SourceSpec],
                    tmp_dir: Path,
                    n_buckets_bits: int = BUCKET_BITS_DEFAULT,
-                   written_buckets: set[int] | None = None) -> dict:
+                   written_buckets: set[int] | None = None,
+                   t_start: float | None = None) -> dict:
     """第 2 遍 v4(scripts/proto_merged.py 的 build_table 移植,§5.1 + §3.1):
     逐桶排序、事件去重算段轴,顺序追加写 starts.u32 与 enrich.u8(密集源
     位图,每段 ceil(密集数/8) 字节、位序低位在前 ``1 << (d & 7)``),再写
@@ -644,7 +647,7 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         # v6 不共循环(T13 的 build_table / build_table_v6 同裁:事件归并
         # 热循环里插族分支会把已验证的 v4 路径搅进回归面,两份各自钉测试)
         return _build_format2_v6(family, target, specs, tmp_dir,
-                                 n_buckets_bits, written_buckets)
+                                 n_buckets_bits, written_buckets, t_start)
     import numpy as np
 
     t0 = time.monotonic()
@@ -865,6 +868,12 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
         "sparse_every": _SPARSE_EVERY_DEFAULT,
         "bucket_bits": n_buckets_bits,
         "build_seconds": round(time.monotonic() - t0, 2),
+        # 整表用时(与 _keytable.build_seconds_total 同名):含第 1 遍
+        # 读源切桶与第 2 遍合并,不含提交尾写 ptr(毫秒级)。t_start 由
+        # build_family 传(它开头那个 t0);直调本函数时退回本遍 t0,
+        # 等于 build_seconds(旧 meta 没这个键 = 短表口径)。
+        "build_seconds_total": round(
+            time.monotonic() - (t0 if t_start is None else t_start), 2),
         "content_digest": _seg_content_digest(out, _FORMAT2_FILES),
         "disjoint": [bool(s.disjoint) for s in specs],
         "category": [s.category for s in specs],
@@ -885,7 +894,8 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
 
 def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
                       tmp_dir: Path, n_buckets_bits: int,
-                      written_buckets: set[int] | None = None) -> dict:
+                      written_buckets: set[int] | None = None,
+                      t_start: float | None = None) -> dict:
     """第 2 遍 v6(scripts/proto_merged.py 的 build_table_v6 移植,T13):
     与 v4 同一套事件归并(T19 扫段式),差异全在 128 位——桶文件 b%04d.v6
     每条 34 B 五元组、段轴拆 starts.hi.u64 + starts.lo.u64、段定位走
@@ -1144,6 +1154,10 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
         "sparse_every": _SPARSE_EVERY_DEFAULT,
         "bucket_bits": n_buckets_bits,
         "build_seconds": round(time.monotonic() - t0, 2),
+        # 整表用时(同 v4,与 _keytable.build_seconds_total 同名;口径见
+        # v4 处注释):meta.json 在本函数落盘。
+        "build_seconds_total": round(
+            time.monotonic() - (t0 if t_start is None else t_start), 2),
         "content_digest": _seg_content_digest(out, _FORMAT2_FILES_V6),
         "disjoint": [bool(s.disjoint) for s in specs],
         "category": [s.category for s in specs],
@@ -1209,7 +1223,8 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                     )
                 t_build = time.monotonic()
                 meta = _build_format2(family, target, kept, tmp_dir,
-                                      written_buckets=bstats["buckets"])
+                                      written_buckets=bstats["buckets"],
+                                      t_start=t0)
                 t_build = time.monotonic() - t_build
                 nseg = int(meta["nseg"])
             finally:
@@ -1236,7 +1251,8 @@ def build_family(family: str, out_root: Path, sources: list[SourceSpec] | None =
                     )
                 t_build = time.monotonic()
                 meta = _build_format2(family, target, kept, tmp_dir,
-                                      written_buckets=bstats["buckets"])
+                                      written_buckets=bstats["buckets"],
+                                      t_start=t0)
                 t_build = time.monotonic() - t_build
                 nseg = int(meta["nseg"])
             finally:
@@ -1725,13 +1741,35 @@ _STALE_BLOOM_BUDGET_BYTES = 32 << 20
 _STALE_BLOOM_MAX_RECORDS = 500_000   # 单源读键上限(§8 R13:实测纯 Python
 # 游标 ~6µs/键,3 秒 ≈ 50 万;2027-01-01 主检出真数据 96.2 万键 5.9s、
 # 49.6 万键 3.0s 回填。TUNING 可覆盖)
+# 长表让路(#2221 T21,设计 §7 规则 2 / §13):上次整表用时超过
+# _LONG_BUILD_S 的表,只在「过期源 ≥ 64 / 过期布隆合计 ≥ 32 MiB /
+# 夜间低谷窗口」三者之一时整表重建,其余时候按去抖节奏复查(复用
+# _requeue_retry,不新增计时状态)。三阈值、窗口、时区与墙钟帽倍数
+# 都进 TUNING,读法一律 .get(既有测试整字典替换 TUNING 也不炸)。
+_LONG_BUILD_S = 600.0                     # 短表 ≤ 600 秒
+_LONG_REBUILD_STALE_MIN = 64              # 「过期源 ≥ 64」也整表重建
+_LONG_REBUILD_BLOOM_MIN_BYTES = 32 << 20  # 「过期布隆 ≥ 32 MB」也整表重建
+_NIGHT_START = "02:00"                    # 夜间低谷窗口,服务器时区
+_NIGHT_END = "06:00"
+_NIGHT_TZ = "Europe/Berlin"
+# 夜间长表的墙钟帽倍数(§8 R15,推测值):帽 = max(max_wait_s, 倍数 ×
+# 上次总用时);防挂死的帽要留,但帽要随表长,生产第一个月的
+# build_seconds_total 是校准依据。
+_LONG_BUILD_WALL_MULT = 3.0
 TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "max_wait_s": _REBUILD_MAX_WAIT_S,
           "poll_s": _POLL_S,
           "max_dense": 16,
           "stale_bloom_max_blocks": _STALE_BLOOM_MAX_BLOCKS,
           "stale_bloom_max_records": _STALE_BLOOM_MAX_RECORDS,
-          "stale_bloom_budget_bytes": _STALE_BLOOM_BUDGET_BYTES}
+          "stale_bloom_budget_bytes": _STALE_BLOOM_BUDGET_BYTES,
+          "long_build_s": _LONG_BUILD_S,
+          "long_rebuild_stale_min": _LONG_REBUILD_STALE_MIN,
+          "long_rebuild_bloom_min_bytes": _LONG_REBUILD_BLOOM_MIN_BYTES,
+          "night_start": _NIGHT_START,
+          "night_end": _NIGHT_END,
+          "night_tz": _NIGHT_TZ,
+          "long_build_wall_mult": _LONG_BUILD_WALL_MULT}
 
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
@@ -2267,6 +2305,108 @@ def _spawn_build(family: str, root: Path):
 SPAWN_BUILD = _spawn_build
 
 
+# 正连着让路的族(只为「一族连着让路只记第一条 info」):让路本身
+# 不另设状态,复查登记复用 _requeue_retry 的 "__retry__:<族>" 标记。
+_long_deferred: set[str] = set()
+
+
+def _last_build_total(family: str) -> float:
+    """视图 meta 的 build_seconds_total;没有视图 / 旧 meta 没这个键 →
+    0.0(= 短表):首建与格式升级重建不会被让路。没有缓存视图时退回
+    读盘上 meta.json(review-T21-r1 P2-a:进程重启后该族还没被查询过,
+    _views 是惰性的——不退回会把盘上长表当短表无条件整表重建一次;
+    读失败(无表 / 半写)照旧 0.0,首建语义不变)。"""
+    hit = _views.get(family)
+    if hit is not None:
+        return float(hit[1].meta.get("build_seconds_total", 0.0))
+    try:
+        from ipdb import _paths
+        from ipdb._sources import _lmdb
+        base = table_base(family, _paths.data_dir())
+        epoch = _lmdb.read_ptr(base)
+        if epoch:
+            meta = json.loads(
+                (_lmdb.env_dir(base, epoch) / "meta.json").read_text())
+            return float(meta.get("build_seconds_total", 0.0))
+    except Exception:
+        logger.debug("segtable %s: on-disk meta read failed", family,
+                     exc_info=True)
+    return 0.0
+
+
+def _stale_in_view(family: str) -> int:
+    """视图 names 里过期的源数(review-T21-r1 P3:让路判定与让路日志
+    两处共用;口径同 ensure_stale_blooms——不在视图 names 里的源不计)。"""
+    with _stale_lock:
+        hit = _views.get(family)
+        names = set(hit[1].names) if hit is not None else set()
+        return sum(1 for (f, n) in _stale if f == family and n in names)
+
+
+def _in_night_window(now: float | None = None) -> bool:
+    """夜间低谷窗口(支持跨午夜,如 23:00–02:00)。now 是 epoch 秒
+    (与调度器 on_scan 的 now 同口径)。时区名取 TUNING(容器里系统
+    时区是 UTC,不能靠系统时区,#1688 同款 ZoneInfo 先例)。"""
+    tz = ZoneInfo(TUNING.get("night_tz", _NIGHT_TZ))
+    start = datetime.strptime(TUNING.get("night_start", _NIGHT_START),
+                              "%H:%M").time()
+    end = datetime.strptime(TUNING.get("night_end", _NIGHT_END),
+                            "%H:%M").time()
+    t = (datetime.fromtimestamp(now, tz) if now is not None
+         else datetime.now(tz)).time()
+    if start <= end:
+        return start <= t < end
+    return t >= start or t < end
+
+
+def _long_rebuild_reason(family: str, *, now: float | None = None
+                         ) -> str | None:
+    """本族这次要整表重建的原因(设计 §7 规则 2);None = 应让路。
+    短表 → "short";长表放行按序判:过期源 ≥ 阈值 → "stale",
+    过期布隆 ≥ 阈值 → "bloom",夜间窗口 → "night"。过期源只数
+    「在这个视图 names 里」的(口径同 ensure_stale_blooms)。"""
+    total = _last_build_total(family)
+    if total <= TUNING.get("long_build_s", _LONG_BUILD_S):
+        return "short"
+    stale_n = _stale_in_view(family)
+    if stale_n >= TUNING.get("long_rebuild_stale_min",
+                             _LONG_REBUILD_STALE_MIN):
+        return "stale"
+    if stale_bloom_bytes(family) >= TUNING.get(
+            "long_rebuild_bloom_min_bytes", _LONG_REBUILD_BLOOM_MIN_BYTES):
+        return "bloom"
+    if _in_night_window(now):
+        return "night"
+    return None
+
+
+def _wall_clock_cap(family: str, base_s: float) -> float:
+    """建表墙钟帽(§8 R15):短表沿用 base_s;长表取
+    max(base_s, long_build_wall_mult × 上次总用时)——帽要随表长,
+    否则长表反复超时等于永远建不成。超时行为不变(terminate +
+    旧表保留 + 重试)。"""
+    total = _last_build_total(family)
+    if total <= TUNING.get("long_build_s", _LONG_BUILD_S):
+        return base_s
+    return max(base_s, TUNING.get("long_build_wall_mult",
+                                  _LONG_BUILD_WALL_MULT) * total)
+
+
+def _defer_long_rebuild(family: str) -> None:
+    """让路 = _requeue_retry(family)(10 分钟后按去抖节奏复查,
+    不新增「等到窗口再建」的定时器)+ 连着让路只记第一条 info。"""
+    total = _last_build_total(family)
+    stale_n = _stale_in_view(family)
+    bloom_mib = stale_bloom_bytes(family) / (1024.0 * 1024.0)
+    if family not in _long_deferred:
+        logger.info(
+            "segtable %s: long table rebuild deferred "
+            "(last build %.0f s, stale=%d, bloom=%.1f MiB); "
+            "retry on debounce rhythm", family, total, stale_n, bloom_mib)
+        _long_deferred.add(family)
+    _requeue_retry(family)
+
+
 def _requeue_retry(family: str) -> None:
     """失败 / 被打断的族放回待刷新(评审 F1 改法 6):重试限到去抖节奏
     (通常持续失败最多每 10 分钟一次;建表超 20 分钟且期间有新终态时可被
@@ -2301,7 +2441,9 @@ def _build_family_now(family: str, root: Path, stop_ev: threading.Event,
     try:
         valve = _valve if _valve is not None else GET_VALVE()
         step_s = _SHUTDOWN_STEP_S
-        max_wait_s = TUNING["max_wait_s"]
+        # 墙钟帽随表长(§8 R15):短表仍是 max_wait_s;其余(等阀门、
+        # 轮询、超时 terminate、重试)不动。
+        max_wait_s = _wall_clock_cap(family, TUNING["max_wait_s"])
         if valve is not None:
             waited = False
             while not valve.try_acquire():
@@ -2448,19 +2590,44 @@ def _timer_loop(stop_ev: threading.Event,
                 _timer_wake.wait(min(wait_s, poll_s))
                 continue
             with _pending_lock:
+                fired = set(_pending)
                 _pending.clear()
                 _pending_since = None
                 _debounce_deadline = 0.0
+            # P1(review-T21-r1 / OCR-2323-1):只因失败 / 让路复查的
+            # __retry__ 标记而醒的那一轮,只处理自带标记的族——否则长表
+            # 让路自成稳态(复查每到点又让路又登记),兄弟短表每个去抖
+            # 周期被整表重建一次。真有源终态登记的那一轮 fired 里有源名
+            # (非 __retry__ 前缀),两族照旧都过判定,既有口径不变。
+            pure_retry = bool(fired) and all(
+                k.startswith("__retry__:") for k in fired)
             for family in _FAMILIES:
                 if stop_ev.is_set():
                     return
-                try:
-                    _build_family_now(family, root, stop_ev, manager=manager)
-                except Exception:
-                    logger.exception("segtable %s: build attempt error", family)
+                # T21(设计 §7 规则 2):长表白天让路,复查登记复用
+                # _requeue_retry;放行时打一行 info 说明是哪个条件
+                # (短表 / 三条件之一)。
+                reason = _long_rebuild_reason(family)
+                if reason is None:
+                    _defer_long_rebuild(family)
+                elif pure_retry and "__retry__:" + family not in fired:
+                    continue
+                else:
+                    _long_deferred.discard(family)
+                    if reason != "short":
+                        logger.info(
+                            "segtable %s: long table rebuild proceeds "
+                            "(reason=%s)", family, reason)
+                    try:
+                        _build_family_now(family, root, stop_ev,
+                                          manager=manager)
+                    except Exception:
+                        logger.exception(
+                            "segtable %s: build attempt error", family)
                 # T20(设计 §2 第 4 条):建表后仍过期的源建布隆;建表
                 # 成功时对账已把追平的出集,这里只处理仍过期的,两态都
-                # 幂等。不抛:布隆失败不影响建表主链路。
+                # 幂等。不抛:布隆失败不影响建表主链路。让路时也照建:
+                # 过期源多到布隆满预算或 ≥ 阈值时自然触发整表重建。
                 try:
                     ensure_stale_blooms(family, root)
                 except Exception:
