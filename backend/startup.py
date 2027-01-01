@@ -183,8 +183,8 @@ def _ensure_segtable(*, _reset_flag: bool = False) -> None:
     """段表终态触发装配(#2175 / #2150 a1b;生产启动单点,幂等,照
     _ensure_ops_detectors 模式)。
 
-    开关 IP_RADAR_SEGTABLE 缺省关:不注册钩子,与未装本功能完全一样
-    (import 零激活,测试进程位等价)。开着时注册一个终态钩子:源任务
+    开关 IP_RADAR_SEGTABLE 代码缺省关:不注册钩子,与未装本功能完全一样
+    (compose 生效行缺省开,#2221 T24;import 零激活,测试进程位等价)。开着时注册一个终态钩子:源任务
     done → 登记待刷新集合 + 去抖计时(10 分钟去抖、最长 30 分钟,R2=a)
     → 计时线程到点串行建两族(等内存阀门 → 子进程建表
     python -m ipdb._segtable)→ .ptr 两段提交 = 原子换表 → 进程内视图换新

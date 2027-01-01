@@ -1985,17 +1985,35 @@ def test_v6_read_side_address_zero_is_a_record_start(tmp_path):
         mt.close()
 
 
-def test_cli_synth_v6_copy_coverage_counts_at_width_128(tmp_path, monkeypatch):
-    # OCR-2292-1(第二轮,已复现):synth --family v6 --mode copy --coverage <1
-    # 的 count_axis_points 漏传 width=128,hi 走 u32 位图法,hi ≥ 2^35 级
-    # 直接 IndexError、小数据静默丢 lo → 退 1 而不是崩
-    big = 1 << 40
-    v6_base = [_src_v6("a", [(big, 0x100, big, 0x9000),
-                             (big + 0x10, 0, big + 0x20, 5)])]
+def test_cli_synth_v6_copy_coverage_counts_128(tmp_path, monkeypatch, capsys):
+    # OCR-2296-1:copy + coverage < 1 分支漏传 width,v6 缺省 32 位会
+    # 分 512 MiB 位图再越界 IndexError(与 OCR 2292 第一轮评论 2 的 width 缺省 32 同款;T13 侧 246df3f6 已同修);钉住 rc=0
+    # 且轴点数按 128 位口径。种子 2221,结果确定(当前种子下 90,
+    # coverage 1.0 时为 100,仅作参考值),断言写成与同种子同参参照的
+    # 等式,免得「传了 width 但 coverage 没生效」的变异体靠 <= 100 存活。
+    hi = 0x20 << 56
+    small_base = [_src_v6("a", [(hi, i * 10, hi, i * 10 + 5)
+                                for i in range(50)])]
     monkeypatch.setattr(
         proto_merged, "load_base_sources",
-        lambda data_dir, family="v6": v6_base)
+        lambda data_dir, family="v6": small_base)
     rc = proto_merged.main([
-        "synth", "--data", str(tmp_path), "--family", "v6",
-        "--n-sources", "4", "--mode", "copy", "--coverage", "0.5"])
+        "synth", "--family", "v6", "--data", str(tmp_path), "--n-sources", "3",
+        "--mode", "copy", "--coverage", "0.5"])
     assert rc == 0
+    out = capsys.readouterr().out
+    axis_base = int(next(l for l in out.splitlines()
+                         if "axis_points_base=" in l).split("axis_points_base=")[1].split()[0])
+    axis_synth = int(next(l for l in out.splitlines()
+                          if "axis_points_synth=" in l).split("axis_points_synth=")[1].split()[0])
+    # 128 位口径能算出轴点数(32 位位图会在 bitwise_or.at 越界 / 位图错位);
+    # 基源 50 条 → 100 点。synth 走 copy + coverage 0.5 + 缺省种子 2221,
+    # 与同种子同参的 replicate 独立参照(_v6_axis_bruteforce)逐点一致,
+    # 且 coverage 子集必须真的降点(< axis_base),免得「coverage 未生效」
+    # 的变异体靠等于基源点数存活(参照不绑 numpy Generator 的随机流承诺)
+    assert axis_base == 100
+    assert axis_synth == _v6_axis_bruteforce(
+        list(proto_merged.replicate(small_base, 3, "copy", 2221,
+                                    coverage=0.5)))
+    assert axis_synth < axis_base
+
