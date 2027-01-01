@@ -2735,5 +2735,29 @@
       }
     ],
     "note": "后果随键(ui-guidelines 通知节):noDisable 时显示,与停用后果行互斥。"
+  },
+  {
+    "id": "lookup-error-total-deadline",
+    "why": "#2243:整条流总时长帽的专门句 zh/en 同步防漂移(不复用 timeout 句)",
+    "canonical": {
+      "path": {
+        "$const": "ZH_LOCALE"
+      },
+      "key": "lookup.error.total_deadline"
+    },
+    "mirrors": [
+      {
+        "path": {
+          "$const": "EN_LOCALE"
+        },
+        "policy": "same-key",
+        "key": "lookup.error.total_deadline"
+      },
+      {
+        "path": "frontend/src/__tests__/lookupError.test.ts",
+        "policy": "canonical-each",
+        "fix": "lookupError.test.ts 的 total_deadline 句子测试须仍出现两个语种的现文案(#2243)"
+      }
+    ]
   }
 ]

@@ -214,6 +214,7 @@
   "lookup.error.retryAfterHint": "约 {n} 秒后可重试",
   "lookup.error.stream_truncated": "响应流意外中断，结果可能不完整，请重试",
   "lookup.error.timeout": "请求超时（30 秒内未连上或 120 秒无响应），请重试",
+  "lookup.error.total_deadline": "查询超过服务端总时长上限，服务端已提前收尾，请缩小批量后重试",
   "lookup.error.validation_error": "请求参数无效",
   "lookup.lookingUp": "查询中 {done} / {total}",
   "lookup.noSources": "没有启用的数据源 — 请先在管理台（/admin）启用至少一个源",
