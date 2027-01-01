@@ -26,6 +26,7 @@ from ipdb._sources import _lmdb
 def _reset_fp(monkeypatch):
     """指纹缓存清空(含自动清的邻居,收尾再清一次防串测试)。"""
     monkeypatch.delenv("IP_RADAR_KEYTABLE", raising=False)
+    monkeypatch.delenv(kt.DIR_VAR, raising=False)
     bp._fp_cache["entry"] = None
     yield
     bp._fp_cache["entry"] = None
@@ -121,6 +122,14 @@ def test_keytable_files(monkeypatch, tmp_path, caplog):
         files = _warm.keytable_files()
     assert [p.name for p in files] == ["kbloom.bin", "sparse.idx"]
     assert any("stat failed" in r.getMessage() for r in caplog.records)
+    # DIR_VAR 把表根指到另一目录 → 清单跟过去(review-T28-r1 P1:
+    # keytable_files 写死缺省数据目录的变异在此红)。
+    other = tmp_path / "kt-other"
+    _stage_keytable(other, 5, _KEYTABLE_FILES)
+    monkeypatch.setenv(kt.DIR_VAR, str(other))
+    files = _warm.keytable_files()
+    assert [p.name for p in files] == list(_KEYTABLE_FILES)
+    assert all(p.parent == other / "keytable.keys.5" for p in files)
 
 
 # ---------------------------------------------------------------- 收尾 ----

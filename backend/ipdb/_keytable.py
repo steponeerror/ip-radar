@@ -96,7 +96,7 @@ def table_base(root: Path | None = None) -> Path:
 def current_epoch(root: Path | None = None) -> int | None:
     """.ptr 当前纪元(读不出 → None)。批池指纹用(T28),同段表口径。"""
     from ipdb._sources._lmdb import read_ptr
-    return read_ptr(table_base(root))
+    return read_ptr(table_base(_resolve_root(root)))
 
 
 @dataclass(frozen=True, slots=True)

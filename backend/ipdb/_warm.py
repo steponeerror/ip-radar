@@ -224,7 +224,6 @@ def keytable_files() -> list:
     清单。重 import 都在函数体内惰性做(既定纪律)。"""
     try:
         from ipdb import _keytable
-        from ipdb import _paths
         from ipdb._sources import _lmdb
     except ImportError:
         logger.warning("keytable warm: lazy import failed, skipping")
@@ -232,7 +231,9 @@ def keytable_files() -> list:
     if not _keytable.keytable_enabled():
         # 开关门(同 segtable_files):开关关零副作用。
         return []
-    base = _keytable.table_base(_paths.data_dir())
+    # 根走 _resolve_root(review-T28-r1 P1):DIR_VAR 指表时清单跟过去,
+    # 与 load / get_view / _build_now 同根,不写死缺省数据目录。
+    base = _keytable.table_base(_keytable._resolve_root(None))
     epoch = _lmdb.read_ptr(base)
     if epoch is None:
         return []
