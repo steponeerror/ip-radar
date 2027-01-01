@@ -54,6 +54,19 @@ def _no_revindex(monkeypatch):
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")   # 照 64MB 用例口径,关反查索引
 
 
+def _wait_registered(deadline_s):
+    """#2340(评审 review-2345 抽取):轮询等子进程登记进 _archive_children
+    (锁内查非空,步 0.05 秒)。到 deadline 直接返回;调用方自行决定登记
+    没出现怎么处置。只服务本 diff 新增的等待;存量两份(c4 下半段、c9)
+    写法不同,不动(评审候选清单)。"""
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        with _hook._archive_children_lock:
+            if _hook._archive_children:
+                return
+        time.sleep(0.05)
+
+
 def test_c1_write_env_blocks_same_process_lookup(tmp_path):
     """对照:写环境开着时同进程 lookup_all 抛 RetentionUnavailable;关了再查成功。"""
     src = _stage(tmp_path, _hash_rows(5))
@@ -101,18 +114,13 @@ def test_c4_stop_event_terminates_child(tmp_path):
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     stop_event = threading.Event()
 
-    # #2340:停发不再用 Timer(0.5) 赌「0.5 秒够子进程起完」(CI 2 核高载
-    # 下 python 冷启可超 0.5 秒,stop 先到 = 登记断言空转)。改等子进程
+    # #2340:停发不再用 Timer(0.5) 赌固定冷启时长;停发等登记 = 与生产
+    # 关停同前提(生产 stop_seed 只 terminate 登记过的子进程)。改等子进程
     # 登记进 _archive_children 再停——与下半段同一明确信号;deadline
     # 10 秒防挂死(登记没出现照样置停,用例红在 rep is None,暴露的
     # 正是「登记没发生」)。
     def _stop_when_registered():
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            with _hook._archive_children_lock:
-                if _hook._archive_children:
-                    break
-            time.sleep(0.05)
+        _wait_registered(10)
         stop_event.set()
 
     threading.Thread(target=_stop_when_registered, daemon=True).start()
