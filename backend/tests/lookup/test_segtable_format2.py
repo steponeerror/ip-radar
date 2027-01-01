@@ -332,6 +332,7 @@ def test_query_skip_names_unchanged_semantics(monkeypatch, tmp_path):
         st._views.clear()
         with st._stale_lock:
             st._stale.clear()
+            st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
         st._degraded.clear()
         st._degrade_counts.clear()
 

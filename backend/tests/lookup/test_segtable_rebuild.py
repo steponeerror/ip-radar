@@ -637,6 +637,7 @@ def test_upgrade_rebuild_build_switch_off(monkeypatch, tmp_path):
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     with st._stale_lock:
         st._stale.clear()
+        st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
     st.on_task_terminal({"source": "alpha", "state": "done"})
     with st._stale_lock:
         assert ("v4", "alpha") in st._stale

@@ -44,6 +44,7 @@ def _reset_state():
     st._views.clear()
     with st._stale_lock:
         st._stale.clear()
+        st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
 
