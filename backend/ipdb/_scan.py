@@ -29,9 +29,9 @@ from __future__ import annotations
 
 import bisect
 import heapq
-import math
 import itertools
 import logging
+import math
 import os
 import sqlite3
 import tempfile
@@ -75,10 +75,18 @@ logger = logging.getLogger(__name__)
 # + 步调」落,不做时段错峰。
 ENV_PACE = "IP_RADAR_SCAN_PACE_S"
 
+# 步调上限(OCR-2315-1 二审):有限巨值(如 1e10)能过「负数/非有限」两道
+# 校验,time.sleep(1e10) 抛 OverflowError 把整场扫描炸掉——同一失败路径,
+# 同一处置:宁不停也不瞎停。取 1 小时:让路的现实诉求是机械盘整库扫描
+# (读数几十分钟量级),单位写错(毫秒当秒填 2000)也不至于瞎停到
+# systemd TimeoutStartSec=8h 杀进程;再大的值只能是配置错误。
+PACE_MAX_S = 3600.0
+
 
 def scan_pace_s() -> float:
-    """读让路步调(秒)。未设 → 0;非数字或负数 → 0 并打 WARNING
-    (宁不停也不瞎停;步调是让路优化,坏值不能把扫描搞挂)。"""
+    """读让路步调(秒)。未设 → 0;非数字、负数、非有限值或超过上限
+    PACE_MAX_S → 0 并打 WARNING(宁不停也不瞎停;步调是让路优化,
+    坏值不能把扫描搞挂)。"""
     raw = os.environ.get(ENV_PACE)
     if not raw:
         return 0.0
@@ -87,11 +95,12 @@ def scan_pace_s() -> float:
     except ValueError:
         logger.warning("%s=%r 不是数字,按 0(不停)处理", ENV_PACE, raw)
         return 0.0
-    if v < 0 or not math.isfinite(v):
+    if v < 0 or not math.isfinite(v) or v > PACE_MAX_S:
         # inf/1e999/nan 也拦(OCR-2315-1):inf 经 time.sleep 抛
         # OverflowError 把整场扫描炸掉;nan 比较恒假,静默不停且无 WARNING。
-        logger.warning("%s=%r 为负或非有限值,按 0(不停)处理",
-                       ENV_PACE, raw)
+        # 有限巨值(1e10)同一条失败路径,超 PACE_MAX_S 一并按 0。
+        logger.warning("%s=%r 为负、非有限值或超过上限 %g,按 0(不停)处理",
+                       ENV_PACE, raw, PACE_MAX_S)
         return 0.0
     return v
 

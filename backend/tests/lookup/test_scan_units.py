@@ -1300,17 +1300,17 @@ def test_early_break_does_not_pace(scan_env, monkeypatch):
     real_sleep = _time.sleep
     monkeypatch.setattr(_time, "sleep",
                         lambda s: (sleeps.append(s), real_sleep(0))[-1])
-    with open_unit_scanner(sources=scan_env["insts"], asof=ASOF) as sc:
-        list(sc)
-    full_n = len(sleeps)
-    assert full_n > 0
-    sleeps.clear()
     sc = open_unit_scanner(sources=scan_env["insts"], asof=ASOF)
+    # 钉子按族数(v4 二审):break 后未读完的 v4 生成器若在关生成器时
+    # 逐源补睡,睡的次数会追平 v4 源数 → 与 n_v4 相比才红;跟全量次数
+    # full_n 比会因 v6 从没起相位而恒真(二审 P3② 空过判例)。
+    n_v4 = sum(1 for (_s, fam) in sc._fam if fam == 4)
+    assert n_v4 > 2
     for n_units, _u in enumerate(sc, start=1):
         if n_units == 2:
             break
     sc.close()
-    assert len(sleeps) < full_n
+    assert len(sleeps) < n_v4
     assert sc.stats["pace_sleep_s"] == 0.01 * len(sleeps)
 
 
@@ -1329,7 +1329,9 @@ def test_pace_knob_parsing(scan_env, monkeypatch, caplog):
         assert scan_pace_s() == 0.0
         # 非有限值也拦(OCR-2315-1):inf 经 time.sleep 抛 OverflowError,
         # nan 比较恒假静默不停;"1e999" 经 float() 得 inf,同一条分支。
-        for bad in ("inf", "1e999", "nan"):
+        # 有限巨值走上限分支(二审 OCR-2315-1):1e10 过 isfinite,
+        # time.sleep(1e10) 抛 OverflowError 炸扫描;= 上限的值合法。
+        for bad in ("inf", "1e999", "nan", "1e10", "3600.01"):
             caplog.clear()
             monkeypatch.setenv("IP_RADAR_SCAN_PACE_S", bad)
             assert scan_pace_s() == 0.0, bad
