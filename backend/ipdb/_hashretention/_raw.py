@@ -272,6 +272,16 @@ def count_lines(path: Path) -> int:
     return scan_raw(path).lines
 
 
+def open_member(path: str) -> gzip.GzipFile:
+    """开一个原始成员(gzip 追加模式)。
+
+    公开测试缝(#2344):archive 子进程的 SIGTERM 毒化回归测试要在
+    GzipFile 写临界区里注入信号,而私名 patch 基线只降不升(#557),
+    故走这个公开名字换实例。生产语义 = gzip.GzipFile(path, "ab", mtime=0)。
+    """
+    return gzip.GzipFile(path, mode="ab", mtime=0)
+
+
 class RawWriter:
     """一批一个 gzip 成员:首行打开(追加方式)→ 写行 → 两批之间 flush 结束成员
     并 fsync → 下一行惰性开新成员;close 同 flush(重复 fsync 幂等)。
@@ -294,7 +304,7 @@ class RawWriter:
             # 要求「整轮」与「中断续做」产出的原始文件逐字节相同,而续做
             # 轮必然晚于整轮,头部不钉死就永远比不上(值内容不受影响,
             # 解压读回逐行一致)。
-            self._gz = gzip.GzipFile(str(self._path), mode="ab", mtime=0)
+            self._gz = open_member(str(self._path))
             if fresh:
                 # 首次建文件后 fsync 父目录(修批 2):目录项不落盘,掉电后
                 # 文件数据在而名字不在,整份原始证据失联;只建一次,后续成员
