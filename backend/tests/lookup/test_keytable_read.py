@@ -27,6 +27,8 @@ def _reset_state():
     kt._degraded = False
     kt._degrade_count = 0
     yield
+    for _, view in kt._views.values():
+        view.close()                     # P3-8:不 close 留 ResourceWarning
     kt._views.clear()
     kt._stale.clear()
     kt._degraded = False
@@ -47,9 +49,10 @@ def _write_sidecar(path: Path, digests: list[int]) -> None:
 
 def _build_table(root: Path, names: list[str], epochs: list[int],
                  keys_by_source: dict[str, list[str]],
-                 *, epochs_override: list[int] | None = None) -> Path:
-    """合成边车 → merge_sidecars 小表 + 手写 meta(names / epochs / 计数),
-    落到 ``root/keytable.keys.<epoch>`` 并写 .ptr;回表根。"""
+                 *, epochs_override: list[int] | None = None,
+                 rev: int | None = None) -> Path:
+    """合成边车 → merge_sidecars 小表 + 手写 meta(names / epochs / 计数 /
+    版本戳),落到 ``root/keytable.keys.<epoch>`` 并写 .ptr;回表根。"""
     sc = root / "sc"
     sidecars = []
     for name in names:
@@ -60,18 +63,15 @@ def _build_table(root: Path, names: list[str], epochs: list[int],
     stats = kt.merge_sidecars(sidecars, names, tbl)
     meta = {"names": list(names), "epochs": list(epochs),
             "n_keys": stats["n_keys"], "n_extra": stats["n_extra"],
-            "key_types": {}}
+            "key_types": {},
+            "format": kt.KEYS_FORMAT,
+            "KEYS_FORMAT_REV": (rev if rev is not None
+                                else _strkeys.KEYS_FORMAT_REV)}
     if epochs_override is not None:
         meta["epochs"] = list(epochs_override)
     (tbl / "meta.json").write_text(json.dumps(meta) + "\n")
     epoch = max(epochs)
-    final = root / f"keytable.keys.{epoch}"
-    if final.exists():
-        # 换纪元复用(测试 8):换名拷贝,meta 已在手,内容谁的不重要
-        import shutil
-        shutil.copytree(tbl, final, dirs_exist_ok=True)
-    else:
-        tbl.rename(final)
+    tbl.rename(root / f"keytable.keys.{epoch}")
     (root / "keytable.keys.ptr").write_text(str(epoch))
     return root
 
@@ -183,6 +183,27 @@ def test_skip_sources_degrades_on_broken_table(tmp_path, monkeypatch, caplog,
     assert kt._degrade_count == 2                            # 计数照记
 
 
+def test_skip_sources_rejects_future_format_rev(tmp_path, monkeypatch, caplog,
+                                                restore_registry_sources):
+    """meta 写 KEYS_FORMAT_REV+1 → 拒装:skip_sources 回 None、恰一条
+    warning(带栈)、_views 空;直接构造 KeyTable 同样抛 ValueError
+    (P1-1,review-T25-r1:升版后旧表不拒装会静默丢证据)。"""
+    import logging
+    monkeypatch.setenv(kt.ENV_VAR, "1")
+    monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
+    root = _build_table(tmp_path, ["a.csv"], [7], {"a.csv": ["alpha.test"]},
+                        rev=_strkeys.KEYS_FORMAT_REV + 1)
+    _install_key_sources(root, ["a.csv"], 7)
+    with caplog.at_level(logging.WARNING, logger="ipdb._keytable"):
+        assert kt.skip_sources(_k("alpha.test")) is None
+    warns = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warns) == 1
+    assert warns[0].exc_info is not None          # P2-1:首条 warning 带栈
+    assert not kt._views
+    with pytest.raises(ValueError):
+        kt.KeyTable(root / "keytable.keys.7")
+
+
 # ── 视图缓存与对账(§4.4 测试 6 / 7 / 8)────────────────────────────
 
 def test_get_view_reconcile_before_publish(tmp_path, monkeypatch):
@@ -210,24 +231,27 @@ class _FakeKeySource:
 
 def test_reconcile_stale_and_fresh(tmp_path, monkeypatch,
                                    restore_registry_sources):
-    """纪元相等 → 出集;落后 → 入集;源找不到 → 入集(假源对象)。"""
+    """纪元相等 → 出集;落后 → 入集;源找不到 / 键库读不出 → 入集
+    (假源对象;读不出腿 = _data_dir 给 int,keys_base 抛 TypeError,
+    覆盖 reconcile 逐源兜异常分支,P3-1)。"""
     from ipdb import _registry
     monkeypatch.setenv(kt.ENV_VAR, "1")
     monkeypatch.setenv(kt.DIR_VAR, str(tmp_path))
-    names = ["a.csv", "b.csv", "c.csv"]
-    _build_table(tmp_path, names, [7, 7, 7],
+    names = ["a.csv", "b.csv", "c.csv", "d.csv"]
+    _build_table(tmp_path, names, [7, 7, 7, 7],
                  {"a.csv": ["alpha.test"], "b.csv": ["beta.test"],
-                  "c.csv": ["gamma.test"]})
+                  "c.csv": ["gamma.test"], "d.csv": ["delta.test"]})
     # a:键库 ptr=7 追平;b:ptr=8 落后;c:注册表里没有
     (tmp_path / "a.csv.strkeys.lmdb.ptr").write_text("7")
     (tmp_path / "b.csv.strkeys.lmdb.ptr").write_text("8")
     _registry.install_sources([
-        _FakeKeySource("a.csv", tmp_path), _FakeKeySource("b.csv", tmp_path)])
+        _FakeKeySource("a.csv", tmp_path), _FakeKeySource("b.csv", tmp_path),
+        SimpleNamespace(filename="d.csv", _data_dir=3, name="d")])
     view = kt.get_view()
     assert view is not None
     kt._stale.clear()                    # get_view 已对账过一次,重摆基准
     kt.reconcile_view(view)
-    assert kt._stale == {"b.csv", "c.csv"}
+    assert kt._stale == {"b.csv", "c.csv", "d.csv"}
 
 
 def test_ptr_rotation_swaps_view(tmp_path, monkeypatch):

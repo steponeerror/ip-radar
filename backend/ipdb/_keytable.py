@@ -47,7 +47,6 @@ DIR_VAR = "IP_RADAR_KEYTABLE_DIR"
 
 # pages_read() 计逻辑页(原型 T14 规格);物理 4 KiB 触盘另见 ru_majflt。
 PAGE_SIZE = 4096
-_IDX_DTYPE = np.dtype([("d", ">u8"), ("r", ">u4")])
 
 logger = logging.getLogger(__name__)
 
@@ -57,6 +56,8 @@ RECORD_FMT = ">QH"          # keys.bin / extra.bin 记录:摘要 + 源号
 RECORD_SIZE = struct.calcsize(RECORD_FMT)   # 10
 IDX_FMT = ">QI"             # eidx / sparse.idx 项:摘要 + 记录号
 IDX_SIZE = struct.calcsize(IDX_FMT)         # 12
+# IDX_FMT 的命名字段视图(P3-7:同布局只此一处定义,frombuffer 取列用)
+_IDX_DTYPE = np.dtype([("d", ">u8"), ("r", ">u4")])
 _DATA_FILES = ("keys.bin", "extra.bin", "eidx", "sparse.idx",
                "kbloom.bin", "ebloom.bin")
 _REC_DTYPE = np.dtype([("d", ">u8"), ("s", ">u2")])
@@ -720,7 +721,6 @@ def needs_rebuild(root: Path | None = None) -> bool:
     """ptr 缺、或现役 meta 的 format / KEYS_FORMAT_REV 与现码不符 →
     True(写法规则一变旧表自动作废;meta 读不出也当要重建,宁重建不
     用旧表,§5.3 纪元与 ptr 口径)。"""
-    from ipdb import _strkeys
     from ipdb._sources import _lmdb
     base = table_base(root)
     epoch = _lmdb.read_ptr(base)
@@ -733,8 +733,19 @@ def needs_rebuild(root: Path | None = None) -> bool:
         return True
     if not isinstance(meta, dict):
         return True
-    return (meta.get("format") != KEYS_FORMAT
-            or meta.get("KEYS_FORMAT_REV") != _strkeys.KEYS_FORMAT_REV)
+    # 版本谓词与读侧 KeyTable.__init__ 共用(P1-1,review-T25-r1),防漂移
+    return not _meta_version_ok(meta)
+
+
+def _meta_version_ok(meta: dict) -> bool:
+    """表版本谓词(review-T25-r1 P1-1):meta 的 format 与
+    KEYS_FORMAT_REV 同现码相符才算现役;``needs_rebuild``(写侧作废)
+    与 ``KeyTable.__init__``(读侧拒装)共用。KEYS_FORMAT_REV 与
+    ``_strkeys`` 的规范化规则配对,升版即摘要口径变,旧表必须拒装
+    (新口径摘要全不在旧布隆 → 会误判「可跳」,静默丢证据)。"""
+    from ipdb import _strkeys
+    return (meta.get("format") == KEYS_FORMAT
+            and meta.get("KEYS_FORMAT_REV") == _strkeys.KEYS_FORMAT_REV)
 
 
 # ---------------------------------------------------------------------------
@@ -757,6 +768,15 @@ class KeyTable:
         table_dir = Path(table_dir)
         # family 参数是任务书契约(一张表装全部键源,不分族);不存属性
         self.meta = json.loads((table_dir / "meta.json").read_text())
+        if not _meta_version_ok(self.meta):
+            # P1-1(review-T25-r1):升版后旧表照装会静默丢证据,宁拒装
+            # 走降级(调用方全源直问),与 needs_rebuild 同一谓词。
+            from ipdb import _strkeys
+            raise ValueError(
+                "keytable: meta version mismatch (format="
+                f"{self.meta.get('format')!r}, KEYS_FORMAT_REV="
+                f"{self.meta.get('KEYS_FORMAT_REV')!r}; expected "
+                f"{KEYS_FORMAT}/{_strkeys.KEYS_FORMAT_REV})")
         self.n_keys = int(self.meta["n_keys"])
         self.n_extra = int(self.meta["n_extra"])
         self.names: list[str] = self.meta["names"]
@@ -767,19 +787,26 @@ class KeyTable:
         self._pages = 0
         self._files: dict[str, object] = {}
         self._maps: dict[str, object] = {}
-        for name in _DATA_FILES:
-            p = table_dir / name
-            f = open(p, "rb")
-            self._files[name] = f
-            self._maps[name] = None if f.seek(0, 2) == 0 else mmap.mmap(
-                f.fileno(), 0, prot=mmap.PROT_READ)
-        self.kbloom = _bloom.Bloom.from_bytes(
-            self._maps["kbloom.bin"].read(self._files["kbloom.bin"].seek(0, 2)))
-        self.ebloom = _bloom.Bloom.from_bytes(
-            self._maps["ebloom.bin"].read(self._files["ebloom.bin"].seek(0, 2)))
-        self._sparse_d, self._sparse_r = self._read_index("sparse.idx",
-                                                          self.n_keys)
-        self._eidx_d, self._eidx_r = self._read_index("eidx", self.n_extra)
+        try:
+            for name in _DATA_FILES:
+                p = table_dir / name
+                f = open(p, "rb")
+                self._files[name] = f
+                self._maps[name] = None if f.seek(0, 2) == 0 else mmap.mmap(
+                    f.fileno(), 0, prot=mmap.PROT_READ)
+            self.kbloom = _bloom.Bloom.from_bytes(
+                self._maps["kbloom.bin"].read(
+                    self._files["kbloom.bin"].seek(0, 2)))
+            self.ebloom = _bloom.Bloom.from_bytes(
+                self._maps["ebloom.bin"].read(
+                    self._files["ebloom.bin"].seek(0, 2)))
+            self._sparse_d, self._sparse_r = self._read_index(
+                "sparse.idx", self.n_keys)
+            self._eidx_d, self._eidx_r = self._read_index("eidx",
+                                                          self.n_extra)
+        except BaseException:
+            self.close()             # P3-6:半开句柄不靠引用计数回收
+            raise
 
     @property
     def retention_covered(self) -> bool:
@@ -948,20 +975,15 @@ _degrade_count = 0
 
 
 def mark_source_stale(name: str) -> None:
-    """源重建终态入集(T26 接终态钩子用;现在先交出读面)。"""
+    """源重建终态入集(T26 接终态钩子用;现在先交出读面)。
+
+    ``name`` 是**数据文件名** ``source.filename``(= meta.names 元素,
+    与过期集 / ``skip_sources`` 返回集合同口径)——不是
+    ``source.name`` / ``task["source"]``;钩子接线先按源名找到源再取
+    ``.filename``(review-T25-r1 P2-2;段表同名钩子收 source.name,
+    勿照抄,否则过期集永远对不上、静默丢证据)。"""
     with _stale_lock:
         _stale.add(name)
-
-
-def _find_key_source(name: str):
-    """按数据文件名找源(任务书 §8 R3:meta.names = ``source.filename``,
-    ``Registry.find_source`` 匹配的是 ``source.name``,不能直接用);
-    找不到回 None(调用方当落后入集,宁少算)。"""
-    from ipdb import _registry
-    for s in _registry.default.sources():
-        if getattr(s, "filename", None) == name:
-            return s
-    return None
 
 
 def reconcile_view(view: KeyTable) -> None:
@@ -971,9 +993,13 @@ def reconcile_view(view: KeyTable) -> None:
     长度与 view.names 不齐 → ValueError(get_view 先对账后发布,坏 meta
     不入缓存)。逐源兜异常,读不出的入集。只在换视图时跑一次,查询
     热路径零 IO。"""
-    from ipdb import _strkeys
+    from ipdb import _registry, _strkeys
     from ipdb._sources import _lmdb
 
+    # 文件名 → 源 映射一次建好(P3-5:逐表名线性扫全源在千源下是
+    # 百万次比较;不在查询热路径,但换视图对账没必要付)
+    src_by_file = {getattr(s, "filename", None): s
+                   for s in _registry.default.sources()}
     epochs = view.meta.get("epochs")
     if not isinstance(epochs, list) or len(epochs) != len(view.names):
         raise ValueError(
@@ -984,7 +1010,7 @@ def reconcile_view(view: KeyTable) -> None:
     with _stale_lock:
         for name, label in zip(view.names, epochs):
             try:
-                src = _find_key_source(name)
+                src = src_by_file.get(name)
                 cur = (_lmdb.read_ptr(_strkeys.keys_base(src))
                        if src is not None else None)
                 if cur is not None and str(cur) == str(label):
@@ -1043,8 +1069,12 @@ def _note_degrade(err: Exception) -> None:
         first = not _degraded
         _degraded = True
     if first:
+        # 栈只随首条 warning 打一次(P2-1,review-T25-r1;照抄源
+        # _segtable 对 members() 抛错的「留 bug 证据」口径;不每次
+        # exception,坏表缓存命中会刷日志)
         logger.warning("keytable: load/read failed (%s: %s); falls back "
-                       "to direct key queries", type(err).__name__, err)
+                       "to direct key queries", type(err).__name__, err,
+                       exc_info=err)
 
 
 def _note_recovered() -> None:
@@ -1068,7 +1098,8 @@ def skip_sources(key_info) -> frozenset[str] | None:
     可跳(表里没有的源不在返回集合里,调用方自然直问);布隆说「在」
     → 表里的源 − 命中源 − 过期源,命中源照旧各走一次 read_rows
     (sources() 不替代它)。布隆只多报:多报 = 多探一页,不漏问。
-    热路径零 IO:布隆常驻,未命中路径不碰 keys.bin。
+    未命中路径不碰 keys.bin / extra.bin(布隆常驻;get_view 每查一读
+    纪元 ptr,是缓存命中检查,不是数据文件 IO)。
     """
     if not keytable_enabled():
         return None
@@ -1080,12 +1111,14 @@ def skip_sources(key_info) -> frozenset[str] | None:
             return None
         names = view.names
         digest = view.digest(key_info.value)
+        with _stale_lock:            # P3-4:读 _stale 与段表同款持锁
+            stale = frozenset(_stale)
         if digest not in view.kbloom:
             # 未命中:表里有、且没过期的源全部可跳
-            return frozenset(n for n in names if n not in _stale)
+            return frozenset(n for n in names if n not in stale)
         hits = set(view.sources(digest))
         return frozenset(names[i] for i in range(len(names))
-                         if i not in hits and names[i] not in _stale)
+                         if i not in hits and names[i] not in stale)
     except Exception as err:
         _note_degrade(err)
         return None
