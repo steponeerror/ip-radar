@@ -117,6 +117,30 @@ def test_disable_executes_rules_and_closes_related(review, ops_env):
     assert "随源停用 spamhaus_drop" in joined
 
 
+def test_disable_disk_usage_item_refused_422(review, ops_env, admin):
+    """PR #2321 二审 P2:盘账本条目(disk_usage)没有可停用的源——
+    disable 校验面挡下 → ReviewValidationError(HTTP 422),判例/状态零写;
+    watch(snooze)语义成立,照放行。"""
+    r1 = _mk(source="disk_ledger", probe_class="disk_usage",
+             error_signature="data_gt_80pct", action="review_disk_ledger",
+             cause_group="capacity", severity="medium",
+             args={"ratio": 0.85, "headroom_bytes": 100},
+             impact="数据目录已分配 51.2 GiB,离 60 GB 线 8.8 GiB")
+    with pytest.raises(review.ReviewValidationError):
+        review.decide(r1["item"], "disable")
+    assert _ops_items.load_item(r1["item"])["status"] == "active"   # 状态零写
+    assert not list((ops_env / "ops" / "precedents").glob("*.md"))   # 判例零写
+    out = review.decide(r1["item"], "watch", days=7)   # watch 语义成立,照放行
+    assert out["status"] == "snoozed"
+    r2 = _mk(source="disk_ledger", probe_class="disk_usage",
+             error_signature="data_gt_80pct", action="review_disk_ledger",
+             cause_group="capacity", severity="medium",
+             args={"ratio": 1.2, "headroom_bytes": -100},
+             impact="数据目录已分配 64.4 GiB,已超 60 GB 线 4.4 GiB")
+    resp = _decide(admin, r2["item"], {"decision": "disable"})
+    assert resp.status_code == 422   # 不是 500(set_source_enabled 不再被够到)
+
+
 def test_watch_snoozes_without_ruling_and_closes_key(review, ops_env):
     """观察:snoozed + wake_at 未来;判例库零写;通知状态面关本键
     (close_ops_state "*" 跨产源)。"""

@@ -80,6 +80,27 @@ describe("OpsPendingSection — #1218 ① digest_ignore 分 tab", () => {
   });
 });
 
+describe("OpsPendingSection — PR #2321 二审 P2:盘账本条目无停用键", () => {
+  it("disk_usage 条目显标题/impact 但不显停用键与后果行,观察键保留(伪源不可停用,decide 会 422;watch 是唯一人裁出口)", async () => {
+    vi.mocked(getOpsItems).mockResolvedValue([mkItem({
+      action: "review_disk_ledger",
+      cause_group: "capacity",
+      severity: "medium",
+      args: { ratio: 0.85, headroom_bytes: 100 },
+      dedup_key: { source: "disk_ledger", probe_class: "disk_usage", error_signature: "data_gt_80pct" },
+      impact: "数据目录已分配 51.2 GiB，离 60 GB 线 8.8 GiB",
+    })]);
+    renderSection();
+    // args 无 source → 标题显「—」(二审评审同款读数);条目仍在需裁决 tab
+    expect(await screen.findByText("Source — needs your ruling")).toBeTruthy();
+    // 只隐藏停用键及其后果行(OCR-2321-3:watch 是盘账本条目唯一的人裁出口)
+    expect(screen.queryByRole("button", { name: "Disable" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Watch for/ })).not.toBeNull();
+    expect(screen.queryByText(/stops downloading/)).toBeNull();
+    expect(screen.queryByText(/no reminders for/)).not.toBeNull();
+  });
+});
+
 describe("OpsPendingSection — #1218 ② watch 天数档位", () => {
   it("下拉选 30 天 → decide 带 { days: 30 },键与后果文案随档位", async () => {
     vi.mocked(getOpsItems).mockResolvedValue([mkItem()]);

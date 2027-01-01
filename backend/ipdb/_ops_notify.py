@@ -110,7 +110,7 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
     发得出去时说(partial 与通用两处一起改)。"""
     source = _source_of(key)
     item = _item_of_key(key)
-    sig = key.split("|")[2]
+    probe_class, sig = key.split("|")[1:3]
     card = _lark.decide_card(item) if item is not None else None
     # #1604 ③:卡片腿真在场 = 条目在飞 且 飞书应用凭据齐(缺凭据
     # _deliver 发不出卡,文案不能再承诺「Lark 卡片上裁」——文本里
@@ -131,6 +131,22 @@ def _render_event(key: str, kind: str, outcome: str | None) -> dict:
             "title": f"ipradar: {source} 源要 key",
             "body": (f"{source} 源连续返回 401/403(缺令牌)。"
                      "去设置→源 填 token。"),
+        }
+    if probe_class == "disk_usage":
+        # PR #2321 评审 OCR-2321-3(按 #2178 R3 先例,本 PR 同理由修):
+        # 盘账本条目不是「源持续异常」,停用/继续观察的按钮语义不成立
+        # (机器只报不删,测量建言人裁终局)。文案单独分支;卡照附——
+        # _lark.decide_card 对这类条目只陈述不带两键(r2 OCR-2321-1:
+        # 不附卡则那条分支在生产不可达,两处注释也对不上)。
+        # 越线/预警分叉(PR #2321 二审 P2 = OCR-2321-2):over 档不再
+        # 低报成「到预警档」。
+        occupied = ("已超 60 GB 线" if sig == "data_over_limit"
+                    else "到预警档")
+        return {
+            "title": f"ipradar: 待裁 {source}(数据目录对 60 GB 线)",
+            "body": (f"数据目录占用{occupied}({sig})。"
+                     + _lark.DISK_LEDGER_TAIL),
+            "card": card,
         }
     if sig == "exclusive_rate_low":
         # PR #2178 二轮评审 R3:exclusive_rate_low 不走「停用 / 继续观察」
