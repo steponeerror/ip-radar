@@ -960,3 +960,79 @@ def test_round_end_rebuild_from_raw_leaves_no_list(tmp_path):
     plan2.close()
 
 
+@pytest.mark.parametrize("when", ["before", "after", "meta"])
+def test_round_end_crash_windows_converge(when, tmp_path, monkeypatch):
+    """T-D8 三处崩溃窗(设计稿 §3.2 崩溃表):①rename 前抛 ②rename 真做
+    后抛 ③write_meta 真做后抛——异常一路抛出(用例接住);盘上处于无害
+    一侧(meta 指旧版,或新版完整)、每键查询不抛;同一喂入再跑一轮收敛:
+    清单发布、untouched == n、tmp 清掉;②窗钉「目标已存在且 meta 不引用
+    → 先删再 rename」(崩溃窗留下的目录被整目录换掉)。替身只打公开名
+    (os.rename 按 dst 名只拦清单落位那一次;write_meta 崩在真做后)。"""
+    from ipdb._hashretention import _store as store_mod
+
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    armed = {"on": True}
+    real_rename = os.rename
+
+    def fake_rename(src, dst):
+        hit = armed["on"] and f"{S}.lmdb.2" in str(dst)
+        armed["on"] = False
+        if hit and when == "before":
+            raise RuntimeError("crash")
+        real_rename(src, dst)
+        if hit and when == "after":
+            raise RuntimeError("crash")
+
+    monkeypatch.setattr(os, "rename", fake_rename)
+    if when == "meta":
+        real_write_meta = store_mod.write_meta
+        fired = {"n": 0}
+
+        def fake_write_meta(r, m):
+            real_write_meta(r, m)
+            rec2 = m.get("sources", {}).get(S)
+            if fired["n"] == 0 and isinstance(rec2, dict) \
+                    and rec2.get("list") == 2:
+                fired["n"] += 1
+                raise RuntimeError("crash")
+
+        monkeypatch.setattr(store_mod, "write_meta", fake_write_meta)
+
+    plan = _round_plan(root)
+    with pytest.raises(RuntimeError, match="crash"):
+        store.apply_round(
+            S, T_R2,
+            plan.filter(lambda: iter(rows), stop_requested=lambda: False),
+            epoch=6, plan=plan)
+
+    rec = read_meta(root)["sources"][S]
+    assert rec["list"] == (2 if when == "meta" else 1)
+    with _list.open_list_read(
+            _list.list_dir(root, S, rec["list"])).begin() as txn:
+        assert txn.stat()["entries"] == 3              # 目录打得开、键都在
+    with RetentionReader.open(root) as rd:
+        for r in rows:
+            rd.lookup(r["k"])                          # 查询不受崩溃影响
+    if when == "after":
+        (_list.list_dir(root, S, 2) / "stale.marker").write_bytes(b"")
+
+    plan2 = _round_plan(root)
+    report = store.apply_round(
+        S, T_R3,
+        plan2.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=7, plan=plan2)
+    assert report.list_seq == _list.max_seq(root, S)
+    assert (report.untouched, report.gone) == (3, 0)
+    assert _no_tmp_left(root)
+    meta = read_meta(root)
+    assert meta["sources"][S]["list"] == report.list_seq
+    assert meta["sources"][S]["last_delta"] == {"baseline": "list",
+                                                "untouched": 3, "gone": 0}
+    if when == "after":
+        assert not (_list.list_dir(root, S, 2)
+                    / "stale.marker").exists()         # 先删整目录再 rename
