@@ -97,11 +97,6 @@ def _module_refs_private(node: ast.stmt, module: str) -> bool:
     return False
 
 
-def count_imports(repo: Path, module: str) -> dict[str, int]:
-    """在 tests / scripts 两个 scope 里数对 `ipdb.<module>` 的私名 import 语句数。"""
-    return count_all(repo, [module])[module]
-
-
 def count_all(repo: Path, modules: list[str]) -> dict[str, dict[str, int]]:
     """一次遍历数全部 modules(每文件每 scope 只 parse 一遍;22 个模块
     分头数会把全仓 parse 22 遍,#2385 首跑实测超时后才改成一趟)。"""
@@ -130,8 +125,9 @@ def load_baseline(path: Path) -> dict:
 def compare(repo: Path, baseline: dict) -> list[str]:
     """返回红项列表(空 = 绿)。只增不减:条数 > 基线才红。"""
     errors: list[str] = []
+    counts = count_all(repo, list(baseline["counts"]))
     for module, base_counts in sorted(baseline["counts"].items()):
-        now = count_imports(repo, module)
+        now = counts[module]
         for scope, base_n in base_counts.items():
             if now[scope] > base_n:
                 errors.append(
