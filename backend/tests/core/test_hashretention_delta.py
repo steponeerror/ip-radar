@@ -1,0 +1,238 @@
+"""哈希留档两版清单比对(票 #2356,S1):清单环境帮手 `_list`。
+
+钉什么(设计稿 docs/reports/2026-12-29-hash-retention-scale/
+design-hashret-delta-2027-01-02.md §3.1–§3.3;任务书 task-S1-list.md):
+- L1 写读回环:临时目录开写 → bulk_put 乱序喂 → seal → publish →
+  open_list_read 重开,条数 / 键序 / 逐条值 / data.mdb 全对;
+- L2 publish 原子换名:旧 tmp 路径消失、新路径能开;fsync_dir 对目录
+  不抛、对不存在的路径抛 OSError;
+- L3 open_list_read 共享句柄:同路径同对象(is)、异路径异对象;
+- L4 prune 留两版(删 ≤ keep_latest−2)与 clear_orphan_tmp 属主判定
+  (own 留、同 pid 非 own 删、别的活 pid 留、死 pid 删)。
+
+全部 tmp_path,零网络;重命令过 memlock。
+"""
+import hashlib
+import os
+import random
+from pathlib import Path
+
+import lmdb
+import pytest
+
+from ipdb._hashretention import _list
+from ipdb._hashretention._layout import RetentionError, hash_prefix
+
+S = "s1"
+
+# 测试缝:门在 prlimit --as=1.5 GB 下跑,4 GiB 虚拟预留开不了;生产走
+# 缺省 LIST_MAP_SIZE(见 open_list_write docstring)。
+TEST_MAP_SIZE = 16 << 20
+
+
+def _pairs(n: int) -> list[tuple[bytes, bytes]]:
+    """清单记录形状(设计稿 §3.1):键 = 32 字节 sha256(标准写法),
+    值 = 16 字节内容指纹 ‖ hash_prefix(算法号 1 字节 + 原始摘要)。"""
+    rng = random.Random(7)
+    out = []
+    for i in range(n):
+        canon = f"sha256:{hashlib.sha256(str(i).encode()).hexdigest()}"
+        key = hashlib.sha256(canon.encode()).digest()
+        val = hashlib.sha256(f"fp{i}".encode()).digest()[:16] + hash_prefix(canon)
+        out.append((key, val))
+    rng.shuffle(out)
+    return out
+
+
+def test_list_write_readback(tmp_path):
+    tmp = _list.tmp_dir(tmp_path, S)
+    env = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+    pairs = _pairs(10_005)
+    assert _list.bulk_put(env, pairs) == 10_005
+    _list.seal(env)
+    target = _list.list_dir(tmp_path, S, 1)
+    _list.publish(tmp, target)
+    assert (target / "data.mdb").exists()
+
+    renv = _list.open_list_read(target)
+    with renv.begin() as txn:
+        assert txn.stat()["entries"] == 10_005
+        cur = txn.cursor()
+        keys = []
+        ok = cur.first()
+        while ok:
+            keys.append(cur.key())
+            ok = cur.next()
+        assert keys == sorted(keys)                      # 游标键序单调
+        assert len(set(keys)) == len(keys)                   # 无重复
+        by_key = dict(pairs)
+        for k in keys:                                   # 逐条值相等
+            assert txn.get(k) == by_key[k]
+
+
+def test_publish_renames_atomically(tmp_path):
+    tmp = _list.tmp_dir(tmp_path, S)
+    env = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+    _list.bulk_put(env, _pairs(3))
+    _list.seal(env)
+    target = _list.list_dir(tmp_path, S, 2)
+    _list.publish(tmp, target)
+    assert not tmp.exists()                              # 旧 tmp 路径不存在
+    renv = _list.open_list_read(target)                  # 新路径能开
+    with renv.begin() as txn:
+        assert txn.stat()["entries"] == 3
+
+    _list.fsync_dir(target)                              # 目录不抛
+    with pytest.raises(OSError):
+        _list.fsync_dir(target / "no-such-path")         # 缺路径抛 OSError
+
+
+def test_open_list_read_shares_handle(tmp_path):
+    a = _list.list_dir(tmp_path, S, 1)
+    b = _list.list_dir(tmp_path, S, 2)
+    for d in (a, b):                                     # 真环境:空目录开不了
+        tmp = _list.tmp_dir(tmp_path, S)
+        env = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+        _list.bulk_put(env, _pairs(1))
+        _list.seal(env)
+        _list.publish(tmp, d)
+    env_a1 = _list.open_list_read(a)
+    env_a2 = _list.open_list_read(a)
+    assert env_a1 is env_a2                              # 同路径同对象
+    assert _list.open_list_read(b) is not env_a1         # 异路径异对象
+
+
+def test_prune_and_clear_orphan_tmp(tmp_path):
+    for seq in range(1, 5):
+        d = _list.list_dir(tmp_path, S, seq)
+        d.mkdir(parents=True)
+        (d / "data.mdb").write_bytes(b"")
+
+    removed = _list.prune(tmp_path, S, keep_latest=4)
+    assert {p.name for p in removed} == {f"{S}.lmdb.1", f"{S}.lmdb.2"}
+    assert _list.max_seq(tmp_path, S) == 4
+    assert not _list.list_dir(tmp_path, S, 1).exists()
+    assert not _list.list_dir(tmp_path, S, 2).exists()
+    assert _list.list_dir(tmp_path, S, 3).exists()
+    assert _list.list_dir(tmp_path, S, 4).exists()
+    assert _list.seq_of(_list.list_dir(tmp_path, S, 3)) == 3
+
+    own = _list.tmp_dir(tmp_path, S)                     # 本进程本轮的
+    sibling = tmp_path / "lists" / f"{S}.tmp.{os.getpid()}.xyz"
+    sibling.mkdir()                                      # 本进程别的失败残留:只留 own → 删
+    alive = tmp_path / "lists" / f"{S}.tmp.1.alive"
+    alive.mkdir()                                        # 别的活进程(pid 1 恒在):留
+    dead = tmp_path / "lists" / f"{S}.tmp.999999999.dead"
+    dead.mkdir()                                         # pid 必不存在的孤儿:删
+    assert _list.clear_orphan_tmp(tmp_path, S, own=own) == 2
+    assert own.exists()                                  # own 留
+    assert alive.exists()                                # 活 pid 留
+    assert not sibling.exists()                          # 同 pid 非 own 删
+    assert not dead.exists()                             # 死 pid 删
+
+
+def test_max_seq_and_prune_skip_unparseable_seq(tmp_path):
+    """序号解不出的目录名:跳过不炸,与 clear_orphan_tmp 口径一致。"""
+    for seq in (1, 3):
+        _list.list_dir(tmp_path, S, seq).mkdir(parents=True)
+    junk = _list.lists_dir(tmp_path) / f"{S}.lmdb.notanum"
+    junk.mkdir()
+    assert _list.max_seq(tmp_path, S) == 3
+    removed = _list.prune(tmp_path, S, keep_latest=3)
+    assert [p.name for p in removed] == [f"{S}.lmdb.1"]
+    assert junk.exists()                                 # 坏名字不动
+
+
+def test_tmp_dir_fsyncs_root_on_first_lists_creation(tmp_path, monkeypatch):
+    """首次建 lists/ 时 fsync 留档根;已在时不重复。"""
+    calls = []
+    monkeypatch.setattr(_list, "fsync_dir", lambda p: calls.append(Path(p)))
+    _list.tmp_dir(tmp_path, S)
+    assert calls == [tmp_path]
+    calls.clear()
+    _list.tmp_dir(tmp_path, S)                           # lists/ 已在
+    assert calls == []
+
+
+def test_clear_orphan_tmp_own_matched_by_name(tmp_path):
+    """own 按目录名比对:root 含符号链接 / 相对段时本轮自己的目录不被误删。"""
+    own = _list.tmp_dir(tmp_path, S)
+    link = tmp_path / "root-link"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    assert _list.clear_orphan_tmp(link, S, own=own) == 0
+    assert own.exists()                                  # 拼写不同、名字相同 → 留
+    assert _list.clear_orphan_tmp(tmp_path, S, own=own.relative_to(tmp_path)) == 0
+    assert own.exists()                                  # 相对段同理
+
+
+def test_seal_closes_env_when_sync_raises():
+    """sync 抛异常也要关环境(try/finally)。"""
+    class _Boom:
+        closed = False
+
+        def sync(self, force):
+            raise RuntimeError("sync boom")
+
+        def close(self):
+            self.closed = True
+
+    env = _Boom()
+    with pytest.raises(RuntimeError):
+        _list.seal(env)
+    assert env.closed
+
+
+def test_bulk_put_nondefault_batch_and_abort(tmp_path):
+    """非缺省 batch 逐批 commit;异常路径 abort 已提交的批保留、句柄仍可用。"""
+    tmp = _list.tmp_dir(tmp_path, S)
+    env = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+    pairs9 = _pairs(9)                                   # 同表内键互异;取尾两条做新键
+    assert _list.bulk_put(env, pairs9[:7], batch=3) == 7
+    with env.begin() as txn:
+        assert txn.stat()["entries"] == 7
+    extra = pairs9[7:]
+
+    def _boom():
+        yield extra[0]
+        yield (b"", b"x")                                # 空键:中途 lmdb.BadValsizeError
+
+    with pytest.raises(lmdb.Error):
+        _list.bulk_put(env, _boom(), batch=1)
+    with env.begin() as txn:                             # 提交过的批在,炸掉的批没进
+        assert txn.stat()["entries"] == 8
+    assert _list.bulk_put(env, extra[1:], batch=1) == 1
+    with env.begin() as txn:
+        assert txn.stat()["entries"] == 9
+
+
+def test_clear_orphan_tmp_skips_unparseable(tmp_path):
+    """名字解不出 pid 的 tmp 目录:不动(宁留不删)。"""
+    keep1 = _list.lists_dir(tmp_path) / f"{S}.tmp.onlyone"       # 段数不够
+    keep2 = _list.lists_dir(tmp_path) / f"{S}.tmp.notanint.x"    # pid 非数字
+    keep1.mkdir(parents=True)
+    keep2.mkdir()
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+    assert keep1.exists() and keep2.exists()
+
+
+def test_tmp_dir_rejects_bad_source_name(tmp_path):
+    # 校验器(check_source_name)拦:空名、"."、".."、含 / 、含 NUL;点号不拦。
+    for bad in ("a/b", "..", ".", "", "a\x00b"):
+        with pytest.raises(RetentionError):
+            _list.tmp_dir(tmp_path, bad)
+
+
+def test_empty_states(tmp_path):
+    """空态:lists/ 不存在或为空时 max_seq None、prune []、clear_orphan 0。"""
+    assert _list.max_seq(tmp_path, S) is None
+    assert _list.prune(tmp_path, S, keep_latest=1) == []
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+    _list.lists_dir(tmp_path).mkdir()                    # lists/ 存在但为空
+    assert _list.max_seq(tmp_path, S) is None
+    assert _list.prune(tmp_path, S, keep_latest=1) == []
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+
+
+def test_default_batch_pinned():
+    """DEFAULT_BATCH 一变,M1(batch 边界相关)就测不出,钉住。"""
+    assert _list.DEFAULT_BATCH == 2000
