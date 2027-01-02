@@ -639,8 +639,11 @@ def test_mincore_resident_map_over_2gb_sparse(tmp_path):
     4.3 GB,WSL2 内核对越界 unmap 回 SIGSEGV 而非 EINVAL,进程段错误。
     文件 < 2 GB 时低 32 位不截断,所以 #2196 落地以来从未踩到。修复 =
     给 mmap / munmap / mincore 显式设 argtypes;本测试用 5 GiB 稀疏文件
-    (os.truncate,不占盘)走同一路径,断言返回的页数 = 对齐后全长
-    (带 bug 时 mincore 在短映射上传全长会 ENOMEM → 函数回 None)。"""
+    (os.truncate,不占盘)走同一路径,断言返回的页数 = 对齐后全长。
+    带 bug 时 `finally` 的全长 munmap 先把进程打死(2027-01-02 变异实测:
+    摘掉 mmap.argtypes 后本测试 rc=139 段错误,pytest 无任何报告输出,
+    stderr 空;WSL2 内核对越界 unmap 回 SIGSEGV 而非 EINVAL);不死的
+    内核上才以 None 落到下面的断言。"""
     p = tmp_path / "sparse-over-2gb.bin"
     fd = os.open(p, os.O_WRONLY | os.O_CREAT)
     try:
@@ -648,7 +651,9 @@ def test_mincore_resident_map_over_2gb_sparse(tmp_path):
     finally:
         os.close(fd)
     m = bench_query_speed._mincore_resident_map(p)
-    assert m is not None, "mincore 在 > 2 GB 文件上返回 None(mmap 长度被截断)"
+    assert m is not None, ("mincore 在 > 2 GB 文件上返回 None(mmap 长度"
+                           "被截断;带 bug 时更常见的形态是全长 munmap 先"
+                           "段错误 rc=139)")
     import mmap
 
     page = mmap.PAGESIZE
