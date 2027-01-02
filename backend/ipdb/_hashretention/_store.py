@@ -100,13 +100,13 @@ _log = logging.getLogger(__name__)
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
 
 # #2344 SIGTERM 停止旗标:archive 子进程的信号处理器(__main__
-# ._sigterm_to_stop_flag)只置位、不抛异常——旧口径当场抛 SystemExit 会落
+# ._signal_to_stop_flag)只置位、不抛异常——旧口径当场抛 SystemExit 会落
 # 在 GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
 # writer.close() 把挂起缓冲重放进压缩器第二遍,写出「带完整 trailer 的毒
 # 化文件」,该源永久 RetentionError corrupt gzip member。置位后由
-# apply_round 的归档循环在两次写入之间的安全点(每组处理完)检查、从安
-# 全点抛 SystemExit 交既有 BaseException 清理路径。进程内归档路径从不置
-# 位,行为不变。
+# apply_round 的归档循环在两次写入之间的安全点(每组循环体开头,跳过分
+# 支也覆盖)检查、从安全点抛 SystemExit 交既有 BaseException 清理路径。
+# 进程内归档路径从不置位,行为不变。
 _stop_requested = False
 
 
@@ -711,6 +711,15 @@ class RetentionStore:
             progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():
+                    # #2344(review-2349 P2-2):停止旗标只在安全点检查,安全点
+                    # = 每组循环体最前——从这里抛 SystemExit,既有 BaseException
+                    # 清理路径接手(登记死哨兵、writer.close() 把已写行落成完
+                    # 整 gzip 成员,用例 20 语义),SIGTERM / SIGINT 打不进
+                    # GzipFile 写入临界区。摆在循环体头而非尾:跳过分支(continue)也过安全点,
+                    # stop 后不再多算一组。宽限期后被 SIGKILL 留下的截断尾巴交
+                    # truncate_partial_tail(_raw.py)处理。
+                    if stop_requested():
+                        raise SystemExit(1)
                     old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
                     if applied_ts and old0 is not None \
                             and decode_stats(old0).last_listed_ts in applied_ts:
@@ -839,14 +848,6 @@ class RetentionStore:
                             # 1800 秒从现在起算。收工分支在 with 内 return,
                             # 走不到这里。
                             last_yield = time.monotonic()
-                    # #2344:停止旗标只在两次写入之间的安全点(每组处理完)
-                    # 检查——从这里抛 SystemExit,既有 BaseException 清理路径
-                    # 接手(登记死哨兵、writer.close() 把已写行落成完整 gzip
-                    # 成员,用例 20 语义),信号永远打不进 GzipFile 写入临界
-                    # 区。宽限期后被 SIGKILL 留下的截断尾巴交
-                    # truncate_partial_tail(_raw.py)处理。
-                    if stop_requested():
-                        raise SystemExit(1)
                 if writer is not None:
                     writer.close()                # flush + gzip 结尾 + fsync(§7 步 5)
                     writer_closed = True

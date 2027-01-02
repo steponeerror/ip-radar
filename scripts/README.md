@@ -128,7 +128,7 @@
 - `eval_rerun_diff.sh` — 评估重跑差异(源清单缺省从登记表现算,`--sources` 覆盖)
 - `export_social_preview.py` — 社交预览图导出
 - `feeds_manifest.py` — 源清单导出与 fixtures 对账
-- `fix_hashretention_gzip_replay.py` — 修 #2344 类毒化 gzip 成员(哈希留存原始证据;CRC 对不上拒绝修,原子替换留 .before)
+- `fix_hashretention_gzip_replay.py` — 修 #2344 类毒化 gzip 成员(哈希留存原始证据;CRC 对不上拒绝修,整文件进内存、超 1 GiB 拒绝退 2;原子替换留 .before,已存在且不同另存 .before-<sha256 前 8 位>)
 - `fusion_replay_gate.py` — fusion 重放门(backend 多处点名)
 - `generate_third_party_notices.py` — 生成第三方声明
 - `glm-smoke.py` — GLM 模型冒烟(部署与运营轮)

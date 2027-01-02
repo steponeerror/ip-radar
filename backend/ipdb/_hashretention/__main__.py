@@ -219,7 +219,7 @@ def _child_sink(root):
     return sink
 
 
-def _sigterm_to_stop_flag(signum, frame):
+def _signal_to_stop_flag(signum, frame):
     # #2344(取代 #2203 N3 的「SIG_IGN 再抛 SystemExit」闭包):只置停止
     # 旗标、不抛任何异常——旧做法 SystemExit 可以落在
     # GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
@@ -227,10 +227,10 @@ def _sigterm_to_stop_flag(signum, frame):
     # 的毒化文件」,该源永久 RetentionError corrupt gzip member(#2244 CI
     # 间歇红的根因)。置位后由 _store.apply_round 的归档循环在两次写入之
     # 间的安全点检查、从安全点抛 SystemExit 交既有清理路径(登记死哨兵,
-    # 续做轮按跳过集接上)。置旗幂等,第二次 SIGTERM 再置一次无害,不再
-    # 需要 SIG_IGN;宽限期后监督线程的 SIGKILL 兑底仍在,截断尾巴交
-    # truncate_partial_tail。
-    request_stop()
+    # 续做轮按跳过集接上)。置旗幂等,再收到一次信号再置一次无害,不再
+    # 需要 SIG_IGN;宽限期后监督线程的 SIGKILL 兜底仍在,截断尾巴交
+    # truncate_partial_tail。SIGTERM 与 SIGINT 同接(OCR-2349-3,
+    # review-2349 P2-5):交互手跑时 Ctrl-C 与 kill 同一条干净退出路。
 
 
 def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
@@ -262,7 +262,8 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     sink = _child_sink(root)
     prev_sink = set_stage_sink(sink)
 
-    signal.signal(signal.SIGTERM, _sigterm_to_stop_flag)
+    signal.signal(signal.SIGTERM, _signal_to_stop_flag)
+    signal.signal(signal.SIGINT, _signal_to_stop_flag)
     try:
         rep = _hook.archive_keys_base(
             source_name, keys_base, root=root,

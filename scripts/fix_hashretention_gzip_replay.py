@@ -20,8 +20,14 @@ deflate(D[:p])(zlib.compressobj(9, DEFLATED, -MAX_WBITS, DEF_MEM_LEVEL, 0)
 拒绝,原字节一个不动。
 
 退出码:0 = 已修复;1 = 本来就干净,无事可做;2 = 拒绝(找不到唯一确定
-性证明);3 = 结构解析失败(截断/非 gzip)。写盘:原子替换(os.replace),
-原字节留 <path>.before 副本(已存在则不覆盖);--dry-run 只算不写。
+性证明,或超内存上限);3 = 结构解析失败(截断/损坏/非 gzip)。写盘:
+原子替换(os.replace),原字节留 <path>.before 副本(已存在且内容不同时
+另存 <path>.before-<sha256 前 8 位>,不覆盖旧副本);--dry-run 只算不写。
+
+内存:整文件进内存(读入 + 逐成员解出内容 + 重建字节,峰值约 3×文件
+大小),输入超过 _MAX_INPUT_BYTES(1 GiB)直接拒绝退 2——raw 桶单文件
+以 raw 上限为界不会到,更大的先分桶再修;不要对着大文件赌 OOM(review-
+2349 P3-4)。
 
 用法:python scripts/fix_hashretention_gzip_replay.py <raw.jsonl.gz> [--dry-run]
 """
@@ -35,6 +41,9 @@ import zlib
 from pathlib import Path
 
 _GZIP_HEADER_BAD = "not a gzip member"
+
+# 输入内存上限:整文件进内存(P3-4,review-2349),超限拒绝退 2
+_MAX_INPUT_BYTES = 1 << 30
 
 
 class _ParseError(Exception):
@@ -73,7 +82,13 @@ def _members(data: bytes):
     while pos < n:
         hdr_end = _header_len(data, pos)
         d = zlib.decompressobj(-zlib.MAX_WBITS)
-        content = d.decompress(data[hdr_end:])
+        try:
+            content = d.decompress(data[hdr_end:])
+        except zlib.error as exc:
+            # OCR-2349-1(review-2349 P2-1):损坏 deflate 是「解析失败」,
+            # 不许穿出去退 1 冒充「本来就干净」(退出码被调用方当判据)
+            raise _ParseError(
+                f"corrupt deflate stream at offset {pos}: {exc}") from exc
         rest = d.unused_data
         consumed = (n - hdr_end) - len(rest)
         trailer_off = hdr_end + consumed
@@ -127,7 +142,14 @@ def _plan_repair(data: bytes):
     # 只严格读重建后的末成员:前置成员原样保留,整文件读会把多成员内容
     # 串起来对不上末成员前缀(OCR-2349-1;RawWriter 跨轮以 "ab" 追加,
     # 多成员是常态,末成员 start 偏移在重建里不动)
-    if gzip_read_all(new_data[last[0]:]) != content[:p]:
+    try:
+        roundtrip = gzip_read_all(new_data[last[0]:])
+    except (OSError, EOFError, zlib.error) as exc:
+        # P2-1 同类出口:BadGzipFile(OSError)/EOFError 也是解析失败(退 3),
+        # 不许退 1 冒充「已干净」
+        raise _ParseError(
+            f"rebuilt member does not parse ({exc}); refusing") from exc
+    if roundtrip != content[:p]:
         raise ValueError("rebuilt member does not strictly round-trip; refusing")
     return (len(ms) - 1, p, len(content) - p, new_data)
 
@@ -145,6 +167,10 @@ def repair_file(path: Path, dry_run: bool = False):
         return (2, {"file": str(path), "status": "refused",
                     "reason": "refusing to operate on a derived/backup file"})
     data = path.read_bytes()
+    if len(data) > _MAX_INPUT_BYTES:
+        return (2, {"file": str(path), "status": "refused",
+                    "reason": f"file is {len(data)} bytes, over the in-memory "
+                             f"cap {_MAX_INPUT_BYTES}; refusing (P3-4)"})
     sha_before = hashlib.sha256(data).hexdigest()
     try:
         plan = _plan_repair(data)
@@ -168,8 +194,13 @@ def repair_file(path: Path, dry_run: bool = False):
     if dry_run:
         summary["dry_run"] = True
         return (0, summary)
+    # 证据永不灭失(P2-4):.before 已存在但内容不同 = 上一次修复的副本,
+    # 不许覆盖——另存带 sha 前 8 位的副本;已存在且内容相同则不重复写
     before = path.with_name(path.name + ".before")
     if not before.exists():
+        _atomic_write(before, data)
+    elif before.read_bytes() != data:
+        before = path.with_name(f"{path.name}.before-{sha_before[:8]}")
         _atomic_write(before, data)
     _atomic_write(path, new_data)
     summary["before"] = str(before)

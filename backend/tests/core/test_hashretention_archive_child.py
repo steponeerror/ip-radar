@@ -26,7 +26,7 @@ from pathlib import Path
 import psutil
 import pytest
 
-from ipdb import _revindex, _strkeys
+from ipdb import _revindex, _strkeys, _tasks
 from ipdb._hashretention import _hook, _raw
 from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionUnavailable,
                                          default_root, index_base, lag_path,
@@ -238,10 +238,11 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
 
 
 def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
-                                                                monkeypatch):
+                                                                monkeypatch,
+                                                                caplog):
     """N3(#2203 四轮):生产接线 = stop_seed 先置事件再 terminate,
     监督线程最迟 1 秒后在轮询路径再 terminate 一次——子进程吃到两次
-    SIGTERM。#2344 起处理器(_sigterm_to_stop_flag)只置停止旗标、置旗幂等,
+    SIGTERM。#2344 起处理器(_signal_to_stop_flag)只置停止旗标、置旗幂等,
     第二次 SIGTERM 再置一次无害;登记写成死哨兵(pid 0)或已清,下一轮能
     续做完。"""
     monkeypatch.setenv(SWITCH, "1")
@@ -276,11 +277,24 @@ def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
         pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     # 生产关停路:stop_seed 先置 _seed_stop(此处同一 Event)再 terminate
     # 子进程;第二次 terminate 来自监督线程的轮询检查点。
-    stop_event.set()
-    _hook.stop_seed()
-    t.join(timeout=120)
+    stop_t0 = time.monotonic()
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._hashretention._hook"):
+        stop_event.set()
+        _hook.stop_seed()
+        t.join(timeout=120)
+    join_elapsed = time.monotonic() - stop_t0
     assert not t.is_alive()
+    # review-2349 P2-2:停发到收尸完成必须在 SIGTERM 宽限期内——超期说明
+    # 安全点没起作用(子进程卡死在写临界区被 SIGKILL,走 truncate 而非
+    # 干净退出)。
+    assert join_elapsed < _tasks._TERM_GRACE_S
     assert result["rep"] is None
+    # review-2349 P2-2:取消终态信息行要带子进程真实 rc=1——安全点
+    # SystemExit(1) 退出(不是 terminate 的 -15),证明 SIGTERM 确实
+    # 打进子进程并被处理器转成了干净退出。
+    assert any("cancelled (stop_event set) rc=1" in r.getMessage()
+               for r in caplog.records)
     meta = read_meta(root)
     rec = (meta.get("in_progress") or {}).get(src.name)
     assert rec is None or rec.get("pid") == 0
@@ -528,15 +542,18 @@ def test_r17_archive_cli_wires_stage_sink(tmp_path, monkeypatch, capsys):
 
 
 def test_sigterm_handler_sets_flag_without_raising():
-    """#2344:_sigterm_to_stop_flag 只置停止旗标、不抛(旧口径当场抛
-    SystemExit 会落进 GzipFile 写入临界区);置旗幂等,clear_stop 复位。"""
+    """#2344:_signal_to_stop_flag 只置停止旗标、不抛(旧口径当场抛
+    SystemExit 会落进 GzipFile 写入临界区);置旗幂等,clear_stop 复位;
+    SIGINT 与 SIGTERM 同接(OCR-2349-3,review-2349 P2-5)。"""
     from ipdb._hashretention import _store
     from ipdb._hashretention import __main__ as _arch_main
     _store.clear_stop()
     try:
-        _arch_main._sigterm_to_stop_flag(signal.SIGTERM, None)
+        _arch_main._signal_to_stop_flag(signal.SIGTERM, None)
         assert _store.stop_requested()
-        _arch_main._sigterm_to_stop_flag(signal.SIGTERM, None)   # 幂等
+        _arch_main._signal_to_stop_flag(signal.SIGTERM, None)   # 幂等
+        assert _store.stop_requested()
+        _arch_main._signal_to_stop_flag(signal.SIGINT, None)    # SIGINT 同路
         assert _store.stop_requested()
     finally:
         _store.clear_stop()
@@ -551,8 +568,8 @@ def test_c11_sigterm_in_write_raw_keeps_member_strict_readable(tmp_path,
     遍,写出「带完整 trailer 的毒化成员」(trailer 记的是前缀 C 的 crc/size,
     deflate 流解出来是 C+B),该源下一轮永久 RetentionError corrupt gzip
     member(#2244 CI 间歇红的根因;现场 dev/2340-sigterm/bt/failed-r{17,19})。
-    新口径:处理器只置停止旗标(_sigterm_to_stop_flag),apply_round 在组边
-    界安全点抛 SystemExit,清理路径把已写行落成完整成员。断言四件事——
+    新口径:处理器只置停止旗标(_signal_to_stop_flag),apply_round 在组循
+    环体开头的安全点抛 SystemExit,清理路径把已写行落成完整成员。断言四件事——
     SystemExit 从安全点抛出、归档文件 gzip 严格读通过(读尾校验
     crc32/isize,毒化即 BadGzipFile)、登记成死哨兵、同源下一轮续做完且
     verify 全绿。"""
@@ -593,7 +610,7 @@ def test_c11_sigterm_in_write_raw_keeps_member_strict_readable(tmp_path,
         return gzf
 
     monkeypatch.setattr(_raw, "open_member", _armed_open)
-    old_handler = signal.signal(signal.SIGTERM, _arch_main._sigterm_to_stop_flag)
+    old_handler = signal.signal(signal.SIGTERM, _arch_main._signal_to_stop_flag)
     _store.clear_stop()
     try:
         with pytest.raises(SystemExit):
