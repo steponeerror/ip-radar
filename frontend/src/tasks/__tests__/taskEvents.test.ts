@@ -8,7 +8,7 @@ import type { TaskState } from "../../api";
 // 票 #292:TaskProvider.tsx:58-87 的事件归并本体(applyEvent)抽成不依赖
 // React 的纯函数 reduce(态, 事件)→新态。本文件只测纯函数;React 壳的
 // 回归基线 = TaskProvider.test/ops/demo(零改动跑绿)。
-// 契约真源 = backend/ipdb/_tasks.py(Task.to_dict/Batch.to_dict)+ api.ts
+// 契约真源 = backend/ipdb/_tasks/__init__.py(Task.to_dict/Batch.to_dict)+ api.ts
 // 的 TaskEvent 联合类型;期望值逐条对拍既有 TaskProvider 测试。
 
 function task(over: Partial<TaskState> & { id: string }): TaskState {
@@ -207,13 +207,13 @@ describe("竞态④ 终态冻结分数 frozenFrac(前端专有,后端不产)", (
   });
 });
 
-describe("LOG_KEEP_LINES 两端单源(机读对拍 backend/ipdb/_tasks.py)", () => {
+describe("LOG_KEEP_LINES 两端单源(机读对拍 backend/ipdb/_tasks/__init__.py)", () => {
   it("前端常数 === 后端 _OPS_LOG_KEEP(正则抽数,后端另一半钉子=test_ops_rounds.py:949)", () => {
     // 注:不可用 new URL(rel, import.meta.url) —— Vite 会静态改写该模式为
     // dev-server URL(http://localhost/@fs/...),fileURLToPath 拒收。
     const pyPath = join(
       dirname(fileURLToPath(import.meta.url)),
-      "../../../../backend/ipdb/_tasks.py",
+      "../../../../backend/ipdb/_tasks/__init__.py",
     );
     const m = readFileSync(pyPath, "utf8").match(/^\s*_OPS_LOG_KEEP\s*=\s*(\d+)/m);
     expect(m).not.toBeNull();

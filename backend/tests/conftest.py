@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 # ── #1151:环境不再能把测试进程的注册表指到别处 ──
 # 写入通道(事实包 facts-1151.md,#606 取证 dev/arch-r4-scan/606/data_writes.md
 # 抓到过现行):单例 UpdateManager 的 worker 是 daemon 线程
-# (backend/ipdb/_tasks.py:401),任何一条没把 _startup 打桩的 lifespan 测试
+# (backend/ipdb/_tasks 的 _worker daemon 线程),任何一条没把 _startup 打桩的 lifespan 测试
 # 都会把真源的下载+重建排进全局队列;测试结束后线程继续跑,写的目录是
 # import 期冻结的那个。旧判定「IP_RADAR_DATA_DIR 未设才兜底」意味着「环境
 # 指着真 backend/data 跑全量」时后台线程就写真目录。现在改为:未显式设
@@ -139,7 +139,7 @@ def _inventory_diff(before, after):
 # 记入台账(只包公开名,不碰私名,#557 patch 基线门)。已知盲区(审计
 # 钩子是进程级的,以下三类都看不见):①经子进程泄漏出去的写入(env 泄
 # 给 child pytest)——这类漏网原来也主要靠 #909 顶部兜底拦住;②重建
-# 子进程车道(backend/ipdb/_tasks.py,IP_RADAR_REBUILD_SUBPROCESS=1,
+# 子进程车道(backend/ipdb/_tasks,IP_RADAR_REBUILD_SUBPROCESS=1,
 # 缺省关)在独立进程里建库;③_batch_pool 的 spawn worker
 # (backend/ipdb/_batch_pool.py)同样在独立进程里。②③缺省分支不触发,
 # 且 conftest 顶部已把数据目录钉进 tmp,子进程泄出去写的也是 tmp。
@@ -823,7 +823,7 @@ def pytest_collection_modifyitems(config, items):
 
 
 # ── 后台重建打桩(#1226/#1229)──
-# 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks.py:401 一带)
+# 真 _startup 会把源重建批排上单例 manager,daemon worker(_tasks._worker)
 # 在用例结束后台续跑:后续用例的 tracemalloc 窗口被它的重建分配污染
 # (test_strkeys 堆峰值门实测 66.4 MiB ≫ 24 MiB 预算,CI 49802550898 /
 # 49802938416 两次红 61.5/97.8 MiB),caplog 也会捕到后台的
@@ -841,7 +841,7 @@ def no_background_startup(monkeypatch):
 # ── 在飞任务泄漏守卫(#1230 方案 B,全套件 autouse)──
 # 五次泄漏事故(#604/#606/#611/#1226/#1229)全是同一根因:某用例把任务
 # 排上单例 UpdateManager(真 _startup 冷/温支、或直接 enqueue)后结束,
-# daemon worker(_tasks.py:401 一带,无 shutdown/join 口)带着任务后台
+# daemon worker(_tasks._worker,无 shutdown/join 口)带着任务后台
 # 续跑——红历史上爆在下游文件(跨文件污染,人工归因多轮)。本夹具在
 # 每个用例 teardown 断言:单例 manager 上没有**本用例新增**的在飞任务
 # (state ∈ TASK_STATES_IN_FLIGHT,backend/ipdb/_task_state.py:54-55),

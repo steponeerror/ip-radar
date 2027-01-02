@@ -116,9 +116,7 @@
    "_merge.py:300-310": 1
   },
   "backend/ipdb/_sources/_base.py": {
-   "_lmdb.py:667": 1,
-   "_tasks.py:174": 1,
-   "_tasks.py:461-467": 1
+   "_lmdb.py:667": 1
   },
   "backend/ipdb/_sources/_lmdb.py": {
    "_base.py:360-368": 2,
@@ -175,10 +173,6 @@
   },
   "backend/ipdb/_strkeys.py": {
    "tests/source_infra/test_reader_pair.py:146-149": 1
-  },
-  "backend/ipdb/_tasks.py": {
-   "cloud_ranges.py:367": 1,
-   "frontend/src/tasks/progress.ts:33": 1
   },
   "backend/ipdb/_warm.py": {
    ":1": 1

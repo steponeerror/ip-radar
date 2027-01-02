@@ -185,7 +185,7 @@ def test_agree_real_dispatch_registry(admin_env, client_as_admin, items,
         def snapshot(self):
             # #1230 在飞守卫(no_inflight_leaks)teardown 会读它;本用例不往
             # 真 manager 排任务(单例被本桩换掉),返回空快照即可。形状照抄
-            # backend/ipdb/_tasks.py:569-583 的 snapshot()。
+            # backend/ipdb/_tasks 的 snapshot()。
             return {"tasks": [], "batch": None, "logs": {}}
 
     monkeypatch.setattr(_registry, "manager", _FakeManager())
