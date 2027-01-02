@@ -6,7 +6,8 @@
 
 地图(#2388 波 4,包化):
 - 职责:键表查询层与建表 / 重建 / 预热编排(正文是原 ``_keytable.py`` 原文)。
-- 入口:包外只用 ``__all__`` 里的名字;CLI 走 ``python -m ipdb._keytable``
+- 入口:组合根(生产代码)只用 ``__all__`` 里的名字;tests 与 scripts 照旧
+  直连;CLI 走 ``python -m ipdb._keytable``
   (建表子进程车道 ``_spawn_build`` 也走这条)。
 - 改它先读:文档仓 docs/reports/2027-01-02-restructure/design-revised.md
   §2.1、backend/tests/lookup/test_keytable_wiring.py。
@@ -1653,10 +1654,6 @@ def bloom_miss(key_info) -> bool | None:
     except Exception as err:
         _note_degrade(err)
         return None
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 
 # ── 包出口(#2388 波 4:单文件包,包外只用 __all__ 里的名字)──
