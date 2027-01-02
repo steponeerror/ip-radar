@@ -230,7 +230,7 @@ def test_gate_refuses_below_min_free(tmp_path):
     _bytes_file(tmp_path, 10_000_000_000)
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "20", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "20", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
     )
@@ -271,7 +271,7 @@ def test_reserve_gb_within_headroom_runs(tmp_path):
     _bytes_file(tmp_path, 25_000_000_000)
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "20", "--reserve-gb", "4", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "20", "--reserve-gb", "4", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--watchdog", "off", "--lane", f"t2040-{os.getpid()}",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
@@ -291,7 +291,7 @@ def test_min_free_zero_disables_gate(tmp_path):
     _bytes_file(tmp_path, 1)
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "0", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "0", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--watchdog", "off", "--lane", f"t2040-{os.getpid()}",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
@@ -310,7 +310,7 @@ def test_min_free_zero_runs_even_when_free_unreadable(tmp_path):
     env = {"_tmp_path": tmp_path, "MEMLOCK_FREE_FILE": "/nonexistent"}
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "0", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "0", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--watchdog", "off", "--lane", f"t2040-{os.getpid()}",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
@@ -328,7 +328,7 @@ def test_leading_zero_reserve_counts_as_decimal(tmp_path):
     _bytes_file(tmp_path, 29_000_000_000)
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "20", "--reserve-gb", "010", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "20", "--reserve-gb", "010", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
     )
@@ -340,7 +340,7 @@ def test_gate_refuses_when_free_unreadable(tmp_path):
     env = {"_tmp_path": tmp_path, "MEMLOCK_FREE_FILE": "/nonexistent"}
     ran = tmp_path / "ran"
     r = _run(
-        ["--min-free-gb", "20", "--wait", "20", "--min-avail", "0",
+        ["--min-free-gb", "20", "--wait", "20", "--min-avail", "0", "--peak-mb", "0",
          "--", "bash", "-c", f"echo RAN > '{ran}'"],
         env,
     )
