@@ -38,7 +38,10 @@ def _run_git(args: list[str], cwd: Path = REPO) -> str:
         ["git"] + args, cwd=cwd, capture_output=True, text=True
     )
     if proc.returncode != 0:
-        raise SystemExit(f"git {' '.join(args)} 失败:{proc.stderr.strip()}")
+        # 退 2 = git 侧意外(docstring 约定;SystemExit(字符串) 退 1 会与其它退码
+        # 混在一起,OCR-2391-6)
+        print(f"git {' '.join(args)} 失败:{proc.stderr.strip()}", file=sys.stderr)
+        raise SystemExit(2)
     return proc.stdout
 
 
@@ -82,9 +85,10 @@ def oversized_files(root: Path) -> list[str]:
     return found
 
 
-def oversized_new_functions(git_root: Path, backend_root: Path, base_ref: str) -> list[str]:
+def oversized_new_functions(git_root: Path, base_ref: str) -> list[str]:
     """相对 base_ref 在 backend/ 下新增(A/M)文件里的新函数,超 FUNC_LINE_LIMIT 的列出。
-    git_root 是 git 命令的 cwd(自检时是临时仓库);backend_root 是扫描根。"""
+    git_root 是 git 命令的 cwd 与文件根(自检时是临时仓库;真实跑法 = 仓根,
+    OCR-2391-7:backend_root 参数从未被用到,删)。"""
     changed = _run_git(
         ["diff", "--name-only", "--diff-filter=AM", base_ref, "--", "backend"],
         cwd=git_root,
@@ -113,7 +117,7 @@ def build_report(git_root: Path, backend_root: Path, base_ref: str) -> list[str]
     files = oversized_files(backend_root)
     lines += files if files else [f"(无:backend/ 下没有超过 {FILE_LINE_LIMIT} 行的文件)"]
     lines.append(f"## 相对 {base_ref} 新增的超长函数(> {FUNC_LINE_LIMIT} 行)")
-    funcs = oversized_new_functions(git_root, backend_root, base_ref)
+    funcs = oversized_new_functions(git_root, base_ref)
     lines += funcs if funcs else [f"(无:相对 {base_ref} 没有超过 {FUNC_LINE_LIMIT} 行的新函数)"]
     return lines
 
@@ -148,19 +152,25 @@ def self_test() -> int:
         git("commit", "-qm", "base")
         git("tag", "base")
 
-        # 新增:130 行的函数 + 1600 行的文件 + 未超限的函数
+        # 新增:130 行的函数 + 1600 行的文件 + 未超限的函数;
+        # 第二次提交同时改写基线已有的 small.py 保留 tiny(OCR-2391-8):
+        # 不改它的话 diff 里只有 A 文件,「M 文件与基线逐名比对」分支永远不执行。
         big_fn = "def long_one():\n" + "".join("    x = 1\n" for _ in range(129))
         (repo / "backend" / "newmod.py").write_text(big_fn + "\ndef short():\n    return 2\n")
         (repo / "backend" / "huge.py").write_text("\n" * 1600)
+        small.write_text("def tiny():\n    return 1\n\n# touched\n")
         git("add", "-A")
         git("commit", "-qm", "big")
 
         funcs = collect_functions(_parse(small.read_text(), "small.py"))
         check("collect_functions", funcs == {"tiny": 2})
         check("file limit flagged", any("huge.py: 1600" in l for l in oversized_files(repo)))
-        new = oversized_new_functions(repo, repo, "base")
+        new = oversized_new_functions(repo, "base")
         check("new long fn flagged", any("newmod.py:long_one: 130" in l for l in new))
         check("short fn not flagged", not any("short" in l for l in new))
+        # OCR-2391-8:M 文件里基线已有的函数(tiny)不算新增——这条现在真的
+        # 走过 base_text 非空的逐名比对分支了。
+        check("baseline fn in M file not flagged", not any("tiny" in l for l in new))
         report = build_report(repo, repo, "base")
         check("report has both sections",
               sum(1 for l in report if l.startswith("## ")) == 2)

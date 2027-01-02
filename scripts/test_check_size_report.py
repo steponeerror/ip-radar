@@ -41,6 +41,9 @@ def make_git_repo(tmp_path: Path) -> Path:
         big_fn + "\ndef short():\n    return 2\n"
     )
     (tmp_path / "backend" / "huge.py").write_text("\n" * 1600)
+    # 改写基线已有的 small.py 保留 tiny/old_long(OCR-2391-8):不改它的话
+    # diff 里只有 A 文件,M 文件的基线逐名比对分支不执行,old_long 断言是虚的。
+    (tmp_path / "backend" / "small.py").write_text("def tiny():\n    return 1\n" + old_long + "\n# touched\n")
     run("add", "-A")
     run("commit", "-qm", "big")
     return tmp_path
@@ -59,10 +62,11 @@ def test_report_only_exit_zero(tmp_path, capsys, monkeypatch):
 
 
 def test_baseline_functions_not_listed(tmp_path, monkeypatch):
-    """基线里已有的函数即使超长也不算「新增」。"""
+    """基线里已有的函数即使超长也不算「新增」。small.py 在第二次提交被改写
+    (M 文件),真走 base_text 非空的逐名比对分支(OCR-2391-8 同源)。"""
     repo = make_git_repo(tmp_path)
     assert not any(
-        "old_long" in l for l in csr.oversized_new_functions(repo, repo / "backend", "base")
+        "old_long" in l for l in csr.oversized_new_functions(repo, "base")
     )
 
 
