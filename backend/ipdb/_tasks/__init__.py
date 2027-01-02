@@ -1,4 +1,15 @@
-"""UpdateManager — unified trackable/abortable source-update task runner."""
+"""_tasks — 源更新任务管理器(UpdateManager)与重建子进程编排。
+
+职责:UpdateManager / Task / Batch 的唯一实现地;单例 manager 的 enqueue、
+在飞跟踪、cancel、事件发布(任务级 + batch 级)与重建子进程车道编排。
+入口:包外只用本模块 `__all__` 里的名字;任务状态字面量全集在 `_task_state`,
+这里不复制、不旁路(写入口只经 `_write_state` / `_write_batch_state`)。
+改它先读:docs/reports/2027-01-02-restructure/design-revised.md §2.1、
+.pi/skills/verify-update-manager/SKILL.md(TLC 建模与 SYNC_COMMIT 门)、
+backend/tests/core/test_vocab_contract.py(状态写入口合同)。
+不要放:状态转移表(在 `_task_state`)、下载协议细节(在 `_sources._download`)、
+运维轮与数据面逻辑(在 ops 侧)。
+"""
 import asyncio
 import inspect
 import json
@@ -19,11 +30,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
 
-from ._ops_store import atomic_write_text   # #942:代价账本原子写先例
-from . import _background   # 卡 4:自登记进后台登记处(见 __init__ 尾部)
-from ._paths import data_dir
-from ._sources._download import CancelledError, CancelToken
-from ._task_state import (
+from .._ops_store import atomic_write_text   # #942:代价账本原子写先例
+from .. import _background   # 卡 4:自登记进后台登记处(见 __init__ 尾部)
+from .._paths import data_dir
+from .._sources._download import CancelledError, CancelToken
+from .._task_state import (
     BatchState, OPS_ROUND_SOURCE, TaskState, TerminalTaskState,
     TASK_STATES_IN_FLIGHT, TASK_STATES_RUNNING_SOURCE, TASK_STATES_TERMINAL,
     TASK_STATES_WAITING, enforce_batch_transition, enforce_task_transition,
@@ -261,8 +272,8 @@ def _append_partial_feed_rows(source_name, store, feeds, errors, elapsed_s):
     循环)。
     """
     try:
-        from . import _rebuild_log
-        from ._sources._download import redact_url_in_text
+        from .. import _rebuild_log
+        from .._sources._download import redact_url_in_text
     except Exception as log_err:  # noqa: BLE001 — 契约同上
         logger.warning("rebuild-log import failed: %s", log_err)
         return
@@ -338,7 +349,7 @@ def _release_stale_key_envs_after_task(source) -> None:
     if not getattr(source, "has_keys", False):
         return
     try:
-        from . import _strkeys
+        from .. import _strkeys
         _strkeys.release_stale_key_envs(_strkeys.keys_base(source))
     except Exception:
         logger.warning("release stale key envs failed for %s: %s",
@@ -365,8 +376,8 @@ def _append_rebuild_failed_row(source_name, store, *, status, exit_code,
     同 _append_partial_feed_rows:import 与组装都包 try,任何失败只
     warning、不挡任务收尾。"""
     try:
-        from . import _rebuild_log
-        from ._sources._download import redact_url_in_text
+        from .. import _rebuild_log
+        from .._sources._download import redact_url_in_text
     except Exception as log_err:  # noqa: BLE001 — 契约同上
         logger.warning("rebuild-log import failed: %s", log_err)
         return
@@ -863,7 +874,7 @@ class UpdateManager:
             # 结束(enqueue_batch 的 finally)再推一条带实际 total 的 batch
             # 事件,批内中途新增单源也即时推 batch 事件(_enqueue_one,填充
             # 期除外)——订阅端不会停在 0/0;前端进度计算有 batch.total > 0
-            # 守卫(frontend/src/tasks/progress.ts:33),不受影响。
+            # 守卫(frontend/src/tasks/progress.ts 的 batchProgress),不受影响。
             # Hold the populate guard across the enqueue loop so a fast-first
             # source finishing mid-loop cannot null _active_batch (via
             # _settle→_maybe_finish_batch) before later tasks are enqueued —
@@ -1818,9 +1829,9 @@ class UpdateManager:
         # #901:后段还用 take_lane_timings / take_lane_mat_s(#913 修批
         # P1-1 起),函数体内任何位置再 import 会把整个名字当局部变量
         # → 提到函数开头一次(避免 UnboundLocalError)。
-        from ._sources._lmdb import (take_lane_timings, take_lane_mat_s,
+        from .._sources._lmdb import (take_lane_timings, take_lane_mat_s,
                                      set_rebuild_origin)
-        from . import _strkeys
+        from .. import _strkeys
         source = self._resolve(task.source_name)
         if source is None:
             # 防御分支,现行装配不可达(#488 评审记一笔 7,2026-11-28 查证;
@@ -1938,7 +1949,7 @@ class UpdateManager:
                     # 取钟,只能近似配对)。
                     _dl_s = round(self._clock() - t_dl0, 3)
                     try:
-                        from . import _rebuild_log
+                        from .. import _rebuild_log
                         _u = urlsplit(getattr(source, "url", "") or "")
                         _code = getattr(e, "code", None)
                         _rebuild_log.append_download_failed({
@@ -2010,7 +2021,7 @@ class UpdateManager:
                 # https?://\S+ 的一律过 _sources._download.redact_url——
                 # 源码里 token 可能藏在任意参数,逐参数白名单不做;截
                 # 200 字,空串 → None。partial_errors 只供尾摘(值 =
-                # 源侧 error_tail(e),如 cloud_ranges.py:367);家名是短
+                # 源侧 error_tail(e),如 _sources 里各源的 error_tail);家名是短
                 # 标签(文件名/家缩写,不含 URL)。store/elapsed_s 同上
                 # 方任务级行口径;family/host/status 为 null(单家失败
                 # 无单族语义,host 不适用,status 不代表整源)。逐家
@@ -2317,7 +2328,7 @@ class UpdateManager:
         done-但-部分失败按错误清单逐家一行(rebuild-only 车道跳过下载、
         partial 两字段缺省,自然不产生行)。时间取墙钟:账的窗口/留存
         (7 天读、90 天清)都按真实时刻算,不用 monotonic。"""
-        from . import _alerts
+        from .. import _alerts
         if task.source_name == "ops":
             return   # ops 轮伪源(与探测器同口径,不进失败账)
         now = time.time()
@@ -2386,3 +2397,6 @@ class UpdateManager:
                 loop.call_soon_threadsafe(_deliver, q, event)
             except RuntimeError:  # loop closed mid-flight
                 pass
+
+
+__all__ = ["UpdateManager"]

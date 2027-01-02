@@ -76,12 +76,12 @@ def test_task_states_backend_machine_matches_frontend_union():
     )
 
 
-# 状态字段的两个写入口(backend/ipdb/_tasks.py 的 UpdateManager):任务一个、
-# 批次一个。守卫的扫描面 = backend/ipdb/*.py 整个包顶层(不只 _tasks.py):
-# 现在 .state 的直接写全包只有写入口两处,将来 _ops_rounds.py 之类直接写也
-# 能抓到。
+# 状态字段的两个写入口(backend/ipdb/_tasks 的 UpdateManager):任务一个、
+# 批次一个。守卫的扫描面 = backend/ipdb/*.py 整个包顶层加 _tasks/ 子包
+# (不只 _tasks 一处):现在 .state 的直接写全包只有写入口两处,将来
+# _ops_rounds.py 之类直接写也能抓到。
 _STATE_WRITE_ENTRIES = {"_write_state", "_write_batch_state"}
-_IPDB_GLOB = "backend/ipdb/*.py"
+_IPDB_GLOB = ("backend/ipdb/*.py", "backend/ipdb/_tasks/*.py")
 
 
 def _direct_state_writes() -> list[tuple[str, str | None, int, str]]:
@@ -100,33 +100,34 @@ def _direct_state_writes() -> list[tuple[str, str | None, int, str]]:
                                           (按 dataclass 字段序),同样不许用
     """
     out: list[tuple[str, str | None, int, str]] = []
-    for py in sorted(REPO.glob(_IPDB_GLOB)):
-        tree = ast.parse(py.read_text(encoding="utf-8"))
+    for _glob in _IPDB_GLOB:
+        for py in sorted(REPO.glob(_glob)):
+            tree = ast.parse(py.read_text(encoding="utf-8"))
 
-        def _visit(node: ast.AST, func: str | None, path: str) -> None:
-            for child in ast.iter_child_nodes(node):
-                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    _visit(child, child.name, path)
-                    continue
-                if isinstance(child, (ast.Assign, ast.AnnAssign)):
-                    targets = child.targets if isinstance(child, ast.Assign) else [child.target]
-                    for tgt in targets:
-                        if isinstance(tgt, ast.Attribute) and tgt.attr == "state":
-                            out.append((path, func, child.lineno,
-                                        "attr" if isinstance(child, ast.Assign) else "ann"))
-                if (isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
-                        and child.func.id in ("Task", "Batch")):
-                    for kw in child.keywords:
-                        if kw.arg == "state":
-                            out.append((path, func, kw.value.lineno, "ctor"))
-                    # 位置实参拦法按 dataclass 字段序:Task 第 4 位、Batch 第 2 位
-                    # 是 state;够到位即拦(多传的字段只会更靠前才对)。
-                    min_pos = 4 if child.func.id == "Task" else 2
-                    if len(child.args) >= min_pos:
-                        out.append((path, func, child.func.lineno, "ctor-pos"))
-                _visit(child, func, path)
+            def _visit(node: ast.AST, func: str | None, path: str) -> None:
+                for child in ast.iter_child_nodes(node):
+                    if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        _visit(child, child.name, path)
+                        continue
+                    if isinstance(child, (ast.Assign, ast.AnnAssign)):
+                        targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+                        for tgt in targets:
+                            if isinstance(tgt, ast.Attribute) and tgt.attr == "state":
+                                out.append((path, func, child.lineno,
+                                            "attr" if isinstance(child, ast.Assign) else "ann"))
+                    if (isinstance(child, ast.Call) and isinstance(child.func, ast.Name)
+                            and child.func.id in ("Task", "Batch")):
+                        for kw in child.keywords:
+                            if kw.arg == "state":
+                                out.append((path, func, kw.value.lineno, "ctor"))
+                        # 位置实参拦法按 dataclass 字段序:Task 第 4 位、Batch 第 2 位
+                        # 是 state;够到位即拦(多传的字段只会更靠前才对)。
+                        min_pos = 4 if child.func.id == "Task" else 2
+                        if len(child.args) >= min_pos:
+                            out.append((path, func, child.func.lineno, "ctor-pos"))
+                    _visit(child, func, path)
 
-        _visit(tree, None, py.name)
+            _visit(tree, None, py.name)
     return out
 
 
@@ -143,7 +144,7 @@ def test_state_field_written_only_through_write_entries():
     防守范围。"""
     writes = _direct_state_writes()
     assert writes, (
-        f"{_IPDB_GLOB} 里一处状态字段直接写都没扫到——写入口被改名/改形,守卫要跟"
+        f"{_IPDB_GLOB[0]} / {_IPDB_GLOB[1]} 里一处状态字段直接写都没扫到——写入口被改名/改形,守卫要跟"
     )
     strays = [w for w in writes if w[1] not in _STATE_WRITE_ENTRIES
               or w[3] in ("ctor", "ctor-pos")]

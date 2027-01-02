@@ -3,12 +3,12 @@ import { stagedFrac } from "./progress";
 
 // 票 #292:任务事件归并本体,自 TaskProvider.tsx 抽成不依赖 React 的纯函数
 // reduce(态, 事件)→新态。TaskProvider 只持 ref 壳并把新态镜像进 useState。
-// 契约真源 = backend/ipdb/_tasks.py(Task.to_dict/Batch.to_dict)+ api.ts
+// 契约真源 = backend/ipdb/_tasks/__init__.py(Task.to_dict/Batch.to_dict)+ api.ts
 // 的 TaskEvent 联合类型(可选字段容缺,各分支守卫自行窄化)。
 
 // task_log 保留末 N 行/任务(ops 轮进度流;源任务无此事件)。有界防内存
 // 无限增长——证据本体在包/台账,这里只是即时进度面。单源常数:与
-// backend/ipdb/_tasks.py 的 _OPS_LOG_KEEP 同值(两端窗口一致防播种面反复
+// backend/ipdb/_tasks/__init__.py 的 _OPS_LOG_KEEP 同值(两端窗口一致防播种面反复
 // 增缩);机读对拍钉子 = __tests__/taskEvents.test.ts(后端另一半钉子在
 // backend/tests/ops/test_ops_rounds.py 的 test_ops_log_tail_caps_at_200)。
 export const LOG_KEEP_LINES = 200;

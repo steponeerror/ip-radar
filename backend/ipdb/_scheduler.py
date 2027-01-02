@@ -95,7 +95,7 @@ SCHEDULING_SPECIAL_CASES: dict[str, tuple[str, str]] = {
     "refresh-period-override":
         ("ipdb/_scheduler.py", "refresh_period_h is not None"),
     "ops-lane-yield-queued":
-        ("ipdb/_tasks.py", "TASK_STATES_RUNNING_SOURCE"),
+        ("ipdb/_tasks/__init__.py", "TASK_STATES_RUNNING_SOURCE"),
 }
 
 

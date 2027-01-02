@@ -236,10 +236,10 @@ class SourceBase:
     # ② A 家族 11 个未覆写 download_host 且 url 非空的源(tweetfeed/
     #    urlhaus/bruteforce/cloudzy/dns_public/reportedip/caida_asorg/
     #    geolite_city/root_servers/dbip_city/anycast_census),任务侧
-    #    host 从 None 翻为真实主机名(_tasks.py:174 getattr 落到本
+    #    host 从 None 翻为真实主机名(_tasks 的 UpdateManager 经 getattr 落到本
     #    property);其中 cloudzy/dns_public/reportedip/tweetfeed 四源
     #    同为 raw.githubusercontent.com,加入既有 15 源共享 host 锁组
-    #    (_tasks.py:461-467),download/rebuild 从不串行变串行——对齐
+    #    (_tasks 的 host 锁组登记),download/rebuild 从不串行变串行——对齐
     #    B 家族同 host 源既有调度行为,裁定良性接受。
     url: str = ""
     filename: str = ""

@@ -71,7 +71,7 @@ jobs:
           # (与 .pi/skills/verify-update-manager 的 COVERED 清单一致)、技能自身、
           # 或本 workflow(改门自身要重跑)就跑 TLC 全检。基点算不出按「碰到了」算
           # (上面两个早退分支)。
-          if printf '%s\n' "$files" | grep -Eq '^backend/ipdb/(_tasks|_task_state|_memory_valve)\.py$|^\.pi/skills/verify-update-manager/|^\.github/workflows/ci\.yml$'; then
+          if printf '%s\n' "$files" | grep -Eq '^backend/ipdb/(_tasks|_task_state|_memory_valve)\.py$|^backend/ipdb/_tasks/|^\.pi/skills/verify-update-manager/|^\.github/workflows/ci\.yml$'; then
             echo "update_manager=true" >> "$GITHUB_OUTPUT"
           else
             echo "update_manager=false" >> "$GITHUB_OUTPUT"
