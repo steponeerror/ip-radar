@@ -129,7 +129,7 @@ def test_pure_benign_infra_v6(monkeypatch, infra):
 
 def test_pure_benign_group_produces_no_stix_indicator(monkeypatch, infra):
     """良性断言不产 STIX Indicator(Indicator 语义=恶性工件断言)。"""
-    from ipdb._stix_export import to_stix_bundle
+    from ipdb._stix_model._stix_export import to_stix_bundle
     lookup = _lookup_with(monkeypatch, [FakeScalarSource(), infra])
     bundle = to_stix_bundle(lookup("8.8.8.8"))
     assert bundle is not None

@@ -149,7 +149,7 @@ def test_unknown_verdict_maps_to_observed_data():
 
 def test_unknown_verdict_object_is_observed_data():
     """M9 常驻用例的对象级一半:未知判定的行构造出来是 observed-data。"""
-    from ipdb._stix_build import evidence_object
+    from ipdb._stix_model._stix_build import evidence_object
     obs = _obs(verdict="weird")
     target = {"id": "ipv4-addr--6ba7b810-9dad-11d1-80b4-00c04fd430c8"}
     obj = evidence_object(obs, target, key_type="ipv4", key_value="1.2.3.4",
@@ -162,7 +162,7 @@ class TestLibraryEmptyValueRule:
     用例量的是库行为,需要 stix2(任务书 §9 与此略有出入,见工作日志)。"""
 
     def test_none_and_empty_list_dropped(self):
-        from ipdb._stix_build import _make
+        from ipdb._stix_model._stix_build import _make
         obj = _make("Identity", {
             "id": "identity--" + seed_uuid("identity", "x"),
             "name": "x", "identity_class": "system",
@@ -172,7 +172,7 @@ class TestLibraryEmptyValueRule:
         assert "x_ipradar_empty" not in obj
 
     def test_zero_values_written(self):
-        from ipdb._stix_build import _make
+        from ipdb._stix_model._stix_build import _make
         obj = _make("Identity", {
             "id": "identity--" + seed_uuid("identity", "y"),
             "name": "y", "identity_class": "system",

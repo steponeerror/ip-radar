@@ -593,7 +593,7 @@ async def _stix_by_ip(ip: str, request: Request) -> dict:
         ipaddress.ip_address(ip)
     except ValueError:
         raise ApiError(ErrorCode.invalid_ip, f"invalid IP address: {ip}")
-    from ipdb._stix_export import to_stix_bundle
+    from ipdb import _stix_model
 
     # #934:同 lookup_single —— 走批次缓存入口(STIX 需要 typed result 的
     # .error/.is_reserved,缓存对象即 LookupResult)。
@@ -607,7 +607,7 @@ async def _stix_by_ip(ip: str, request: Request) -> dict:
     if result.is_reserved:
         raise HTTPException(400, "reserved address: no threat intel")
 
-    bundle = to_stix_bundle(result)
+    bundle = _stix_model.to_stix_bundle(result)
     if bundle is None:
         raise HTTPException(
             501,
@@ -675,14 +675,14 @@ async def stix_by_key(request: Request):
             _ipdb_registry.related_objects, out,
             allowed_sources=_scope_fset(request))
         if rel_objects:
-            from ipdb._stix_export import append_related_objects
+            from ipdb import _stix_model
             # 整个追加(含取数)放进线程(fix-B2 ⑦ 裁定:bundle 是本次
             # 请求独有的,放线程安全);关系 id 种子用 addr.compressed
             # (fix-B2 ④:与 lookup_by_key 的 IP 键一致,同一地址两种
             # 写法导出同一关系 id)。
             try:
                 await asyncio.to_thread(
-                    append_related_objects,
+                    _stix_model.append_related_objects,
                     bundle, "ipv6" if addr.version == 6 else "ipv4",
                     addr.compressed, out, rel_objects,
                     _related_stix_fetcher(_scope_fset(request)))
@@ -699,9 +699,9 @@ async def stix_by_key(request: Request):
     # 键库读走线程(与 lookup_by_key 同款,不堵事件循环)
     result = await asyncio.to_thread(_ipdb_registry.lookup_key, key.value,
                                      allowed_sources=_scope_fset(request))
-    from ipdb._stix_export import to_stix_bundle_for_key, append_related_objects
-    bundle = to_stix_bundle_for_key(key.type, key.value, result,
-                                    _key_related(key))
+    from ipdb import _stix_model
+    bundle = _stix_model.to_stix_bundle_for_key(key.type, key.value, result,
+                                                _key_related(key))
     if bundle is None:
         raise HTTPException(
             501,
@@ -717,7 +717,8 @@ async def stix_by_key(request: Request):
     if rel_objects:
         try:
             await asyncio.to_thread(
-                append_related_objects, bundle, key.type, key.value, result,
+                _stix_model.append_related_objects, bundle, key.type,
+                key.value, result,
                 rel_objects, _related_stix_fetcher(_scope_fset(request)))
         except Exception as e:
             logging.getLogger(__name__).warning(
@@ -731,8 +732,7 @@ def _bundle_endpoint_payload(key_out, inp, groups, rel_objects, scope,
     在线程里跑。source_updated 只对本次证据行出现过的源各 stat 一次(设计
     6.8);republishes 取源类声明;发布者对象 + 我们产的关系各自可失败
     (记 warning、当空,宁少算 —— 照 stix_by_key 追加段的做法)。"""
-    from ipdb._stix_build import bundle_for, publisher_indicates
-    from ipdb._stix_model import publisher_objects
+    from ipdb import _stix_model
     present = {row.source for row in inp.observations}
     source_updated = {s.name: s.health().last_updated
                       for s in _ipdb_registry.enabled_sources()
@@ -743,9 +743,9 @@ def _bundle_endpoint_payload(key_out, inp, groups, rel_objects, scope,
     raw = {}
     publisher_relations = []
     try:
-        raw = publisher_objects(rel_objects, inp.observations,
-                                _related_stix_fetcher(scope))
-        publisher_relations = publisher_indicates(
+        raw = _stix_model.publisher_objects(rel_objects, inp.observations,
+                                            _related_stix_fetcher(scope))
+        publisher_relations = _stix_model.publisher_indicates(
             key_out["key"]["type"], key_out["key"]["value"],
             key_out["result"]["classifications"], inp.observations,
             rel_objects, raw, asof=asof)
@@ -755,7 +755,8 @@ def _bundle_endpoint_payload(key_out, inp, groups, rel_objects, scope,
             f"publisher objects/relations failed for "
             f"{key_out['key']['value']}: {e}")
         raw, publisher_relations = {}, []
-    return bundle_for(key_out, inp.observations, groups, source_updated,
+    return _stix_model.bundle_for(key_out, inp.observations, groups,
+                                  source_updated,
                       asof=asof, republishes=republishes,
                       raw_objects=raw,
                       publisher_relations=publisher_relations)

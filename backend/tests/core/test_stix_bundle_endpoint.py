@@ -410,7 +410,7 @@ def test_lookup_block_equals_old_endpoint_json(client, client_v6, key_client):
     (#1747:bundle 侧 result 先剔被摘源的逐源字段,对照侧同一投影函数;
     解析成 JSON 值后相等 + 递归键序相同);IP / v6 / 域名 / URL / 哈希键
     各跑一遍。"""
-    from ipdb._stix_export import _strip_excluded_result
+    from ipdb._stix_model._stix_export import _strip_excluded_result
     for cl, q in ((client, "8.8.8.8"),
                   (client_v6, "2A00:1450:4001:0:0:0:0:1"),
                   (key_client, "www.example.com"),
@@ -467,7 +467,7 @@ def test_publisher_objects_verbatim(pub_client):
     """新端点 bundle 里 id 属于发布者的对象,每一个与老端点 /api/stix?q=
     追加进来的同 id 对象 canonical_json 相同(一个字段不改);新端点的发布
     者对象 id 集合 ⊆ 老端点的(悬空关系和它的另一端不进)。"""
-    from ipdb._stix_build import canonical_json
+    from ipdb._stix_model._stix_build import canonical_json
     import test_stix_relations_exit as _fx
     q = _fx.DOMAIN_WITH_EVIDENCE
     new = pub_client.get("/api/stix/bundle", params={"q": q}).json()
@@ -485,7 +485,7 @@ def test_our_indicates_same_id_and_text_as_old_endpoint(pub_client):
     id / relationship_type / target_ref / description / external_references
     五项相等。"""
     from uuid import uuid5
-    from ipdb._stix_export import _NS
+    from ipdb._stix_model._stix_export import _NS
     import test_stix_relations_exit as _fx
     q = _fx.DOMAIN_WITH_EVIDENCE
     want_id = "relationship--" + str(uuid5(

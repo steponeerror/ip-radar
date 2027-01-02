@@ -12,8 +12,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
 from ipdb import _registry
-from ipdb._stix_build import publisher_indicates
-from ipdb._stix_export import append_related_objects
+from ipdb._stix_model._stix_build import publisher_indicates
+from ipdb._stix_model._stix_export import append_related_objects
 from ipdb._evidence import Evidence
 from ipdb._sources._base import CsvSource
 

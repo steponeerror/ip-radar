@@ -15,8 +15,8 @@ import pytest
 import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红
 
 from ipdb import _registry
-from ipdb._stix_build import bundle_for
-from ipdb._stix_export import (_EXPORT_EXCLUDED_SOURCES, _stmt_source,
+from ipdb._stix_model._stix_build import bundle_for
+from ipdb._stix_model._stix_export import (_EXPORT_EXCLUDED_SOURCES, _stmt_source,
                                _strip_excluded_result, to_stix_bundle)
 from ipdb._types import (
     LookupResult, MergedField, ClassificationAssessment, SourceAttribution,
@@ -117,7 +117,7 @@ def test_key_stix_bundle_for_key_drops_ipinfo_lite():
     """键 STIX 老端点(to_stix_bundle_for_key 入口):先过导出投影再装配。
     评审 P1-3:传未投影的原始 dict —— 投影发生在函数入口,测试若自己
     先调 _strip_excluded_result 再传入,删掉入口那行照样绿(自指)。"""
-    from ipdb._stix_export import to_stix_bundle_for_key
+    from ipdb._stix_model._stix_export import to_stix_bundle_for_key
     result = {
         "classifications": {},
         "attributes": {"carrier": [

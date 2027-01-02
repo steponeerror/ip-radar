@@ -23,7 +23,7 @@ import main
 from fastapi.routing import iter_route_contexts
 from conftest import SAME_ORIGIN, KEY_JWT_SECRET
 from ipdb import _apikeys, _auth
-from ipdb._stix_export import to_stix_bundle_for_key
+from ipdb._stix_model._stix_export import to_stix_bundle_for_key
 from ipdb._sources._base import CsvSource
 
 import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip

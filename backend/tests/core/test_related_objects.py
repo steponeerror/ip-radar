@@ -479,7 +479,7 @@ def test_stix_hash_key_appends_publisher_objects(client):
                                       f"(indicator {PUB_IND_ID})")
     # fix-B2 ⑤.2:uuid5 种子按公式算一遍期望 id(此前只验两次相同)。
     from uuid import uuid5 as _uuid5
-    from ipdb._stix_export import _NS
+    from ipdb._stix_model._stix_export import _NS
     assert ours[0]["id"] == "relationship--" + str(
         _uuid5(_NS, f"indicates|hash|{HASH_KEY}|c2-server|{GROUP_ID}"))
 
@@ -518,7 +518,7 @@ def test_stix_key_without_evidence_no_intrusion_set(client):
 def test_append_related_objects_is_append_only(tmp_path):
     """测试 13(函数级):传入 bundle 的原有对象逐个不变、新对象接在
     尾部、传入字典没被偷改。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
 
     result = {
         "classifications": {"c2-server": {
@@ -659,7 +659,7 @@ def _our_rels(bundle):
 def test_stix_attribution_lookup_by_source_name(client_b, caplog):
     """fix-B2 ①:证据只来自无 attribution 声明的源 → 我们产的关系一条不发,
     导出里没有任何带 Ransomware.live 字样的对象,日志有 warning。"""
-    with caplog.at_level(logging.WARNING, logger="ipdb._stix_export"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_model._stix_export"):
         r = client_b.get("/api/stix", params={"q": HASH_RAW})
     assert r.status_code == 200
     objs = r.json()["objects"]
@@ -697,12 +697,12 @@ def test_stix_relationship_sources_must_declare_attribution():
 def test_append_skips_our_relationship_when_group_object_missing(
         tmp_path, caplog):
     """fix-B2 ②:假源少回团伙对象 → 我们产的关系不发,有 warning。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path,
                    raw={k: v for k, v in RAW_OBJECTS.items()
                         if k != GROUP_ID})   # 故意少回团伙
     bundle = _hand_bundle()
-    with caplog.at_level(logging.WARNING, logger="ipdb._stix_export"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_model._stix_export"):
         append_related_objects(bundle, "hash", HASH_KEY,
                                _hand_result([dict(EVIDENCE,
                                                   source="ransomware_live")]),
@@ -715,7 +715,7 @@ def test_append_fetches_relationship_endpoints_in_round2(tmp_path):
     """fix-B2 ②:发布者关系的另一端不在第一轮取回集(证据行不带
     indicator_stix_id,发布者 indicator 只被关系 source_ref 引到)
     → 第二轮补取进 bundle。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     # deepcopy 而非 dict():浅拷贝后 evidence["extra"].pop(...) 弹的是模块级
     # EVIDENCE["extra"] 的键,换序跑(如 pytest --lf)会把共享夹具抠缺、
@@ -747,7 +747,7 @@ def test_stix_ip_key_relationship_id_uses_compressed_addr(client):
 
 def test_append_skips_ids_already_in_bundle(tmp_path):
     """fix-B2 ⑤.4:已在 bundle 里的 id 跳过,原对象一字不改。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     bundle = _hand_bundle()
     bundle["objects"].append(dict(RAW_OBJECTS[GROUP_ID]))
@@ -761,7 +761,7 @@ def test_append_skips_ids_already_in_bundle(tmp_path):
 
 def test_append_dedupes_same_classification_and_group(tmp_path):
     """fix-B2 ⑤.4:同分类同团伙两条证据行 → 我们产的关系只有一条。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     rows = [dict(EVIDENCE, source="ransomware_live"),
             dict(EVIDENCE, source="ransomware_live")]
@@ -774,7 +774,7 @@ def test_append_dedupes_same_classification_and_group(tmp_path):
 def test_append_without_matching_indicator_adds_no_relationship(tmp_path):
     """fix-B2 ⑤.4:bundle 里找不到该分类的 Indicator → 不追加关系
     (不抛)。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     bundle = _hand_bundle(with_indicator=False)
     append_related_objects(bundle, "hash", HASH_KEY,
@@ -786,7 +786,7 @@ def test_append_without_matching_indicator_adds_no_relationship(tmp_path):
 def test_append_requires_indicates_out_pair_for_group(tmp_path):
     """fix-B2 ⑤.4:证据行指向的团伙没有 indicates/out 项(只有
     uses / indicates-in)→ 不发我们产的关系。"""
-    from ipdb._stix_export import append_related_objects
+    from ipdb._stix_model._stix_export import append_related_objects
     src = _FakeSrc(tmp_path)
     rel_items = [
         {"source": "ransomware_live", "relationship_type": "uses",

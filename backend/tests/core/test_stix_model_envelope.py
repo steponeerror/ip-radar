@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from ipdb._stix_build import canonical_json
+from ipdb._stix_model._stix_build import canonical_json
 from ipdb._stix_model import (check_against_envelope, fused_indicator_id,
                               opinion_id)
 from ipdb._types import _ACCUSING
@@ -116,7 +116,7 @@ def test_lookup_block_verbatim():
     after canonical_json (values AND key order) —— #1747 起唯一例外是导出
     投影:被摘源(_EXPORT_EXCLUDED_SOURCES)的逐源字段在 result 里先剔
     (key_out 入参本身不改,对照侧用同一投影函数)。"""
-    from ipdb._stix_export import _strip_excluded_result
+    from ipdb._stix_model._stix_export import _strip_excluded_result
     for case, bundle in cached_bundles():
         report = next(o for o in bundle["objects"]
                       if o.get("type") == "report")

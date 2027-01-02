@@ -33,7 +33,7 @@ from conftest import SAME_ORIGIN
 from ipdb import _hash_conclusion, _registry
 from ipdb._merge import (_assess_classification, assess_evidence,
                          group_observations)
-from ipdb._stix_export import to_stix_bundle_for_key
+from ipdb._stix_model._stix_export import to_stix_bundle_for_key
 from ipdb._sources._base import CsvSource
 from ipdb._types import EvidenceObservation
 
