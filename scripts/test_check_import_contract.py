@@ -10,6 +10,8 @@
 - 该绿时绿:条数等于基线、少于基线(只减不罚)都退 0。
 - 计数形态:import x.y / from x.y import / from ipdb import _x /
   from backend.ipdb._x 四种都算一条;公开名 import 不算。
+- 子包深处(OCR-2391-3):import ipdb._pkg._demo / from ipdb._pkg._demo
+  也要算——模块搬进子包后,新写的私名 import 走新路径不许绕过棘轮。
 - 基线回路:--update-baseline 落盘后再读,计数一致。
 """
 import sys
@@ -88,6 +90,19 @@ def test_import_shapes_counted(tmp_path):
         "import other._demo  # 不是 ipdb 下的,不算\n"
     )
     assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 5
+
+
+def test_subpackage_deep_path_counted(tmp_path):
+    """子包深处的私名路径也算(OCR-2391-3):判定按注释意图,
+    ipdb 之后以 module 名结尾的路径都命中,不要求 module 直接挂在 ipdb 下。"""
+    make_repo(tmp_path)
+    (tmp_path / "backend" / "ipdb" / "_pkg").mkdir()
+    (tmp_path / "backend" / "tests" / "deep.py").write_text(
+        "import ipdb._pkg._demo\n"
+        "from ipdb._pkg._demo import X\n"
+        "import backend.ipdb._pkg._demo as d\n"
+    )
+    assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 4  # t.py 1 + deep.py 3
 
 
 def test_update_baseline_roundtrip(patched, capsys):
