@@ -1394,8 +1394,9 @@ def test_hashret_delta_v1_selfcheck(tmp_path, capsys):
     """单元 A 主门(#2363,判据 A1–A3 的 v1 版,小 raw 集真子进程):
     30 键 × 3 天,第 2 天改 1 键,收盘时消失集全收(--drop-from 2 --drop 1.0,
     第 3 天起不喂),fraction=1.0 单种子
-    真子进程跑 role → 退 0、raw_cmp=same、diff=0、dump 行数 == 摘要 keys
-    == 30、iter_bad_rows=0;消失键摘日后不喂(raw 总行数 = 30 + 1)。"""
+    真子进程跑 role → 退 0、raw_cmp=same、arms=v1 / diff=null(v1-only
+    无对臂,单元 B 起填数)、dump 行数 == 摘要 keys == 30、checks.no_hit=0、
+    iter_bad_rows=0;消失键摘日后不喂(raw 总行数 = 30 + 1)。"""
     ks = [_delta_key(i) for i in range(30)]
     raw = _delta_raw_dir(tmp_path, [
         [(k, {"verdict": "malicious"}) for k in ks],   # 第 1 天:30 键
@@ -1411,8 +1412,10 @@ def test_hashret_delta_v1_selfcheck(tmp_path, capsys):
     assert rc == 0
     seed_dir = out / "seed-7"
     cmpj = json.loads((seed_dir / "delta-cmp-7.json").read_text())
-    assert cmpj["kind"] == "hashret-delta-cmp" and cmpj["diff"] == 0
+    assert cmpj["kind"] == "hashret-delta-cmp" and cmpj["arms"] == "v1"
+    assert cmpj["diff"] is None             # v1-only 无对臂(r1 P2-2)
     assert cmpj["raw_cmp"] == "same" and cmpj["raw_lines_in"] == 31
+    assert cmpj["checks"] == {"ev": 0, "stats": 0, "ret": 0, "no_hit": 0}
     dump_lines = (seed_dir / "dumps" / "delta-v1-7.ndjson") \
         .read_text().splitlines()
     assert len(dump_lines) == 31             # 30 键行 + 摘要
@@ -1426,6 +1429,27 @@ def test_hashret_delta_v1_selfcheck(tmp_path, capsys):
                for r in rows)
     assert all(r["hits"][0]["ret"]["rounds_listed"] == 2 for r in rows)
     assert "hashret-delta seed=7" in capsys.readouterr().out
+
+
+def test_hashret_delta_same_day_rounds(tmp_path):
+    """r1 P2-1(= OCR-2372-1):同日同键两轮,旧轮组被新轮替换,替换掉的
+    行不计——raw_lines_in 改按状态算后与实际喂进纪元的行恒等,不随输入
+    形状分叉(旧实现边读边加会把这例数成 2,对账假红)。"""
+    import gzip
+    from ipdb._hashretention._raw import raw_line
+    k = _delta_key(0)
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    blob = (raw_line(k, {"verdict": "malicious"}, "2026-01-01T10:00:00Z")
+            + raw_line(k, {"verdict": "malicious",
+                           "last_seen": "2026-01-01T18:00:00Z"},
+                       "2026-01-01T12:00:00Z"))
+    (raw / "2026-01-01.jsonl.gz").write_bytes(gzip.compress(blob))
+    info = bench_equiv._delta_build_epochs(
+        raw, tmp_path / "keys" / "codelake_hashes.txt.strkeys.lmdb",
+        fraction=1.0, seed=1, drop_from=5, drop=0.0)
+    assert info["raw_lines_in"] == 1
+    assert info["keys"] == [k] and info["gone"] == 0
 
 
 def test_hashret_delta_arms_guard(tmp_path):

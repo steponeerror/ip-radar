@@ -660,6 +660,17 @@ def _keytable_enabled_now() -> bool:
     return _keytable.keytable_enabled()
 
 
+def _read_dump(path: Path):
+    """dump 文件 = 末行摘要 + 其余行,读成 (摘要 dict, 结果行 list);
+    读不了(缺文件 / 空 / 坏 JSON)回 (None, []) 由调用方判前置。
+    hashret-equiv 与 hashret-delta 两处共用(r1 P2-7 从嵌套函数提出)。"""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
+    except (OSError, IndexError, ValueError):
+        return None, []
+
+
 def _spawn_arm(role: str, data: Path, keys: Path, out: Path,
                env: dict) -> int:
     """起一个 hashret-arm 子进程(#2282 唯一接缝,测试替身只换这里):
@@ -841,13 +852,6 @@ def cmd_hashret_equiv(data: Path, samples: Path, samples_summary: Path,
                    dumps_dir / "new.ndjson")
     if rc != 0:
         return 2
-
-    def _read_dump(path: Path):
-        try:
-            lines = path.read_text().splitlines()
-            return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
-        except (OSError, IndexError, ValueError):
-            return None, []
 
     old_sum, old_recs = _read_dump(dumps_dir / "old.ndjson")
     new_sum, new_recs = _read_dump(dumps_dir / "new.ndjson")
@@ -1097,27 +1101,35 @@ def _delta_build_epochs(raw_dir: Path, keys_base: Path, *, fraction: float,
     """逐日读 raw 日文件 → 抽样 + 合成消失集 → 每天写一个证据索引纪元
     目录 <base>.<D> 与 <base>.ptr(内容 D,_write_staged 落盘,#2363 §1)。
     返回 {days(ISO 日名,0 基序号即下标), keys(抽样并集,含消失键),
-    gone, raw_lines_in(抽样后输入行数)}。
+    gone, raw_lines_in(按状态计的喂入行数)}。
 
     每键截至第 D 天的组 = 该键在 ≤ D 日文件里 round 最晚那一轮的全部行;
     raw 只存新出现 / 内容变了的组,所以当天在 raw 里出现的键就是当天的
     new / changed 组,没出现的键原样继承前一天的组。消失集 = 第 drop_from
     天(1 基)收盘起按种子抽 drop 的当天在列键,抽中当天照喂、次日起不喂
     (摘出后重回的行不喂也不计,组冻结在摘出前);按 sorted 键序逐键
-    rng.random() < drop,种子同则消失集同。这样 raw_lines_in(计数行)
-    与逐日喂进纪元的行恒等,A2 的 raw 行数对账才准。"""
+    rng.random() < drop,种子同则消失集同(逐日抽 = 第 drop_from 天起每天
+    各抽一次,累计 ≈ drop × 可抽天数,设计稿 §8.2;所有者 2027-01-02 裁
+    保持逐日)。raw_lines_in 不边读边加(r1 P2-1:同日两轮时旧轮组会被
+    新轮替换、计了数却没喂),改按状态算:每天收摊后把「今天组有推进的
+    键」收摊时的整组行数累加——同日两轮只数新轮整组,多天改组的键每天
+    各数当天整组(旧轮行也喂过、也归档过,只数终组会漏),与逐日实际喂
+    进纪元 / 归档进根 raw 的行恒等,A2 的 raw 行数对账才准。"""
     from ipdb._hashretention._raw import RawStream
+    from ipdb._hashretention._store import _is_raw_name
     from ipdb._sources import _lmdb
-    days = sorted(raw_dir.glob("*.jsonl.gz"))
+    days = sorted(p for p in raw_dir.glob("*.jsonl.gz")
+                  if _is_raw_name(p.name))  # 杂文件不算(r1 P2-6,复用后端)
     if not days:
         raise FileNotFoundError(f"no raw day files under {raw_dir}")
     state: dict = {}                 # 键 -> (round 字符串, [证据行, …])
     gone: set = set()
     rng = random.Random(f"hashret-delta-drop:{seed}")
-    raw_lines_in = 0
+    raw_lines_in = 0                 # 按状态算,每天收摊后累加(见 docstring)
     base = Path(keys_base)
     base.parent.mkdir(parents=True, exist_ok=True)
     for d, path in enumerate(days):
+        touched: set = set()         # 今天组有推进的键(新轮 / 同轮续行)
         for row in RawStream(path).rows():
             k, e, r = row.get("k"), row.get("e"), row.get("round")
             if not isinstance(k, str) or not isinstance(e, dict) \
@@ -1127,12 +1139,16 @@ def _delta_build_epochs(raw_dir: Path, keys_base: Path, *, fraction: float,
                 continue             # 摘出后重回的行不喂也不计
             if not _delta_sampled(k, fraction):
                 continue
-            raw_lines_in += 1
             cur = state.get(k)
             if cur is None or r > cur[0]:
                 state[k] = (r, [e])
+                touched.add(k)
             elif r == cur[0]:
                 cur[1].append(e)     # 同一轮的多行都是这一轮的组
+                touched.add(k)
+            # r < cur[0]:旧 round 的迟到行,组不进、不喂、不计
+        # r1 P2-1:计数按状态算,数的是今天真喂进纪元的行
+        raw_lines_in += sum(len(state[k][1]) for k in touched)
         _delta_write_epoch(_lmdb.env_dir(base, d), state)
         _lmdb._write_staged(_lmdb.ptr_path(base), str(d))
         if drop > 0.0 and d >= drop_from - 1 and d < len(days) - 1:
@@ -1180,10 +1196,15 @@ def cmd_hashret_delta_arm(base, root, keys, out, *, arm, seed, fraction,
         return 2
     cap = _DeltaBadRows()
     logging.getLogger("ipdb._strkeys").addHandler(cap)
-    base_dt = datetime.strptime(round_base, "%Y-%m-%dT%H:%M:%SZ") \
-        .replace(tzinfo=timezone.utc)
-    now_ts = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") \
-        .replace(tzinfo=timezone.utc).timestamp()
+    try:                         # 非 ISO 时间戳给退 2,不裸 traceback(r1 P2-6)
+        base_dt = datetime.strptime(round_base, "%Y-%m-%dT%H:%M:%SZ") \
+            .replace(tzinfo=timezone.utc)
+        now_ts = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") \
+            .replace(tzinfo=timezone.utc).timestamp()
+    except ValueError:
+        print(f"hashret-delta-arm: round-base / now 不是 "
+              f"%Y-%m-%dT%H:%M:%SZ 形制,退 2", file=sys.stderr)
+        return 2
     for d in range(days):
         # 纪元目录父进程已全部写好;这里按天推进 ptr 再归档,与 H2
         # 「新纪元就绪才推 ptr」同形(archive_keys_base 自己读 ptr 定纪元)
@@ -1230,8 +1251,10 @@ def cmd_hashret_delta_arm(base, root, keys, out, *, arm, seed, fraction,
     return 0
 
 
-def _spawn_delta_arm(args: list, env: dict, out: Path) -> int:
-    """子进程接缝(照 _spawn_arm,#2363 §2;测试替身只换这个函数)。"""
+def spawn_delta_arm(args: list, env: dict, out: Path) -> int:
+    """子进程接缝(照 _spawn_arm,#2363 §2)。公开测试缝(r1 P2-8,照
+    SPAWN_BUILD 判例:私名补丁基线闸禁 monkeypatch 私名,测试替身一律
+    setattr 到这个公开名;生产路径只读)。"""
     log = open(out.with_suffix(".stdout.log"), "w")
     try:
         proc = subprocess.run(
@@ -1243,24 +1266,18 @@ def _spawn_delta_arm(args: list, env: dict, out: Path) -> int:
     return proc.returncode
 
 
-def _delta_read_dump(path: Path):
-    """末行摘要 + 其余行(同 cmd_hashret_equiv._read_dump 的口径)。"""
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-        return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
-    except (OSError, IndexError, ValueError):
-        return None, []
-
-
 def _delta_v1_checks(dump_path: Path, cmp_path: Path, seed: int,
                      info: dict) -> tuple:
     """单元 A 的 v1-only 校验(#2363 判据 A2 / A3):dump 可读、键数三方
     一致(dump 行数 == 抽样键数 == 摘要 keys)、输入行数 == v1 根 raw 总
     行数(raw 只存 new / changed,而输入里每行恰是某键当天的 new /
-    changed 组,两口径应相等)。写 delta-cmp-<seed>.json(§3 形状;
-    checks 三项是两臂逐键比对计数,v1-only 无对臂记 0,单元 B 起填数)。
-    退 (2, None) = 前置不对,(1, cmp) = 行数有差,(0, cmp) = 全同。"""
-    summary, rows = _delta_read_dump(dump_path)
+    changed 组,两口径应相等)、无键查空(这批键全都喂过,v1 里每个都
+    该有 stats 行,no_hit 非 0 = A3 恒真式上补的真检查,r1 P2-3)。写
+    delta-cmp-<seed>.json(§3 形状):arms 标 v1(单元 B 写 both,免得
+    与 B1 通过件混淆,r1 P2-2),diff 与两臂逐键比对计数在 v1-only 无对
+    臂,记 null / 0,单元 B 起填数。退 (2, None) = 前置不对,(1, cmp) =
+    行数有差或查空,(0, cmp) = 全同。"""
+    summary, rows = _read_dump(dump_path)
 
     def _bad(msg: str):
         print(f"hashret-delta: seed {seed} {msg},退 2", file=sys.stderr)
@@ -1277,14 +1294,21 @@ def _delta_v1_checks(dump_path: Path, cmp_path: Path, seed: int,
         return _bad(f"iter_rows 读回坏行 {summary['iter_bad_rows']}")
     raw_cmp = "same" if summary.get("raw_lines") == info["raw_lines_in"] \
         else "diff"
-    cmp = {"kind": "hashret-delta-cmp", "seed": seed, "diff": 0,
-           "raw_cmp": raw_cmp, "checks": {"ev": 0, "stats": 0, "ret": 0},
+    no_hit = sum(1 for r in rows if not r.get("hits"))
+    cmp = {"kind": "hashret-delta-cmp", "seed": seed, "arms": "v1",
+           "diff": None,             # v1-only 无对臂;单元 B 两臂起填数
+           "raw_cmp": raw_cmp,
+           "checks": {"ev": 0, "stats": 0, "ret": 0, "no_hit": no_hit},
            "raw_lines_in": info["raw_lines_in"]}
     cmp_path.write_text(_canonical(cmp) + "\n", encoding="utf-8")
     if raw_cmp == "diff":
         print(f"hashret-delta: seed {seed} raw 行数不符(输入 "
               f"{info['raw_lines_in']} / 根 {summary.get('raw_lines')})",
               file=sys.stderr)
+        return 1, cmp
+    if no_hit:
+        print(f"hashret-delta: seed {seed} 查无命中键 {no_hit} 个,"
+              "退 1", file=sys.stderr)
         return 1, cmp
     return 0, cmp
 
@@ -1300,9 +1324,20 @@ def cmd_hashret_delta(raw, out, *, fraction, seeds, drop_from,
     worst = 0
     for seed in seeds:
         seed_dir = out_dir / f"seed-{seed}"
+        root_v1 = seed_dir / "root-v1"
+        if root_v1.exists():
+            print(f"hashret-delta: seed {seed} 留档根 {root_v1} 已存在,"
+                  "换 --out 或先移走,退 2", file=sys.stderr)
+            return 2
         keys_base = seed_dir / "keys" / f"{_DELTA_SOURCE}.txt.strkeys.lmdb"
-        info = _delta_build_epochs(raw_dir, keys_base, fraction=fraction,
-                                   seed=seed, drop_from=drop_from, drop=drop)
+        try:
+            info = _delta_build_epochs(raw_dir, keys_base, fraction=fraction,
+                                       seed=seed, drop_from=drop_from,
+                                       drop=drop)
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"hashret-delta: seed {seed} raw 日文件认不出({exc}),"
+                  "退 2", file=sys.stderr)
+            return 2
         keys_file = seed_dir / "keys.txt"
         keys_file.write_text("\n".join(info["keys"]) + "\n",
                              encoding="utf-8")
@@ -1312,9 +1347,14 @@ def cmd_hashret_delta(raw, out, *, fraction, seeds, drop_from,
         # 两根都不碰真数据目录;sorted feed 不设 = 缺省开,与生产一致
         env["IP_RADAR_DATA_DIR"] = str(seed_dir / "data-v1")
         env.pop("IP_RADAR_RETENTION_SORTED_FEED", None)
-        next_day = (date.fromisoformat(info["days"][-1])
-                    + timedelta(days=1)).isoformat()
-        rc_arm = _spawn_delta_arm(
+        try:                     # 日名已过 _is_raw_name,这里只会是防御
+            next_day = (date.fromisoformat(info["days"][-1])
+                        + timedelta(days=1)).isoformat()
+        except ValueError:
+            print(f"hashret-delta: seed {seed} 日名不是 ISO "
+                  f"({info['days'][-1]}),退 2", file=sys.stderr)
+            return 2
+        rc_arm = spawn_delta_arm(
             ["--base", str(keys_base), "--root", str(seed_dir / "root-v1"),
              "--keys", str(keys_file), "--out", str(dump_path),
              "--arm", "v1", "--seed", str(seed),
