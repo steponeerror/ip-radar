@@ -627,3 +627,28 @@ def main():
     r = _run_driver(tmp_path, body)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "TRACKER-EXCLUDED" in r.stdout
+
+
+# ── N. mincore 对 > 2 GB 文件的长度截断回归(T43,#2221)────────────
+
+def test_mincore_resident_map_over_2gb_sparse(tmp_path):
+    """T43 正式量测 rc=139 的回归钉子:_mincore_resident_map 调
+    libc.mmap 时 length 参数裸传 Python int、未设 argtypes,会被 ctypes
+    按 32 位截断——4.8 GB 的 members.u16 实际只映射了低 32 位(约
+    507 MB),随后按全长 c_size_t 调 munmap/mincore 越过实际映射约
+    4.3 GB,WSL2 内核对越界 unmap 回 SIGSEGV 而非 EINVAL,进程段错误。
+    文件 < 2 GB 时低 32 位不截断,所以 #2196 落地以来从未踩到。修复 =
+    给 mmap / munmap / mincore 显式设 argtypes;本测试用 5 GiB 稀疏文件
+    (os.truncate,不占盘)走同一路径,断言返回的页数 = 对齐后全长
+    (带 bug 时 mincore 在短映射上传全长会 ENOMEM → 函数回 None)。"""
+    p = tmp_path / "sparse-over-2gb.bin"
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT)
+    try:
+        os.truncate(fd, 5 * 1024 ** 3)  # 5 GiB 稀疏,盘上不占空间
+    finally:
+        os.close(fd)
+    m = bench_query_speed._mincore_resident_map(p)
+    assert m is not None, "mincore 在 > 2 GB 文件上返回 None(mmap 长度被截断)"
+    page = __import__("mmap").PAGESIZE
+    aligned_pages = (5 * 1024 ** 3 + page - 1) // page
+    assert len(m) == aligned_pages
