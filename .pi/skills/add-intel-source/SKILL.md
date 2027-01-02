@@ -22,7 +22,7 @@ contract, and the merge maps — read them alongside this skill when implementin
 - `backend/ipdb/_merge.py` — fusion + `SOURCE_RELIABILITY` / `AUTHORITATIVE_SOURCES` (**derived** from each source's `reliability` / `authoritative_for` attrs — don't edit them).
 - `backend/ipdb/_classification.py` — the controlled vocabulary + the `normalize()` lanes. Per-source `_MAP`s live in their **own source modules** (declaration surface, #409 2026-11-22).
 - `backend/ipdb/_validate.py` — load-time validator (classification_type + `field_map` checks).
-- `backend/ipdb/_declarations.py` — the declaration compiler behind Route A (`python -m ipdb._declarations` with `--validate` / `--draft` / `--expect-for`); the field vocabulary and the annotated examples live in `backend/ipdb/sources.d/README.md`.
+- `backend/ipdb/_declarations/__init__.py` — the declaration compiler behind Route A (`python -m ipdb._declarations` with `--validate` / `--draft` / `--expect-for`); the field vocabulary and the annotated examples live in `backend/ipdb/sources.d/README.md`.
 
 ## The 5-minute mental model
 

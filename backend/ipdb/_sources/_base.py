@@ -145,7 +145,7 @@ def _reject_non_ip_tokens(name: str, tokens) -> None:
 
     #1931 起本函数也插在手写名单源的写盘之前(基类 IpListSource.download
     经 _guard_entries,自写 download 的源直接调,共用同一把尺);函数
-    定义从 _declarations.py 搬到本文件:基类要用它,而 _declarations
+    定义从 _declarations/__init__.py 搬到本文件:基类要用它,而 _declarations
     本来就导入 _base,反过来在模块顶层导入会成环。
 
     #1931 回修(review-1944 P2-3)起逐词惰性消费、遇第一个坏词即抛:

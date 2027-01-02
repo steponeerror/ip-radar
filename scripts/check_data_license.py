@@ -5,7 +5,7 @@
 PyYAML(backend/requirements.txt 已带),秒级,check_source_counts.py 同款工作法):
   1. 每个源类必须声明 `data_license`(非空 str)与 `attribution`
      (dict,含非空 name/url;条款给出逐字署名串时另有 text)。
-  2. `data_license` 取值必须在闭集内(唯一主人 = `backend/ipdb/_declarations.py`
+  2. `data_license` 取值必须在闭集内(唯一主人 = `backend/ipdb/_declarations/__init__.py`
      的 `ALLOWED_LICENSES`,本脚本从这里 ast 读取,#2181;新值 = 有据可查的
      许可名,走评审加进主人,不许旁路)。
   3. `unknown` 是合法值但不是清白:表示「上游未声明或仓内无证据」,
@@ -25,13 +25,13 @@ from pathlib import Path
 import yaml   # 声明文件读法(#1796);PyYAML 在 CI 与本机都有
 
 REPO = Path(__file__).resolve().parent.parent
-DECLARATIONS_PATH = REPO / "backend" / "ipdb" / "_declarations.py"
+DECLARATIONS_PATH = REPO / "backend" / "ipdb" / "_declarations" / "__init__.py"
 
 
 def read_allowed_licenses(decl_path: Path = DECLARATIONS_PATH) -> frozenset[str]:
     """许可闭集唯一主人的读取口(#2181,#2150 堆二;原先脚本里还有一份
     手抄镜像,两处相等靠测试钉,#1795 T1/#1796 T3):ast 读
-    `backend/ipdb/_declarations.py` 顶层 `ALLOWED_LICENSES` 集合字面量。
+    `backend/ipdb/_declarations/__init__.py` 顶层 `ALLOWED_LICENSES` 集合字面量。
     刻意不 import ipdb(import 会建注册表,本闸只用标准库+PyYAML);
     fail-loud:顶层没这个绑定、或值不是纯 str 字面量集合(有人改成
     拼接/推导式)即 raise——读不到主人宁可炸,不许拿旧镜像放行。"""
@@ -92,7 +92,7 @@ def source_classes(path: Path):
             yield node.name, attrs
 
 
-# 声明文件扩展名清单:与 backend/ipdb/_declarations.py 的 DECL_SUFFIXES
+# 声明文件扩展名清单:与 backend/ipdb/_declarations/__init__.py 的 DECL_SUFFIXES
 # 同一份口径(#1917:.yml 此前被静默跳过)。本脚本刻意不 import ipdb
 # (import 会建注册表),一致性由对拍测试钉住。
 DECL_SUFFIXES = (".yaml", ".yml")
@@ -117,7 +117,7 @@ def check_declarations(declarations_dir: Path) -> list[str]:
     必须在 ALLOWED_LICENSES 闭集内,attribution 必须含非空 name 与 url。
     失败文案沿用 Python 侧格式,路径换成 YAML 的。目录不存在 = 空集
     (本票合入时仓里没有 YAML,结果不变)。闭集唯一主人在
-    _declarations.py(本脚本 ast 读取,#2181;刻意不从后端 import——
+    _declarations/__init__.py(本脚本 ast 读取,#2181;刻意不从后端 import——
     本脚本只用标准库+PyYAML,import ipdb 会建注册表)。"""
     errors: list[str] = []
     if not declarations_dir.is_dir():
@@ -145,7 +145,7 @@ def check_declarations(declarations_dir: Path) -> list[str]:
         if lic not in ALLOWED_LICENSES:
             errors.append(
                 f"{path}: data_license={lic!r} 不在闭集内"
-                "(新值先补证据进 backend/ipdb/_declarations.py 的 "
+                "(新值先补证据进 backend/ipdb/_declarations/__init__.py 的 "
                 "ALLOWED_LICENSES)")
         attr = doc.get("attribution")
         if not isinstance(attr, dict):
@@ -173,7 +173,7 @@ def check(sources_dir: Path, declarations_dir: Path | None = None) -> list[str]:
             if lic not in ALLOWED_LICENSES:
                 errors.append(
                     f"{path}:{cls}: data_license={lic!r} 不在闭集内"
-                    "(新值先补证据进 backend/ipdb/_declarations.py 的 "
+                    "(新值先补证据进 backend/ipdb/_declarations/__init__.py 的 "
                     "ALLOWED_LICENSES)")
             attr = attrs.get("attribution")
             if attr is None:
