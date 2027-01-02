@@ -28,7 +28,7 @@ ALLOWLIST = frozenset({
     "Fields",         # discover dossier 槽位词, 非代码符号
     "Cadence",        # discover dossier 槽位词, 非代码符号
     "backend/ipdb/_sources/<name>.py",  # Phase 3 "创建你的源文件" 占位符, 读取时天然不存在
-    "ALLOWED_LICENSES",  # 许可闭集唯一主人 = backend/ipdb/_declarations.py(#2181 起
+    "ALLOWED_LICENSES",  # 许可闭集唯一主人 = backend/ipdb/_declarations/__init__.py(#2181 起
                          # scripts/check_data_license.py ast 读取,不再有第二份)
 })
 

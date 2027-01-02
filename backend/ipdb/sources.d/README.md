@@ -20,7 +20,7 @@ cps_collected_iocs / ustc_blackip / gorkemgun_sgb_blocklist;逐字节一致
 数据目录侧(`$DATA_DIR/sources.d/`)是部署者自己的源:单文件失败记错
 跳过不拦启动,声明的源默认是**私源**(不进匿名缺省集,按 key 显式勾选
 才可用)。词汇表 v1、逐行解析规则与 csv 选项见下;校验与编译代码在
-`backend/ipdb/_declarations.py`。未知字段一律拒绝,不要自己加字段。
+`backend/ipdb/_declarations/__init__.py`。未知字段一律拒绝,不要自己加字段。
 
 ## 存量源留代码名册(#1798 收尾)
 

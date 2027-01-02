@@ -540,7 +540,7 @@ def test_private_names_helper_is_not_duplicated_formula(
 
 def test_allowed_licenses_match_script():
     # #2181 起脚本那份手抄镜像已删,check_data_license.ALLOWED_LICENSES 是
-    # 它从 _declarations.py ast 读到的集合:断言即「读取口 == 主人」。
+    # 它从 _declarations/__init__.py ast 读到的集合:断言即「读取口 == 主人」。
     spec = importlib.util.spec_from_file_location(
         "check_data_license",
         Path(__file__).resolve().parents[3] / "scripts"
