@@ -47,6 +47,8 @@ from ipdb._hashretention import _list
 from ipdb._hashretention._layout import (
     RetentionError,
     canonical_json,
+    decode_stats,
+    encode_stats,
     hash_prefix,
     index_base,
     read_meta,
@@ -553,6 +555,71 @@ class Plan:
                         f"truncated record (prefix {len(prefix)}/{n})")
                 (ts,) = _GONE_TS.unpack(ts_buf)
                 yield prefix, ts
+
+    # ── 轮末回写与发布(S3,#2359) ────────────────────────
+
+    def rewrite_gone(self, *, read_stats: Callable[[bytes], bytes | None],
+                     put_stats: Callable[[bytes, bytes], None]) -> tuple[int, int]:
+        """轮末三步之一(设计稿 §4.2 第 4 步):逐条读 gone.bin,把统计
+        表里对应键的 last_listed 冻回上一轮 round_at、rounds 不动(R1
+        重开 2027-01-03:带 plan 的轮 untouched / gone 组不经
+        `_apply_group`,这里是消失键唯一的时间来源),经调用方给的写
+        回调落进同一轮写事务。统计行缺失只打 WARNING 不拦轮(#2358
+        「无证据 ≠ 清白」:消失键有记录没统计行 = 上游数据缺口,宁少
+        算勿多算);ts == 0(gone.bin 里没上一轮时间,meta 没记过
+        round_at)跳过不写——写 0 会把键伪造成纪元前。
+        返回 (gone, missing);missing 只进日志、不进报告。"""
+        gone = missing = 0
+        sid = self._sid
+        if sid is None:
+            sid = source_id_for(read_sources(self.root), self.source)
+        for prefix, ts in self.iter_gone():
+            gone += 1
+            skey = prefix + sid.to_bytes(2, "big")
+            raw = read_stats(skey)
+            if raw is None:
+                missing += 1
+                continue
+            if ts == 0:
+                continue
+            sv = decode_stats(raw)
+            put_stats(skey, encode_stats(sv._replace(last_listed_ts=ts)))
+        if missing:
+            _log.warning("hash-retention delta %s: %d gone key(s) had no "
+                         "stats row", self.source, missing)
+        return gone, missing
+
+    def publish(self) -> int | None:
+        """轮末三步之二(设计稿 §4.2 第 4 步):把扫完的临时清单改名
+        落位成 `<源名>.lmdb.<seq>`,返回 seq;没东西可发布 → None
+        (空基线轮没拉过 filter / fell_back 回退轮清单已删——这两种轮
+        不发布,meta 不记 list)。序号:有旧清单 = 旧序号 + 1;空基线
+        = 现存最大序号 + 1(没目录 = 1;守卫②注释:#2376 序号 N 留
+        在 meta 给落位算 N+1)。目标已存在:被引用且打得开的才留
+        (S4 读侧可能正在读);否则先删整目录再 rename——meta 不引用
+        的(②窗残留的收敛,#2359 T-D8)与引用着但打不开的(OCR-2396-1:
+        N 坏退 N−1 后 seq 回到 N,target 就是那份坏目录,只认引用不认
+        打开会留在原地,os.rename 对非空目录抛 ENOTEMPTY,meta 仍指 N,
+        每轮都撞同一堵墙)都删。引用着且打得开的非空目标让 rename 自己
+        抛 OSError(§3.2 崩溃表:序号只在 rename 之后才进 meta,这条
+        经 Plan.open 到不了,只对绕开 open 的直接构造兜底)。"""
+        if self.fell_back or self.tmp_dir is None:
+            return None
+        if self.old_list is not None:
+            seq = _list.seq_of(self.old_list) + 1
+        else:
+            top = _list.max_seq(self.root, self.source)
+            seq = 1 if top is None else top + 1
+        target = _list.list_dir(self.root, self.source, seq)
+        if target.exists():
+            rec = (self._meta or {}).get("sources", {}).get(self.source)
+            referenced = isinstance(rec, dict) and rec.get("list") == seq
+            if not referenced or self._probe_list(
+                    self.root, self.source, seq) is None:
+                shutil.rmtree(target)
+        _list.publish(self.tmp_dir, target)
+        self.tmp_dir = None
+        return seq
 
     # ── 旧清单只读游标 ──────────────────────────────────────────
 

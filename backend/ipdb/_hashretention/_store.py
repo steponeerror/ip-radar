@@ -37,6 +37,9 @@ from typing import NamedTuple
 import lmdb
 
 from ipdb import _keys
+# 同包私名走相对 import(Slim gates import-contract 棘轮:绝对私名
+# import 顶破基线;#2396 一审 P1 红检查处置)。
+from . import _delta, _list
 from ipdb._hashretention._index import (
     COMPACT_READ_FACTOR,
     COMPACTION_FACTOR,
@@ -284,6 +287,13 @@ class RoundReport:
     # 别的轮已把本源归档)→ 本轮收工不写「已归档」;已提交的批靠同纪元
     # 复核与跳过集接上,不算失败。
     yield_stopped: bool = False
+    # S3(#2359)四字段:带 plan 的正常轮由轮末三步填;让渡早退 /
+    # 同纪元早退保持 None(设计稿 §4.3,任务书报表表);不带 plan 的轮
+    # 也全 None——清单 / last_delta 是带 plan 轮才有的东西。
+    untouched: int | None = None
+    gone: int | None = None
+    list_seq: int | None = None
+    baseline: str | None = None
 
 
 def _hash_value(k) -> str | None:
@@ -435,7 +445,12 @@ def _apply_group(w: _Writer, sid: int, k: str, group: list, round_ts: int,
     """一组的落库(apply_round 与 rebuild 共用;任务书 §7 的三行表)。
 
     last_listed_ts 恒写本轮/本组时间——所有者 2026-12-11 11:07 裁:它决定
-    「超过 5 年」,漏更 = 还列着的哈希会被误判过期(用例 3/4 守,M15 应红)。"""
+    「超过 5 年」,漏更 = 还列着的哈希会被误判过期(用例 3/4 守,M15 应红)。
+
+    带 plan 的轮(S3,#2359)untouched / gone 组在 filter 里就已分流,不经
+    这里——消失键与 untouched 的锚时间由轮末 `plan.rewrite_gone` 冻回
+    上一轮 round_at(R1 重开 2027-01-03);不带 plan(空基线 / 全量路径)
+    照旧每组恒写。"""
     skey = hash_key(k, sid)
     if kind == "new":
         fs, ls = first_last_days(group)
@@ -622,7 +637,8 @@ class RetentionStore:
     def apply_round(self, source: str, round_at: datetime, rows,
                     *, epoch: int | None = None,
                     epoch_probe: Callable[[], int | None] | None = None,
-                    progress_interval_s: float | None = None) -> RoundReport:
+                    progress_interval_s: float | None = None,
+                    plan: _delta.Plan | None = None) -> RoundReport:
         """一轮:一个源刚提交的哈希行进哈希留存。rows 每项是 {"k": 标准写法, "e": 证据行}。
 
         rows 是迭代器,不先变成列表;round_at 不带时区当 UTC。异常一路抛出去
@@ -642,7 +658,21 @@ class RetentionStore:
         不探(老调用方,让渡照做,只少这一道守卫)。
 
         progress_interval_s(#2163,只给测试):进度文件写节流间隔秒数;
-        None = 模块常量(与 _lmdb.heartbeat_stage 同一 30 秒常量)。"""
+        None = 模块常量(与 _lmdb.heartbeat_stage 同一 30 秒常量)。
+
+        plan(#2359,S3):调用方自己建好并 bind 过的差异计划(`_delta.Plan`
+        经 `open()` 建,生产由 _hook 持有)。给了它,rows 应是
+        `plan.filter(...)` 的输出——主循环照旧逐组落库(untouched 组已被
+        filter 扣下,自然不经 `_apply_group`);轮末多做三步:消失键回写
+        (`plan.rewrite_gone`,与主循环同一写事务)→ 清单落位
+        (`plan.publish`,在 `write_meta` 之前)→ meta 同一次写
+        `list` / `last_delta` / `stats_count`,再删 ≤ N−2 旧版。轮末崩溃
+        (回写 / 落位 / meta)按设计稿 §3.2 崩溃表:索引事务与原始文件已
+        落在无害一侧,未发布的临时清单留给下一轮 `Plan.open` 的
+        `clear_orphan_tmp` 清——所以这里不收摊 plan(主循环异常路由
+        filter 生成器自己的 `except BaseException → close()` 覆盖)。
+        不带 plan 的轮与今天逐字节一致(全量路径 = 空基线的同一条
+        流水线,设计稿 §4.1 甲案)。"""
         t0 = time.monotonic()
         # #2170 评审 P2-1:兜底判据的基准不是开轮时刻 t0,而是「上一次让渡
         # 的时刻」——拿回后刷新。不然满 1800 秒后每个批提交点都白让一次
@@ -749,6 +779,12 @@ class RetentionStore:
             w = _Writer(root, epoch_dir,
                         max(self.map_size_start, int(meta.get("map_size") or 0)),
                         meta, batch_rows=self.batch_rows)
+            if plan is not None:
+                # S3(#2359):守卫探针接进本轮写事务(未提交也能读到自己
+                # 轮的行)。lambda 捕获 w;让渡分支重开新 _Writer 后 w 指
+                # 新环境——rows 惰性,首拉行时才取值,取到的是当时的 writer。
+                plan.bind(read_stats=lambda skey: w.txn.get(skey, db=w.sdb),
+                          read_evidence=lambda skey: w.txn.get(skey, db=w.edb))
             grouper = _Grouper(rows)
             # #2163:进度旁证——每轮第一次(prev 未采样)必写，之后才
             # 节流(review-2168 r3 Finding 2)；prev = 上一次采样，读方按
@@ -896,6 +932,14 @@ class RetentionStore:
                 if writer is not None:
                     writer.close()                # flush + gzip 结尾 + fsync(§7 步 5)
                     writer_closed = True
+                if plan is not None:
+                    # S3(#2359)轮末三步之一(设计稿 §4.2 第 4 步):消失键
+                    # 回写,与主循环同一个写事务——崩了这里索引事务一起回滚、
+                    # 原始文件已写行照旧落盘(§3.2 崩溃表第四行)。锚时间冻
+                    # 在上一轮 round_at、rounds 不动(R1 重开 2027-01-03)。
+                    report.gone = plan.rewrite_gone(
+                        read_stats=lambda skey: w.txn.get(skey, db=w.sdb),
+                        put_stats=lambda skey, val: w.put("s", skey, val))[0]
                 w.commit()
                 n_stats = w.entries(w.sdb)
                 report.apply_read_bytes = max(   # #2347:落库段读盘差值
@@ -967,6 +1011,18 @@ class RetentionStore:
                     and epoch - prev_ep > 1:
                 rec["skipped_epochs"] = epoch - prev_ep
             meta["sources"][source] = rec
+            # S3(#2359)轮末三步之二(设计稿 §4.2 第 4 步):清单落位在
+            # meta 之前;list / last_delta / stats_count 永远同一次
+            # write_meta(S6 建 list 后的第二道守卫要有 stats_count 可比)。
+            # fell_back / 没拉过 filter 的轮 publish 返回 None → 不记这三样,
+            # 下一轮 Plan.open 按现存目录 / 空基线自愈。
+            seq = plan.publish() if plan is not None else None
+            if seq is not None:
+                rec["list"] = seq
+                rec["last_delta"] = {"baseline": plan.baseline,
+                                     "untouched": plan.untouched,
+                                     "gone": report.gone}
+                meta["stats_count"] = n_stats
             # review-2350 P3:rows= 易读成「本轮写入行数」,实际是统计表
             # 总条数,改名 stats_rows=。
             _log.info("hash-retention %s: round committed stats_rows=%d "
@@ -978,6 +1034,11 @@ class RetentionStore:
             # 属主改死哨兵(见下方 except BaseException 块),下一轮同纪元接着做。
             meta.get("in_progress", {}).pop(source, None)
             write_meta(root, meta)
+            if plan is not None and seq is not None:
+                # S3(#2359)轮末三步之三:删 ≤ N−2 的旧版,保当版与上一版
+                # (所有者 R6)。崩在 meta 之后、删之前 = 多一版旧目录,
+                # 下一轮轮末顺手删(§3.2 崩溃表第三行)。
+                _list.prune(root, source, keep_latest=seq)
             # .count 每轮重写:本轮原地写,条数会变(H1 任务书 §4 我定的第 6 条)
             cp = _lmdb.count_path(base)
             _lmdb._write_staged(cp, str(n_stats))
@@ -1011,6 +1072,14 @@ class RetentionStore:
                            "round was already committed (%s) — data kept, "
                            "index file left un-compacted", source, exc)
         report.elapsed_s = time.monotonic() - t0
+        if plan is not None:
+            # S3(#2359):带 plan 的正常轮补四字段。fell_back 轮 plan 的
+            # untouched / gone 已被回退归零、baseline 仍是决定时那侧
+            # (回退不改写);让渡早退 / 同纪元早退从早退 return 直接走,
+            # 到不了这里(四字段保持 None,任务书报表表)。
+            report.untouched = plan.untouched
+            report.list_seq = seq
+            report.baseline = plan.baseline
         return report
 
 
