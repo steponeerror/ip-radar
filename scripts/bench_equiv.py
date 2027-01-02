@@ -52,11 +52,14 @@ import argparse
 import hashlib
 import ipaddress
 import json
+import logging
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -1049,6 +1052,293 @@ def cmd_hashret_desource(table_with: Path, table_without: Path,
     return 0 if (len(only_without) == 0 and l2_match) else 1
 
 
+# ── hashret-delta(#2363,S7a):真 raw 造纪元 + v1 臂 + 自检 ───────────
+
+_DELTA_SOURCE = "codelake_hashes"
+_DELTA_EPOCH_MAP_SIZE = 1 << 29
+
+
+def _delta_sampled(k: str, fraction: float) -> bool:
+    """键抽样:sha256(标准写法)摘要前 8 字节 / 2**64 < fraction(#2363 §1;无
+    随机源,同键集同 fraction 恒同抽样)。"""
+    h = int.from_bytes(hashlib.sha256(k.encode("utf-8")).digest()[:8], "big")
+    return h / 2 ** 64 < fraction
+
+
+def _delta_write_epoch(epoch_dir: Path, state: dict) -> None:
+    """写一个证据索引纪元目录:行键 = sha256(标准写法) 32B + \\0 +
+    4B 大端序号(37B,_strkeys._db_key_from_digest 形状,同键相邻递增),
+    行值 = 格式 1 的 {"e": 证据行, "k": 标准写法}(_strkeys._db_value 同
+    款,首字节 "{",无 templates 子库)。写完 sync(True) + close() 再
+    归档——py-lmdb 同路径同进程只许一个句柄,不关写环境,iter_rows 借
+    _lmdb.open_env_read 开只读句柄会撞 already open(设计稿附录 A 坑 ⑤)。"""
+    import lmdb                      # 已装依赖(backend/requirements.txt)
+    from ipdb import _strkeys
+    if epoch_dir.exists():
+        shutil.rmtree(epoch_dir)     # 上一次运行的同名纪元,本脚本自己建的
+    env = lmdb.open(str(epoch_dir), subdir=True,
+                    map_size=_DELTA_EPOCH_MAP_SIZE, sync=False,
+                    metasync=False)
+    try:
+        with env.begin(write=True) as txn:
+            for k in sorted(state, key=lambda k: hashlib.sha256(
+                    k.encode("utf-8")).digest()):
+                digest = hashlib.sha256(k.encode("utf-8")).digest()
+                for seq, ev in enumerate(state[k][1]):
+                    txn.put(_strkeys._db_key_from_digest(digest, seq),
+                            _strkeys._db_value(k, ev))
+        env.sync(True)
+    finally:
+        env.close()
+
+
+def _delta_build_epochs(raw_dir: Path, keys_base: Path, *, fraction: float,
+                        seed: int, drop_from: int, drop: float) -> dict:
+    """逐日读 raw 日文件 → 抽样 + 合成消失集 → 每天写一个证据索引纪元
+    目录 <base>.<D> 与 <base>.ptr(内容 D,_write_staged 落盘,#2363 §1)。
+    返回 {days(ISO 日名,0 基序号即下标), keys(抽样并集,含消失键),
+    gone, raw_lines_in(抽样后输入行数)}。
+
+    每键截至第 D 天的组 = 该键在 ≤ D 日文件里 round 最晚那一轮的全部行;
+    raw 只存新出现 / 内容变了的组,所以当天在 raw 里出现的键就是当天的
+    new / changed 组,没出现的键原样继承前一天的组。消失集 = 第 drop_from
+    天(1 基)收盘起按种子抽 drop 的当天在列键,抽中当天照喂、次日起不喂
+    (摘出后重回的行不喂也不计,组冻结在摘出前);按 sorted 键序逐键
+    rng.random() < drop,种子同则消失集同。这样 raw_lines_in(计数行)
+    与逐日喂进纪元的行恒等,A2 的 raw 行数对账才准。"""
+    from ipdb._hashretention._raw import RawStream
+    from ipdb._sources import _lmdb
+    days = sorted(raw_dir.glob("*.jsonl.gz"))
+    if not days:
+        raise FileNotFoundError(f"no raw day files under {raw_dir}")
+    state: dict = {}                 # 键 -> (round 字符串, [证据行, …])
+    gone: set = set()
+    rng = random.Random(f"hashret-delta-drop:{seed}")
+    raw_lines_in = 0
+    base = Path(keys_base)
+    base.parent.mkdir(parents=True, exist_ok=True)
+    for d, path in enumerate(days):
+        for row in RawStream(path).rows():
+            k, e, r = row.get("k"), row.get("e"), row.get("round")
+            if not isinstance(k, str) or not isinstance(e, dict) \
+                    or not isinstance(r, str):
+                continue             # 输入坏行不喂(证据留在源文件里,不灭失)
+            if k in gone:
+                continue             # 摘出后重回的行不喂也不计
+            if not _delta_sampled(k, fraction):
+                continue
+            raw_lines_in += 1
+            cur = state.get(k)
+            if cur is None or r > cur[0]:
+                state[k] = (r, [e])
+            elif r == cur[0]:
+                cur[1].append(e)     # 同一轮的多行都是这一轮的组
+        _delta_write_epoch(_lmdb.env_dir(base, d), state)
+        _lmdb._write_staged(_lmdb.ptr_path(base), str(d))
+        if drop > 0.0 and d >= drop_from - 1 and d < len(days) - 1:
+            for k in sorted(state):
+                if rng.random() < drop:
+                    state.pop(k, None)   # 抽中当天已喂,次日起不喂
+                    gone.add(k)
+    return {"days": [p.name.removesuffix(".jsonl.gz") for p in days],
+            "keys": sorted(gone | set(state)),
+            "gone": len(gone), "raw_lines_in": raw_lines_in}
+
+
+class _DeltaBadRows(logging.Handler):
+    """抓 iter_rows 的「bad row(s) skipped」WARNING(#2363 判据 A1):
+    计数进臂摘要的 iter_bad_rows,门从读日志变成读数字。"""
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.count = 0
+
+    def emit(self, record):
+        if "bad row(s) skipped" in record.getMessage():
+            self.count += 1
+
+
+def cmd_hashret_delta_arm(base, root, keys, out, *, arm, seed, fraction,
+                          gone, days, round_base, now) -> int:
+    """hashret-delta 的子进程入口(#2363 §2,照 hashret-arm 的做法):
+    逐日推进 ptr 归档一天,全部归档完用 RetentionReader.open 开一次、
+    逐键 lookup 落 dump(勿每键 lookup_all,每查开关一次环境白花时间)。
+    ret 用 _query.apply_retention(ev, sv, NOW) 算,NOW 两臂三种子同值,
+    rounds_listed / over_5y 才可比。退 2 = 前置不对(键清单空 / 归档失败 /
+    RoundReport.skipped 非 0,A1 的机器可查面)。"""
+    from datetime import datetime, timedelta, timezone
+    from ipdb._hashretention._hook import archive_keys_base
+    from ipdb._hashretention._layout import StatsValue
+    from ipdb._hashretention._query import apply_retention
+    from ipdb._hashretention._raw import count_lines
+    from ipdb._hashretention._store import RetentionReader
+    from ipdb._sources import _lmdb
+
+    keys_list = [l for l in keys.read_text(encoding="utf-8").splitlines() if l]
+    if not keys_list:
+        print("hashret-delta-arm: 键清单为空,退 2", file=sys.stderr)
+        return 2
+    cap = _DeltaBadRows()
+    logging.getLogger("ipdb._strkeys").addHandler(cap)
+    base_dt = datetime.strptime(round_base, "%Y-%m-%dT%H:%M:%SZ") \
+        .replace(tzinfo=timezone.utc)
+    now_ts = datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ") \
+        .replace(tzinfo=timezone.utc).timestamp()
+    for d in range(days):
+        # 纪元目录父进程已全部写好;这里按天推进 ptr 再归档,与 H2
+        # 「新纪元就绪才推 ptr」同形(archive_keys_base 自己读 ptr 定纪元)
+        _lmdb._write_staged(_lmdb.ptr_path(base), str(d))
+        report = archive_keys_base(_DELTA_SOURCE, base, root=root,
+                                   round_at=base_dt + timedelta(days=d))
+        if report is None:
+            print(f"hashret-delta-arm: day {d} 归档失败,退 2",
+                  file=sys.stderr)
+            return 2
+        if report.skipped:
+            print(f"hashret-delta-arm: day {d} skipped={report.skipped},"
+                  "退 2", file=sys.stderr)
+            return 2
+        print(f"hashret-delta-arm: day {d} new={report.new} "
+              f"changed={report.changed} unchanged={report.unchanged} "
+              f"rows={report.rows} raw_lines={report.raw_lines}")
+    raw_root = Path(root) / "raw" / _DELTA_SOURCE
+    raw_lines = sum(count_lines(p)
+                    for p in sorted(raw_root.glob("*.jsonl.gz")))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with RetentionReader.open(root) as reader, \
+            out.open("w", encoding="utf-8") as fh:
+        for k in keys_list:
+            hits_out = []
+            for name, sv, ev in reader.lookup(k):
+                ret_rows = apply_retention(ev, sv, now_ts)
+                hits_out.append({
+                    "source": name,
+                    "sv": dict(zip(StatsValue._fields, sv)),
+                    "ev": ev,
+                    "ret": ret_rows[0]["extra"]["retention"]
+                    if ret_rows else None,
+                })
+            fh.write(_canonical({"k": k, "hits": hits_out}) + "\n")
+        summary = {"schema": SCHEMA, "kind": "hashret-delta-summary",
+                   "arm": arm, "seed": seed, "keys": len(keys_list),
+                   "gone": gone, "raw_lines": raw_lines,
+                   "fraction": fraction, "iter_bad_rows": cap.count,
+                   "git_head": _git_head()}
+        fh.write(_canonical(summary) + "\n")
+    print(f"hashret-delta-arm: arm={arm} seed={seed} keys={len(keys_list)} "
+          f"gone={gone} raw_lines={raw_lines} iter_bad_rows={cap.count}")
+    return 0
+
+
+def _spawn_delta_arm(args: list, env: dict, out: Path) -> int:
+    """子进程接缝(照 _spawn_arm,#2363 §2;测试替身只换这个函数)。"""
+    log = open(out.with_suffix(".stdout.log"), "w")
+    try:
+        proc = subprocess.run(
+            [sys.executable, str(_SCRIPTS / "bench_equiv.py"),
+             "hashret-delta-arm", *args],
+            env=env, stdout=log, stderr=subprocess.STDOUT)
+    finally:
+        log.close()
+    return proc.returncode
+
+
+def _delta_read_dump(path: Path):
+    """末行摘要 + 其余行(同 cmd_hashret_equiv._read_dump 的口径)。"""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return json.loads(lines[-1]), [json.loads(l) for l in lines[:-1]]
+    except (OSError, IndexError, ValueError):
+        return None, []
+
+
+def _delta_v1_checks(dump_path: Path, cmp_path: Path, seed: int,
+                     info: dict) -> tuple:
+    """单元 A 的 v1-only 校验(#2363 判据 A2 / A3):dump 可读、键数三方
+    一致(dump 行数 == 抽样键数 == 摘要 keys)、输入行数 == v1 根 raw 总
+    行数(raw 只存 new / changed,而输入里每行恰是某键当天的 new /
+    changed 组,两口径应相等)。写 delta-cmp-<seed>.json(§3 形状;
+    checks 三项是两臂逐键比对计数,v1-only 无对臂记 0,单元 B 起填数)。
+    退 (2, None) = 前置不对,(1, cmp) = 行数有差,(0, cmp) = 全同。"""
+    summary, rows = _delta_read_dump(dump_path)
+
+    def _bad(msg: str):
+        print(f"hashret-delta: seed {seed} {msg},退 2", file=sys.stderr)
+        return 2, None
+
+    if not isinstance(summary, dict) \
+            or summary.get("kind") != "hashret-delta-summary":
+        return _bad("dump 末行不是 hashret-delta-summary")
+    if summary.get("keys") != len(info["keys"]) \
+            or len(rows) != len(info["keys"]):
+        return _bad(f"dump 键数不符(dump 行 {len(rows)} / 摘要 "
+                    f"{summary.get('keys')} / 抽样 {len(info['keys'])})")
+    if summary.get("iter_bad_rows"):
+        return _bad(f"iter_rows 读回坏行 {summary['iter_bad_rows']}")
+    raw_cmp = "same" if summary.get("raw_lines") == info["raw_lines_in"] \
+        else "diff"
+    cmp = {"kind": "hashret-delta-cmp", "seed": seed, "diff": 0,
+           "raw_cmp": raw_cmp, "checks": {"ev": 0, "stats": 0, "ret": 0},
+           "raw_lines_in": info["raw_lines_in"]}
+    cmp_path.write_text(_canonical(cmp) + "\n", encoding="utf-8")
+    if raw_cmp == "diff":
+        print(f"hashret-delta: seed {seed} raw 行数不符(输入 "
+              f"{info['raw_lines_in']} / 根 {summary.get('raw_lines')})",
+              file=sys.stderr)
+        return 1, cmp
+    return 0, cmp
+
+
+def cmd_hashret_delta(raw, out, *, fraction, seeds, drop_from,
+                      drop) -> int:
+    """hashret-delta(#2363):codelake 真 raw 造逐日纪元,v1 留档根归档
+    + dump + 行数校验,每发(种子)一个子目录。单元 A 只有 v1 臂;v2 臂
+    (带清单根)与两臂 §8.1 比对等 S3–S6 合入后由单元 B 补。退码照
+    hashret-equiv:0 全同 / 1 有差异 / 2 前置不对。"""
+    raw_dir, out_dir = Path(raw), Path(out)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    worst = 0
+    for seed in seeds:
+        seed_dir = out_dir / f"seed-{seed}"
+        keys_base = seed_dir / "keys" / f"{_DELTA_SOURCE}.txt.strkeys.lmdb"
+        info = _delta_build_epochs(raw_dir, keys_base, fraction=fraction,
+                                   seed=seed, drop_from=drop_from, drop=drop)
+        keys_file = seed_dir / "keys.txt"
+        keys_file.write_text("\n".join(info["keys"]) + "\n",
+                             encoding="utf-8")
+        dump_path = seed_dir / "dumps" / f"delta-v1-{seed}.ndjson"
+        dump_path.parent.mkdir(parents=True, exist_ok=True)
+        env = dict(os.environ)
+        # 两根都不碰真数据目录;sorted feed 不设 = 缺省开,与生产一致
+        env["IP_RADAR_DATA_DIR"] = str(seed_dir / "data-v1")
+        env.pop("IP_RADAR_RETENTION_SORTED_FEED", None)
+        next_day = (date.fromisoformat(info["days"][-1])
+                    + timedelta(days=1)).isoformat()
+        rc_arm = _spawn_delta_arm(
+            ["--base", str(keys_base), "--root", str(seed_dir / "root-v1"),
+             "--keys", str(keys_file), "--out", str(dump_path),
+             "--arm", "v1", "--seed", str(seed),
+             "--fraction", str(fraction), "--gone", str(info["gone"]),
+             "--days", str(len(info["days"])),
+             "--round-base", f"{info['days'][0]}T12:00:00Z",
+             "--now", f"{next_day}T12:00:00Z"],
+            env, dump_path)
+        # 两根的子进程都退了再删纪元目录,下一轮之前清,免得 dev/ 涨大
+        # (#2363 §1;留档根与 dump 保留到票关满 24 小时)
+        shutil.rmtree(seed_dir / "keys", ignore_errors=True)
+        rc_seed, cmp = _delta_v1_checks(
+            dump_path, seed_dir / f"delta-cmp-{seed}.json", seed, info)
+        print(f"bench-equiv: hashret-delta seed={seed} arms=v1 "
+              f"keys={len(info['keys'])} gone={info['gone']} "
+              f"raw_cmp={cmp['raw_cmp'] if cmp else 'n/a'}")
+        if rc_arm != 0:
+            print(f"hashret-delta: seed {seed} v1 臂子进程退 {rc_arm},"
+                  "退 2", file=sys.stderr)
+            return 2
+        worst = max(worst, rc_seed)
+    return worst
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -1139,6 +1429,48 @@ def main(argv=None) -> int:
     hd.add_argument("--samples", required=True, help="样本 jsonl")
     hd.add_argument("--samples-summary", default=None,
                     help="样本摘要 json(可选;给了就校验样本 sha256)")
+    hdl = sub.add_parser(
+        "hashret-delta",
+        help="哈希留档对拍(#2363):真 raw 日文件造逐日证据索引纪元,喂 "
+             "v1 留档根归档 + dump + 行数校验;v2 臂(带清单根)与两臂比对 "
+             "由单元 B(S3–S6 合入后)补")
+    hdl.add_argument("--raw", required=True,
+                     help="raw 日文件目录(<ISO日>.jsonl.gz,只读)")
+    hdl.add_argument("--out", required=True,
+                     help="工作目录:纪元、留档根、dump、比对输出都落这里")
+    hdl.add_argument("--fraction", type=float, default=0.1,
+                     help="键抽样率:sha256(标准写法)摘要前 8 字节 / 2^64 "
+                          "< fraction")
+    hdl.add_argument("--seeds", default="1",
+                     help="逗号分隔的种子(如 1,2,3;每发一个子目录)")
+    hdl.add_argument("--arms", default="v1", choices=("v1",),
+                     help="单元 A 只有 v1;v2 / both 等 S3–S6 合入(单元 B)")
+    hdl.add_argument("--drop-from", type=int, default=5,
+                     help="消失集从第几天起(1 基,「第 N 天」)")
+    hdl.add_argument("--drop", type=float, default=0.01,
+                     help="消失集抽取率(按种子可重复)")
+    hda = sub.add_parser(
+        "hashret-delta-arm",
+        help="由 hashret-delta 起的子进程入口(#2363):逐日推进 ptr 归档,"\
+             "然后 RetentionReader 逐键 lookup 落 dump")
+    hda.add_argument("--base", required=True,
+                     help="证据索引 base(不带纪元后缀,旁边是 .ptr)")
+    hda.add_argument("--root", required=True, help="留档根目录")
+    hda.add_argument("--keys", required=True,
+                     help="键清单(每行一个标准写法,按键排序)")
+    hda.add_argument("--out", required=True,
+                     help="dump 落点:结果行 + hashret-delta-summary 摘要行")
+    hda.add_argument("--arm", required=True, help="臂名(v1;v2 单元 B)")
+    hda.add_argument("--seed", type=int, required=True)
+    hda.add_argument("--fraction", type=float, required=True)
+    hda.add_argument("--gone", type=int, required=True,
+                     help="消失键数(父进程造纪元时算好传入)")
+    hda.add_argument("--days", type=int, required=True,
+                     help="raw 日文件数(= 纪元数)")
+    hda.add_argument("--round-base", required=True,
+                     help="第 0 天的 round_at(ISO Z,第 D 天 = 加 D 天)")
+    hda.add_argument("--now", required=True,
+                     help="dump 的 ret 计算时钟(ISO Z,两臂同值)")
     a = ap.parse_args(argv)
     if a.cmd == "dump":
         if a.only == "keys" and a.keys_n is None:
@@ -1160,6 +1492,16 @@ def main(argv=None) -> int:
             limit=a.limit,
             ledger_out=Path(a.ledger_out) if a.ledger_out else None,
             dumps_dir=Path(a.dumps_dir) if a.dumps_dir else None)
+    if a.cmd == "hashret-delta":
+        return cmd_hashret_delta(
+            Path(a.raw), Path(a.out), fraction=a.fraction,
+            seeds=[int(s) for s in a.seeds.split(",")],
+            drop_from=a.drop_from, drop=a.drop)
+    if a.cmd == "hashret-delta-arm":
+        return cmd_hashret_delta_arm(
+            Path(a.base), Path(a.root), Path(a.keys), Path(a.out),
+            arm=a.arm, seed=a.seed, fraction=a.fraction, gone=a.gone,
+            days=a.days, round_base=a.round_base, now=a.now)
     if a.cmd == "hashret-mutate":
         return cmd_hashret_mutate(Path(a.sidecar), a.digest, Path(a.out))
     if a.cmd == "hashret-desource":

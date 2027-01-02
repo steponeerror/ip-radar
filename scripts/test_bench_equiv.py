@@ -1333,3 +1333,105 @@ def test_hashret_equiv_new_arm_missing_top_retention_exit_1(tmp_path,
     assert rc == 1
     led = [json.loads(l) for l in ledger.read_text().splitlines()]
     assert len(led) == 3 and all(r["sha_old"] != r["sha_new"] for r in led)
+
+
+# ── hashret-delta(#2363,S7a 单元 A):造纪元 + v1 臂 + 自检 ──────────
+
+def _delta_key(i: int) -> str:
+    return "sha256:" + hashlib.sha256(str(i).encode("utf-8")).hexdigest()
+
+
+def _delta_raw_dir(tmp_path, days):
+    """小 raw 集:<ISO日>.jsonl.gz,每行 raw_line(k, e, round) 形状。
+    days = [[(键, 证据行), …], …],第 i 个列表 = 第 i 天(1 基)。"""
+    import gzip
+    from ipdb._hashretention._raw import raw_line
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    for i, rows in enumerate(days, 1):
+        day = f"2026-01-{i:02d}"
+        blob = b"".join(raw_line(k, e, f"{day}T12:00:00Z")
+                        for k, e in rows)
+        (raw / f"{day}.jsonl.gz").write_bytes(gzip.compress(blob))
+    return raw
+
+
+def test_hashret_delta_epoch_roundtrips(tmp_path):
+    """B-E3(#2363):造出来的纪元 _strkeys.iter_rows 读回,行数 / 键 /
+    证据与写进去的相同,游标序 = sha256 序,ptr 停在最后一天。"""
+    from ipdb import _strkeys
+    from ipdb._sources import _lmdb
+    ks = [_delta_key(i) for i in range(6)]
+    e0 = {"verdict": "malicious", "first_seen": "2026-01-01T00:00:00Z"}
+    e1 = {"verdict": "malicious", "first_seen": "2026-01-01T00:00:00Z",
+          "last_seen": "2026-01-02T00:00:00Z"}
+    raw = _delta_raw_dir(tmp_path, [
+        [(k, e0) for k in ks],          # 第 1 天:6 键全量
+        [(ks[0], e1)],                  # 第 2 天:只有 0 号键改了证据
+    ])
+    base = tmp_path / "keys" / "codelake_hashes.txt.strkeys.lmdb"
+    info = bench_equiv._delta_build_epochs(raw, base, fraction=1.0, seed=1,
+                                           drop_from=5, drop=0.0)
+    assert info["days"] == ["2026-01-01", "2026-01-02"]
+    assert info["raw_lines_in"] == 7 and info["gone"] == 0
+    assert info["keys"] == sorted(ks)
+    rows = list(_strkeys.iter_rows(base))
+    keys_in_order = [k for k, _ in rows]
+    assert len(keys_in_order) == 6
+    assert keys_in_order == sorted(          # 游标序 = 行键序 = sha256 序
+        keys_in_order,
+        key=lambda k: hashlib.sha256(k.encode("utf-8")).digest())
+    by_key = {}
+    for k, e in rows:
+        by_key.setdefault(k, []).append(e)
+    assert set(by_key) == set(ks)
+    assert by_key[ks[0]] == [e1]             # 只留 round 最晚那轮的行
+    assert all(by_key[k] == [e0] for k in ks[1:])
+    assert _lmdb.read_ptr(base) == 1         # 停在最后一天(0 基序号)
+
+
+def test_hashret_delta_v1_selfcheck(tmp_path, capsys):
+    """单元 A 主门(#2363,判据 A1–A3 的 v1 版,小 raw 集真子进程):
+    30 键 × 3 天,第 2 天改 1 键,收盘时消失集全收(--drop-from 2 --drop 1.0,
+    第 3 天起不喂),fraction=1.0 单种子
+    真子进程跑 role → 退 0、raw_cmp=same、diff=0、dump 行数 == 摘要 keys
+    == 30、iter_bad_rows=0;消失键摘日后不喂(raw 总行数 = 30 + 1)。"""
+    ks = [_delta_key(i) for i in range(30)]
+    raw = _delta_raw_dir(tmp_path, [
+        [(k, {"verdict": "malicious"}) for k in ks],   # 第 1 天:30 键
+        [(ks[0], {"verdict": "malicious",
+                  "last_seen": "2026-01-02T00:00:00Z"})],  # 第 2 天:1 键改
+        [],                                            # 第 3 天:空(全消失)
+    ])
+    out = tmp_path / "work"
+    rc = bench_equiv.main([
+        "hashret-delta", "--raw", str(raw), "--out", str(out),
+        "--fraction", "1.0", "--seeds", "7", "--arms", "v1",
+        "--drop-from", "2", "--drop", "1.0"])
+    assert rc == 0
+    seed_dir = out / "seed-7"
+    cmpj = json.loads((seed_dir / "delta-cmp-7.json").read_text())
+    assert cmpj["kind"] == "hashret-delta-cmp" and cmpj["diff"] == 0
+    assert cmpj["raw_cmp"] == "same" and cmpj["raw_lines_in"] == 31
+    dump_lines = (seed_dir / "dumps" / "delta-v1-7.ndjson") \
+        .read_text().splitlines()
+    assert len(dump_lines) == 31             # 30 键行 + 摘要
+    summ = json.loads(dump_lines[-1])
+    assert summ["kind"] == "hashret-delta-summary"
+    assert summ["keys"] == 30 and summ["gone"] == 30
+    assert summ["iter_bad_rows"] == 0
+    rows = [json.loads(l) for l in dump_lines[:30]]
+    assert [r["k"] for r in rows] == sorted(ks)
+    assert all(r["hits"] and r["hits"][0]["source"] == "codelake_hashes"
+               for r in rows)
+    assert all(r["hits"][0]["ret"]["rounds_listed"] == 2 for r in rows)
+    assert "hashret-delta seed=7" in capsys.readouterr().out
+
+
+def test_hashret_delta_arms_guard(tmp_path):
+    """单元 A 只许 v1 臂:--arms both 当场退 2(v2 / both 要 S3–S6,
+    单元 B 加)。"""
+    with pytest.raises(SystemExit) as ei:
+        bench_equiv.main(["hashret-delta", "--raw", str(tmp_path),
+                          "--out", str(tmp_path / "o"), "--arms", "both"])
+    assert ei.value.code == 2
