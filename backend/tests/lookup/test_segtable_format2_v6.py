@@ -83,7 +83,9 @@ def _write_format2_dir_v6(d: Path, names, dense_names, intervals,
     (d / "sparse.idx").write_bytes(
         b"".join(struct.pack("<QQII", *it) for it in items))
     meta = {
-        "family": "v6", "format": st.FORMAT,
+        # 字面 2(T40 起 FORMAT = 3):本 helper 落的是格式 2 布局的目录,
+        # 不能跟着缺省常量走(与 test_segtable_format2 的 _write_format2_dir 同理)
+        "family": "v6", "format": 2,
         "axis_format": "hi-lo-u64", "sparse_entry_bytes": 24,
         "bucket_bits": 8,
         "names": list(names), "epochs": ["1"] * len(names),

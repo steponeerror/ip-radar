@@ -328,13 +328,13 @@ def test_meta_fields(v4_fix):
     on_disk = json.loads((d / "meta.json").read_text())
     assert on_disk == meta
     assert meta["family"] == "v4"
-    assert meta["nseg"] > 0 and meta["format"] == 2
+    assert meta["nseg"] > 0 and meta["format"] == 3
     assert meta["epochs"] == ["1", "1", "1", "1", "1"]
     assert meta["disjoint"] == [True, False, True, True, False]
     # 写侧换格式 2(#2221):v4 夹具源名都不在 DENSE_SOURCE_NAMES →
-    # 全稀疏,位图行宽不存在(nb == 0);format == 2 由读侧 needs_rebuild
-    # 三态测试另钉,这里只钉 meta 字段本身
-    assert meta["format"] == 2
+    # 全稀疏,位图行宽不存在(nb == 0);format 缺省随 FORMAT 走
+    # (T40 起 = 3),这里只钉 meta 字段本身
+    assert meta["format"] == 3
     assert meta["nb_dense"] == 0 and meta["n_dense"] == 0
 
 

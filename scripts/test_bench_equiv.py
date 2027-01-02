@@ -374,6 +374,81 @@ def test_dump_keys_only_has_no_ip_rows_and_follows_keys_n(monkeypatch,
         assert sum(1 for r in recs if r["type"] == t) == 100
     s = _summary(out)
     assert s["only"] == "keys" and s["keys_n"] == 300 and s["miss_keys"] == 0
+    # #2337 r2:无段表环境 status() 照读(enabled=False + epochs 全 None
+    # + 全零);读数失败才是 None,单独在下一条直接测(_segtable_readings
+    # 的 except 支,OCR-2336-3 一跑)。enabled 字段 = 摘要自描述(OCR-2336-1
+    # 二跑:开关关不许被当成「验过且零触发」);epochs = ptr 缺自描述
+    # (OCR-2336-2 五跑:开关开但无表由 compare 侧验 epochs)。
+    assert s["segtable"] == {"start": {"enabled": False,
+                                      "epochs": {"v4": None, "v6": None},
+                                      "degrade_count": {},
+                                      "fullskip_streak_max": {}},
+                            "end": {"enabled": False,
+                                    "epochs": {"v4": None, "v6": None},
+                                    "degrade_count": {},
+                                    "fullskip_streak_max": {}}}
+
+
+def test_segtable_readings_none_on_failure(monkeypatch):
+    """#2337 r2(OCR-2336-3):status() 抛错 → 读数记 None + stderr 一句,
+    不与「读到、零触发」混淆;compare 侧 _segtable_degraded 对 None 返 False。"""
+    from ipdb import _segtable as st
+    monkeypatch.setattr(st, "status",
+                        lambda *a, **k: (_ for _ in ()).throw(
+                            RuntimeError("boom")))
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        out = bench_equiv._segtable_readings()
+    assert out is None
+    assert "读数失败" in buf.getvalue()
+    assert bench_equiv._segtable_degraded({"start": None, "end": None}) is False
+
+
+def test_compare_warns_on_disabled_segtable_arm(tmp_path):
+    """OCR-2336-1 二跑:开关关(enabled=False)的臂不许被当成「验过
+    且零降级」——compare 警告一句、不退。夹具带 epochs 且断言钉住
+    「enabled=False」字样(评审 P2-A:不带 epochs 时删掉 enabled 分支
+    会落进 epochs 分支,仅验「跳过门未被验到」照样绿,钉不住)。"""
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    seg = {"start": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                     "degrade_count": {}, "fullskip_streak_max": {}},
+           "end": {"enabled": False, "epochs": {"v4": "e1", "v6": None},
+                   "degrade_count": {}, "fullskip_streak_max": {}}}
+    for p in (a, b):
+        recs = bench_equiv._sorted_records([_rec("1.1.1.1", 1)])
+        lines = [bench_equiv._canonical(r) for r in recs]
+        summary = {"schema": bench_equiv.SCHEMA, "kind": "equiv-dump-summary",
+                   "n": len(recs), "sha256": bench_equiv._sha256_of_lines(lines),
+                   "per_type": {}, "seed": 2196, "git_head": "deadbee",
+                   "asof": _PIN_ASO, "epochs_md5": _PIN_EPOCHS,
+                   "pythonhashseed": "0", "segtable": seg}
+        p.write_text("\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0
+    assert "enabled=False" in out
+
+
+def test_compare_warns_on_missing_table_epochs(tmp_path):
+    """OCR-2336-2 五跑:开关开但 ptr 缺(enabled=True、epochs 全 None)
+    ——enabled 分支兑不住,需 epochs 分支警告「无表」,静默绿不许。"""
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    seg = {"start": {"enabled": True, "epochs": {"v4": None, "v6": None},
+                     "degrade_count": {}, "fullskip_streak_max": {}},
+           "end": {"enabled": True, "epochs": {"v4": None, "v6": None},
+                   "degrade_count": {}, "fullskip_streak_max": {}}}
+    for p in (a, b):
+        recs = bench_equiv._sorted_records([_rec("1.1.1.1", 1)])
+        lines = [bench_equiv._canonical(r) for r in recs]
+        summary = {"schema": bench_equiv.SCHEMA, "kind": "equiv-dump-summary",
+                   "n": len(recs), "sha256": bench_equiv._sha256_of_lines(lines),
+                   "per_type": {}, "seed": 2196, "git_head": "deadbee",
+                   "asof": _PIN_ASO, "epochs_md5": _PIN_EPOCHS,
+                   "pythonhashseed": "0", "segtable": seg}
+        p.write_text("\n".join(lines + [bench_equiv._canonical(summary)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0
+    assert "无表(ptr 缺,epochs 全 None)" in out
 
 
 def test_dump_miss_keys_are_canonical_and_counted(monkeypatch, tmp_path):
@@ -431,6 +506,43 @@ def test_default_dump_keeps_today_key_quota(monkeypatch, tmp_path):
     assert cap["per_type"] == max(1, 60 // 3)
     s = _summary(out)
     assert s["only"] == "all" and s["keys_n"] == 60 and s["miss_keys"] == 0
+
+
+def test_compare_exits_1_when_segtable_degrade_rose(tmp_path):
+    """#2337 r2:任一臂摘要 segtable.degrade_count 终值 > 起值 = 本次
+    样本走过降级(段表被 bypass),跳过门没被验到 → 先打两臂 sha 再退
+    1;终值 ≤ 起值(合法无覆盖全跳、探针无命中)/ 读数 None / 字段缺席
+    (老格式快照)照旧退 0。"""
+    a, b = tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    recs = [_rec("1.1.1.1", 1)]
+    _write_dump(a, recs)
+    _write_dump(b, recs)
+    rc, out = _run_compare(a, b)
+    assert rc == 0 and "degrade" not in out
+    # 终值 > 起值:退 1,且两臂 sha 都打出来(P2)
+    s = _summary(a)
+    s["segtable"] = {"start": {"degrade_count": {}},
+                     "end": {"degrade_count": {"v4": 3}}}
+    a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                           + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 1 and "终值 > 起值" in out
+    sa, sb = _summary(a)["sha256"], _summary(b)["sha256"]
+    assert sa in out and sb in out
+    # 合法无覆盖(全跳 streak 涨、降级不涨):退 0
+    s["segtable"] = {"start": {"degrade_count": {}, "fullskip_streak_max": {}},
+                     "end": {"degrade_count": {}, "fullskip_streak_max":
+                             {"v4": 256}}}
+    a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                           + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0
+    # 读数失败(None):警告不退(OCR-2336-3)
+    s["segtable"] = {"start": None, "end": None}
+    a.write_text("\n".join(a.read_text().splitlines()[:-1]
+                           + [bench_equiv._canonical(s)]) + "\n")
+    rc, out = _run_compare(a, b)
+    assert rc == 0 and "读数缺失" in out
 
 
 def test_compare_reports_diffs_by_type(tmp_path):
