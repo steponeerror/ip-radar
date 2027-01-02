@@ -194,15 +194,36 @@ def _rss_mib() -> int:
     return psutil.Process().memory_info().rss >> 20
 
 
+_READ_BYTES_PROBE_WARNED = False   # 探针不可用只 WARNING 一次,不逐轮刷屏
+
+
 def read_bytes_probe() -> int:
-    """落库段读盘字节探针(#2347):本进程累计读盘字节。模块级函数 =
-    公开测试缝(测试替换 store_mod.read_bytes_probe——公开名(无下划线),
-    needs_compaction 的 monkeypatch 口径);平台没有 io_counters 时回 0
-    = 读盘判据永不触发(宁少算)。"""
+    """读盘字节探针(#2347):本进程累计读盘字节。模块级函数 = 公开测试缝
+    (测试替换 store_mod.read_bytes_probe——公开名(无下划线),
+    needs_compaction 的 monkeypatch 口径)。平台没有 io_counters、读
+    /proc/<pid>/io 被拒(psutil.AccessDenied 是 psutil.Error 子类)或
+    其它 OSError 一律回 0 = 读盘判据永不触发(宁少算;fail-open,先例
+    _hook._rebuild_in_flight「探针绝不挡播种」。review-2350 P1-1:旧实现
+    只兜 AttributeError,受影响主机上「永不触发」会变「永不归档」)。
+    不可用第一次打一行 WARNING(读盘半边静默失效不静默,review-2350 P3)。"""
+    global _READ_BYTES_PROBE_WARNED
     try:
         return psutil.Process().io_counters().read_bytes
-    except AttributeError:
+    except (AttributeError, OSError, psutil.Error):
+        if not _READ_BYTES_PROBE_WARNED:
+            _READ_BYTES_PROBE_WARNED = True
+            _log.warning("hash-retention read_bytes_probe unavailable "
+                         "(no io_counters / io read denied / OSError): "
+                         "read-bytes half of compaction never triggers")
         return 0
+
+
+def read_bytes_probe_reset_warning() -> None:
+    """公开测试缝(review-2350 P1-1 配套;仿 #2323 _raw.open_member):
+    重置探针 WARNING 的一次性旗标,让测试能重新钉到那行 WARNING,
+    免 patch 私名(私名 patch 基线 #557 只降不升)。生产不调。"""
+    global _READ_BYTES_PROBE_WARNED
+    _READ_BYTES_PROBE_WARNED = False
 
 
 @dataclass
@@ -540,6 +561,13 @@ def _mark_dead_sentinel_if_unlocked(root, source: str, round_s: int) -> bool:
         return False
 
 
+# #2347 自动压实双阈值(#2164 R1(c);design-2164 §16 要点 2「两阈值只
+# 一处定义」):比例半边(页数散)与读盘半边的系数。RetentionStore.__init__
+# 缺省与 __main__._compact_cli 的 dry-run 判定都引这里的同一份。
+COMPACTION_FACTOR = 1.5
+COMPACT_READ_FACTOR = 1.5
+
+
 class RetentionStore:
     """写面:每轮更新(拿锁 → 截掉文件末尾没写完的那一段 → 追加原始 → 更新索引 → 记账 → 压缩)。
 
@@ -550,16 +578,17 @@ class RetentionStore:
     def __init__(self, root: Path | str | None = None, *,
                  wait_s: float = LOCK_WAIT_S,
                  map_size_start: int = MAP_SIZE_START,
-                 compaction_factor: float = 1.5,
-                 compact_read_factor: float = 1.5,
+                 compaction_factor: float = COMPACTION_FACTOR,
+                 compact_read_factor: float = COMPACT_READ_FACTOR,
                  compaction_min_bytes: int = 64 * 1024 * 1024,
                  batch_rows: int = BATCH_ROWS):
         self._root = Path(root) if root is not None else None
         self.wait_s = wait_s
         self.map_size_start = map_size_start
-        # #2347(#2164 R1(c)):比例判据缺省 2.0 → 1.5(生产散布局比实测
-        # 1.6–2.3,2.0 要滚好几轮才到;design-2164 §10–§11),新读盘判据
-        # 阈值系数与之同值(公式 read_bytes > k × (文件字节 + 在用字节))。
+        # #2347(#2164 R1(c)):比例判据缺省 2.0 → 1.5。生产散布局实测读盘
+        # 比值 1.261(design-2164 §3.1),2.0 下比例半边够不着;1.5 管的是
+        # §3.3 的压实后回涨(设计稿标「推测,未生产验证」)。读盘判据阈值
+        # 系数与之同值(公式 read_bytes > k × (文件字节 + 在用字节))。
         self.compaction_factor = compaction_factor
         self.compact_read_factor = compact_read_factor
         self.compaction_min_bytes = compaction_min_bytes
@@ -900,11 +929,17 @@ class RetentionStore:
             prev_rec = meta["sources"].get(source, {})
             prev_ep = prev_rec.get("epoch")
             rec = {"epoch": epoch, "round_at": round_s}
-            if isinstance(epoch, int) and isinstance(prev_ep, int) \
+            # review-2350 P3:bool 是 int 子类,与 _hook 跨纪元 WARNING 同款
+            # 判据(排 bool)对齐。
+            if isinstance(epoch, int) and not isinstance(epoch, bool) \
+                    and isinstance(prev_ep, int) \
+                    and not isinstance(prev_ep, bool) \
                     and epoch - prev_ep > 1:
                 rec["skipped_epochs"] = epoch - prev_ep
             meta["sources"][source] = rec
-            _log.info("hash-retention %s: round committed rows=%d "
+            # review-2350 P3:rows= 易读成「本轮写入行数」,实际是统计表
+            # 总条数,改名 stats_rows=。
+            _log.info("hash-retention %s: round committed stats_rows=%d "
                       "apply_read_bytes=%d%s",
                       source, n_stats, report.apply_read_bytes,
                       f" skipped_epochs={rec['skipped_epochs']}"
@@ -938,9 +973,7 @@ class RetentionStore:
                     renv.close()
                 if want:
                     compact(root, map_size=max(meta.get("map_size") or MAP_SIZE_START,
-                                               self.map_size_start),
-                            factor=self.compaction_factor,
-                            min_file_bytes=self.compaction_min_bytes)
+                                               self.map_size_start))
                     report.compacted = True
             except Exception as exc:
                 report.compaction_failed = True

@@ -184,7 +184,7 @@ def test_compact_dry_run_needs_true_when_monkeypatched(tmp_path, capsys,
     RetentionStore(root).apply_round(
         "s", T1, [{"k": _k(1), "e": _ev(1)}])
     monkeypatch.setattr(cli_mod, "needs_compaction",
-                        lambda env, sdb, ev: True)
+                        lambda env, sdb, ev, **k: True)   # **k: dry-run 现传 factor=(review-2350 P2-1)
     code, payload, _err = _run(capsys, ["compact", "--root", str(root),
                                     "--dry-run"])
     assert code == 0

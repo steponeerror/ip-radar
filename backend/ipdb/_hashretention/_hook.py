@@ -531,7 +531,9 @@ def wait_disk_quiet(stop_event=None, *, probe=None,
                     rebuild_in_flight=None) -> None:
     """盘忙就让路(#2327):每 busy_poll_s 重看,直到盘闲或 stop 置位。
     只在播种开轮前调。让路有截止 TUNING["max_wait_s"](缺省 6 小时,
-    #2347 R4(a)):超时 WARNING 后不再等——让路是建言,落库是正业,
+    #2347 R4(a);review-2350 P3:截止按源各算——放弃后不盖 LAST_QUIET_AT,
+    盘一直忙时名单里 N 个源各等满 6 小时、各打一条 WARNING,不是整次补播
+    共享一份):超时 WARNING 后不再等——让路是建言,落库是正业,
     补播名单下次扫描会重算。距上一次「盘闲」判定不到 busy_poll_s 时直接回(判定还
     新鲜,免得小源名单逐源重付 iowait 窗口)。probe /
     rebuild_in_flight 是只给测试用的参数缝(#557:缺省 None =

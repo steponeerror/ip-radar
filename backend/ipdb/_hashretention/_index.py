@@ -323,8 +323,9 @@ def write_readahead_enabled() -> bool:
     """写环境预读开关(#2341 C5,#2347):恰好 "0" = 关预读,其余(含未设)
     = 开预读(现状)。只喂 lmdb.open 的 readahead 参数,不改变任何字节;
     供 #2348 在服务器做关预读 A/B(慢盘预读把一轮读盘放大 8 倍,
-    design-2341 §8)。查询侧读环境早就是 readahead=False(见
-    open_env_read),本开关只管写环境。"""
+    design-2341 §8)。键库读环境早就是 readahead=False(见
+    ipdb/_sources/_lmdb.py 的 open_env:4KB 单点随机读),本开关只管写
+    环境;留档读环境 open_env_read 未动。"""
     return os.environ.get(READAHEAD_ENV, "") != "0"
 
 
@@ -413,11 +414,17 @@ def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
 def read_bytes_over_factor(env, stats_db, ev_db, *, read_bytes: int,
                            factor: float = 1.5) -> bool:
     """自动压实双条件的读盘半边(#2347,#2164 R1(c);#2341 独立同结论):
-    本轮落库段读盘字节超过 factor ×(索引文件字节 + 在用字节)→ 布局散了,
-    该压实。与 needs_compaction(比例半边)在轮尾 or 起来;不带
-    min_file_bytes 门(设计 §12 公式原文)。不误触发的口径:比例 1 的布局
-    阈值 ≈ 3 × 文件,而散布局最坏一轮读盘 ≈ 2.3 × 文件(design-2164 §11
-    实测);误触发守卫见 test_unchanged_round_on_dense_layout_does_not_compact。"""
+    开轮登记后到提交后本进程累计读盘字节(read_bytes_probe 两次采样差;
+    rows 是惰性迭代器,分桶段读键库与桶回读都落在窗口内;io_counters 是
+    整进程含其它线程)超过 factor ×(索引文件字节 + 在用页字节)→ 布局
+    散了,该压实。与 needs_compaction(比例半边)在轮尾 or 起来;不带
+    min_file_bytes 门(设计 §12 公式原文)。
+    不误触发的口径:比例 1 的布局阈值 ≈ 3 × 文件;成本模型最坏估计散布局
+    一轮读盘 ≈ 2.3 × 文件(design-2164 §11,是估计不是实测),生产实测
+    比值 1.261(§3.1)、压实后 1.19–1.22 × 文件。余量估算(未实测):
+    压实后 codelake 一轮读盘约 2.2 GB,阈值约 3.24 GB。公式钉子
+    test_read_bytes_over_factor_formula_strictly_greater_with_used_bytes,
+    误触发守卫见 test_unchanged_round_on_dense_layout_does_not_compact。"""
     file_pages, used = _page_counts(env, stats_db, ev_db)
     if file_pages <= 0:
         return False
@@ -460,11 +467,12 @@ def _n_stats(env, sdb) -> int:
         return txn.stat(sdb)["entries"]
 
 
-def compact(root: Path, *, map_size: int, factor: float = 2.0,
-            min_file_bytes: int = 64 * 1024 * 1024) -> int:
+def compact(root: Path, *, map_size: int) -> int:
     """索引压实:全部内容写进新纪元目录 → 核对两张表条数 → 写 .count →
     切 .ptr → 删旧纪元。调用方必须已持锁,且当前写环境已关(同路径不能开
-    两个环境)。返回新纪元号。"""
+    两个环境)。返回新纪元号。(review-2350 P3:形参 factor /
+    min_file_bytes 函数体内从未使用,删;CLI 非 dry-run 与自动触发都是
+    无条件压实,判据只决定「要不要调」,不在这里。 )"""
     base = index_base(root)
     old_epoch = _lmdb.read_ptr(base)
     if old_epoch is None:
