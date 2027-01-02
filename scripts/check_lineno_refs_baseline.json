@@ -59,7 +59,6 @@
    "_hook.py:169-171": 1
   },
   "backend/ipdb/_hashretention/_store.py": {
-   "backend/ipdb/_strkeys.py:244-275": 1,
    "lmdb/cffi.py:757-762": 1
   },
   "backend/ipdb/_logodds.py": {
@@ -172,9 +171,6 @@
   "backend/ipdb/_stix_model.py": {
    "_stix_export.py:356": 1,
    "_types.py:252-269": 1
-  },
-  "backend/ipdb/_strkeys.py": {
-   "tests/source_infra/test_reader_pair.py:146-149": 1
   },
   "backend/ipdb/_tasks.py": {
    "cloud_ranges.py:367": 1,
