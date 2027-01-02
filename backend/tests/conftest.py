@@ -504,7 +504,7 @@ def registry_snapshot_restore():
             _registry.set_key_type_enabled(_t, _on)
 
 
-_DNS_DEFAULT_MODULES = ("ipdb._dns_round", "ipdb._dns_obs")
+_DNS_DEFAULT_MODULES = ("ipdb._dns._round", "ipdb._dns")
 
 
 def _reset_dns_default_singletons() -> None:

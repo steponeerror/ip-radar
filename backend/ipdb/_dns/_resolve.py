@@ -43,8 +43,9 @@ from urllib.parse import urlsplit
 import dns.exception
 import dns.resolver
 
-from ipdb import _dns_obs, _keys, _strkeys
-from ipdb._dns_round import (
+from ipdb import _keys, _strkeys
+from ipdb import _dns as _dns_obs
+from ._round import (
     DEFAULT_CONCURRENCY,
     DEFAULT_CONSECUTIVE_TIMEOUT_ABORT,
     DEFAULT_EDNS_PAYLOAD,

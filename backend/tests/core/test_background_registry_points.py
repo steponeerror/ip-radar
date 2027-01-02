@@ -81,7 +81,7 @@ def test_hashretention_seed_registered_and_self_unregisters():
 # ── 5. dns 探活 ──────────────────────────────────────────────
 
 def test_dns_probe_registered_and_restart_keeps_single_entry():
-    from ipdb import _dns_round
+    from ipdb._dns import _round as _dns_round
     calls = {"n": 0}
 
     def probe(_spec):
@@ -106,7 +106,8 @@ def test_dns_probe_registered_and_restart_keeps_single_entry():
 # ── 6. dns 轮调度 ────────────────────────────────────────────
 
 def test_dns_round_scheduler_registered(tmp_path):
-    from ipdb import _dns_obs, _dns_round
+    from ipdb import _dns as _dns_obs
+    from ipdb._dns import _round as _dns_round
     data = tmp_path / "data"
     obs = data / "dns-obs"
     obs.mkdir(parents=True)
@@ -136,7 +137,7 @@ def test_dns_round_scheduler_registered(tmp_path):
 # ── 7. dns 折索引 ────────────────────────────────────────────
 
 def test_dns_obs_index_registered_new_name_each_start(tmp_path):
-    from ipdb import _dns_obs
+    from ipdb import _dns as _dns_obs
     index = _dns_obs.DnsObsIndex(data_dir=tmp_path)
     assert index.start_background() is True
     first = _names_with("dns-index")

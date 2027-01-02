@@ -30,7 +30,7 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _dns_obs
+from ipdb import _dns as _dns_obs
 from ipdb._stix_build import bundle_for, canonical_json, target_object
 from ipdb._stix_model import (RELATION_DESTINATIONS, check_against_envelope,
                               identity_id)

@@ -18,8 +18,9 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _dns_obs, _dns_round
-from ipdb._dns_round import (
+from ipdb import _dns as _dns_obs
+from ipdb._dns import _round as _dns_round
+from ipdb._dns._round import (
     ResolverSpec, parse_resolver_spec, parse_resolve_at,
     compute_next_round_at, build_resolver, probe_resolver, ResolverState,
 )
@@ -180,7 +181,8 @@ def test_single_resolver_construction_site():
                     pytest.fail(f"banned dns.resolver shortcut call in {path}")
     assert len(sites) == 1, f"resolver construction sites: {sites}"
     path, has_configure_false = sites[0]
-    assert path.name == "_dns_round.py"
+    assert path.name == "_round.py"
+    assert path.parent.name == "_dns"
     assert has_configure_false, "the single construction site must pass configure=False"
     # 守卫自测(内存字符串,不扫仓库;修批 2 P1-2):修前这几条全部
     # 命中不了(下标写反,守卫静默失效),两条实例方法调用不许误伤;

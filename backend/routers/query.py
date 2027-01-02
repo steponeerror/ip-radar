@@ -9,8 +9,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 
 from ipdb import _batch_pool
-from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
-from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
+from ipdb import _dns as _ipdb_dns  # #1048 D2:折索引(dns-index)与探活(dns-probe)包面(#2388 波 2 并包)
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb import _ratelimit as _ipdb_ratelimit  # (Task 7 限流;查询端点的装饰器都在本文件)
@@ -333,7 +332,7 @@ def _lookup_key_out(key_type: str, key_value: str, raw: str, result: dict,
     not_in_scope 时慢路可能问键库(修批2 建议改1),调用方一律放
     asyncio.to_thread,不堵事件循环;allowed_sources 传请求的源范围
     (_scope_fset),盖满匿名可见源时慢路直接不问(同修批2)。"""
-    snap = _ipdb_dns_round.current_status_snapshot()
+    snap = _ipdb_dns.current_status_snapshot()
     resolutions = None if key is None else _key_resolutions(
         key, result, snap, allowed_sources)
     return build_lookup_key_out(
@@ -380,7 +379,7 @@ def _resolver_off_placeholder() -> ResolverOut:
     (D4 复审 review-report-D4-fix2 §8 建议改1)。索引还没读完就
     照实报 loading,不冒充 ready。纯读内存(stats / last_round_summary
     都是 O(1)),不读盘。"""
-    idx = _ipdb_dns_obs.get_default_index()
+    idx = _ipdb_dns.get_default_index()
     return _resolver_out({"state": "off", "checked_at": None,
                           "next_round_at": None,
                           "index": idx.stats(),
@@ -486,7 +485,7 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
             not_applicable = True
         else:
             target = host
-    idx = _ipdb_dns_obs.get_default_index()
+    idx = _ipdb_dns.get_default_index()
     q = idx.query_name(target, not_applicable=not_applicable,
                        history_limit=50)
     if q["state"] == "not_in_scope" and _key_in_evidence(

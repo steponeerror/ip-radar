@@ -154,7 +154,7 @@ def dns_readiness(*, snapshot: dict | None = None) -> str:
     """
     if snapshot is None:
         try:
-            from . import _dns_round
+            from ipdb._dns import _round as _dns_round
         except ImportError:
             return "off"
         snapshot = _dns_round.current_status_snapshot()

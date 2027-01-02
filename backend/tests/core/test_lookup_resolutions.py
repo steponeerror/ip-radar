@@ -25,7 +25,7 @@ import main
 import routers.query as query_router
 from routers.deps import require_ready
 from conftest import SAME_ORIGIN
-from ipdb import _auth, _apikeys, _dns_obs
+from ipdb import _auth, _apikeys, _dns as _dns_obs
 from ipdb._sources._base import CsvSource
 
 
@@ -120,7 +120,7 @@ def client(tmp_path, tiny_db):
 
 
 def _default_index():
-    from ipdb import _dns_obs as obs
+    from ipdb import _dns as obs
     return obs.get_default_index()
 
 
@@ -284,7 +284,7 @@ def test_error_state_passthrough(tmp_path, tiny_db):
 def test_loading_state(tmp_path, tiny_db, monkeypatch):
     """折盘中的 loading 态:公有入口注入一个被 on_load_hook 挡住的索引
     (test_dns_obs.test_loading_and_not_applicable_states 同款做法)。"""
-    from ipdb import _dns_obs as obs
+    from ipdb import _dns as obs
     release = threading.Event()
     entered = threading.Event()
 
@@ -327,7 +327,7 @@ def test_resolver_state_end_to_end_passthrough(client, monkeypatch):
                            "answered": 2, "nxdomain": 0, "nodata": 0,
                            "servfail": 0, "timeout": 0, "rows": 3,
                            "duration_s": 600}}
-    monkeypatch.setattr(main._ipdb_dns_round, "current_status_snapshot",
+    monkeypatch.setattr(main._ipdb_dns, "current_status_snapshot",
                         lambda index=None: dict(snap))
     db = client.get("/api/db-status").json()["resolver"]
     body = _lookup(client, "pending.example").json()
@@ -494,7 +494,7 @@ def test_slow_path_not_asked_unless_not_in_scope(client, key_env, tmp_path,
     有记录(current / history)、loading、error、not_applicable 四种
     情况一次都不问(V-B 的红位:改回当参数直接算,这里的计数全变 1)。
     受限密钥让慢路有资格跑;计数源不在密钥范围里,主路不会问它。"""
-    from ipdb import _dns_obs as obs
+    from ipdb import _dns as obs
     src = _install_counting_keysrc(tmp_path, "keysrc-count", {})
     headers = _restricted_key()
 

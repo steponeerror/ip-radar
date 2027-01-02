@@ -23,9 +23,11 @@ import dns.rcode
 import dns.rrset
 import pytest
 
-from ipdb import _dns_obs, _dns_resolve, _dns_round, _revindex
+from ipdb import _revindex
+from ipdb import _dns as _dns_obs
+from ipdb._dns import _resolve as _dns_resolve, _round as _dns_round
 from ipdb import _strkeys
-from ipdb._dns_round import ResolverSpec, ResolverState
+from ipdb._dns._round import ResolverSpec, ResolverState
 from ipdb._sources import _lmdb as _db
 from tests.core.test_strkeys import _FakeSrc
 

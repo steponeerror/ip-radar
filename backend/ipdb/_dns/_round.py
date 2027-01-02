@@ -41,7 +41,7 @@ from ipdb import _background
 import dns.exception
 import dns.resolver
 
-from ipdb import _dns_obs
+from ipdb import _dns as _dns_obs
 
 logger = logging.getLogger(__name__)
 
@@ -830,7 +830,7 @@ class DnsRoundScheduler:
         try:
             run_round_fn = self._run_round_fn
             if run_round_fn is None:
-                from ipdb import _dns_resolve
+                from ipdb._dns import _resolve as _dns_resolve
                 run_round_fn = _dns_resolve.execute_resolve_round
             return run_round_fn(
                 self._manager, task, index=self._index,
