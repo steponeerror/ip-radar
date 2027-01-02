@@ -20,7 +20,7 @@ import `_store`**——S3 起 `_store` 要 import 本模块,反过来会成环
 指纹算法(#2357 任务书「现成实现」行;必须与 `_store._decide` 同字节串):
 `ordered = sorted(组行, key=canonical_json(e))`;
 `ev_bytes = canonical_json([e for e in ordered])`;
-`fp = sha256(ev_bytes).digest()[:16]`。清单记录形状 = `_list` 模块
+`fp = sha256(ev_bytes).digest()` 的前 16 字节。清单记录形状 = `_list` 模块
 docstring 的 32 字节 sha256(标准写法)→ 16 字节指纹 ‖ `hash_prefix`。
 """
 from __future__ import annotations
@@ -95,17 +95,18 @@ class _GroupFeed:
                 cur.append(row)
                 continue
             if cur:
-                yield self._pack(cur)
+                yield self._pack(cur, cur_k)
                 cur = []
             cur_k = k
             cur = [row]
         if cur:
-            yield self._pack(cur)
+            yield self._pack(cur, cur_k)
 
     @staticmethod
-    def _pack(rows: list) -> tuple[list, bytes, bytes]:
-        # 指纹与 `_store._decide` 同字节串(模块 docstring;T-D3 钉)。
-        k = _hash_value(rows[0]["k"])
+    def _pack(rows: list, k: str) -> tuple[list, bytes, bytes]:
+        # k 由 groups() 顺手传进(组头 _valid_row 已 recognize 过;每轮省
+        # 450 万次重复 recognize)。指纹与 `_store._decide` 同字节串
+        # (模块 docstring;T-D3 钉)。
         ordered = sorted(rows, key=lambda r: canonical_json(r["e"]))
         ev_bytes = canonical_json([r["e"] for r in ordered])
         fp = hashlib.sha256(ev_bytes).digest()[:16]
@@ -169,25 +170,36 @@ class Plan:
         `heartbeat_stage("plan", n)`(在 scan 里发);每组头
         stop_requested() 为真 → raise SystemExit(1)(与 apply_round
         主循环的安全点同一个异常,#2344 口径)。"""
-        for action, rows, _digest, _value in self.scan(feed):
-            if stop_requested():
-                raise SystemExit(1)
-            if action == "gone":
-                continue
-            yield from rows
+        try:
+            for action, rows, _digest, _value in self.scan(feed):
+                # 安全点在放行筛之前:untouched / gone 组也过(每组头)。
+                if stop_requested():
+                    raise SystemExit(1)
+                if action != "pass":          # 只放 pass;untouched 不 yield
+                    continue
+                yield from rows
+        except BaseException:
+            # 停止旗标 / 上游异常时主动收摊,不等 GC 触发生成器 close
+            # (SystemExit 的回溯持着本帧,释放时机不确定;幂等)。
+            self.close()
+            raise
 
     def build_list(self, feed: Callable[[], Iterator[dict]], *,
                    stop_requested: Callable[[], bool]) -> int:
         """S6 的 build-list 用:空基线扫一遍只产清单,返回条数;发布与
-        写 meta 由调用方做(任务书接口面)。"""
+        写 meta 由调用方做(任务书接口面)。收敛到 `scan` 的空基线路径
+        (自带写环境初始化、顺序守卫与异常收摊),不另写循环。"""
         n = 0
-        for _rows, digest, value in _GroupFeed(feed()).groups():
-            if stop_requested():
-                raise SystemExit(1)
-            self._write(digest, value)
-            n += 1
-        self._finish_list()
-        return n
+        try:
+            for action, *_ in self.scan(feed):    # old_list=None → 全 pass、写清单
+                if stop_requested():
+                    raise SystemExit(1)
+                if action != "gone":
+                    n += 1
+            return n
+        except BaseException:
+            self.close()
+            raise
 
     def close(self) -> None:
         """关写环境;没发布的临时目录删掉(设计稿 §3.2:半截清单不是
@@ -209,6 +221,15 @@ class Plan:
         self._start_list()
         n = 0
         prev_d: bytes | None = None
+        # 违规前以 pass 放出过的摘要集合(只记 pass;untouched 组经
+        # filter 不 yield 行、gone 组 yield 的是空行,都不用记)。失序
+        # 回退重扫时 `_full_pass` 跳过这些摘要,否则违规前已交给下游的
+        # 组会被再放一遍——同一证据进库两遍,违反哲学 3「宁少算,勿多
+        # 算」与设计稿 §8.1「全量轮与今天逐字节相同」,verify 抓不到
+        # (评审件 PR #2376 P1 第三条;主会话 2027-01-02 裁:接受内存代
+        # 价,空基线最坏 450 万条 ≈ 150–400 MB,只在失序回退这条罕见路
+        # 径上发生,3 GB prlimit 内)。
+        emitted: set[bytes] = set()
         try:
             for rows, d, value in _GroupFeed(feed()).groups():
                 if prev_d is not None and d <= prev_d:
@@ -218,7 +239,7 @@ class Plan:
                     self._abort_list()
                     self.fell_back = True
                     self.untouched = self.passed = self.gone = 0
-                    yield from self._full_pass(feed, start=n)
+                    yield from self._full_pass(feed, start=n, skip=emitted)
                     return
                 # 顺序守卫:摘要倒退或同摘要第二次出现 → 改全程放行、
                 # 不发布清单(一旦开始丢组就不能回头,宁可这一轮全量)。
@@ -238,14 +259,14 @@ class Plan:
                     action = "pass"           # 内容变了
                 if old is not None and old[1][0] and old[1][1] == d:
                     self._advance_old(old)    # 配对消费,旧游标前移
+                # 这里 action 只可能是 pass / untouched:摘要比 d 小的
+                # 旧键在上面 while 里已当 gone 放完;gone 计数不进此分支。
                 if action == "pass":
                     self.passed += 1
-                elif action == "untouched":
-                    self.untouched += 1
+                    emitted.add(d)
                 else:
-                    self.gone += 1
-                if action != "gone":
-                    self._write(d, value)
+                    self.untouched += 1
+                self._write(d, value)
                 prev_d = d
                 yield action, rows, d, value
             # 喂入耗尽:旧清单剩下的全是消失键。
@@ -258,13 +279,16 @@ class Plan:
             self._abort_list()
             raise
 
-    def _full_pass(self, feed, *, start: int,
+    def _full_pass(self, feed, *, start: int, skip: set[bytes],
                    ) -> Iterator[tuple[str, list, bytes, bytes]]:
         """顺序守卫触发后的全程放行:重新整段扫一遍喂入(工厂喂入就是
         为这一步——一次性生成器丢了组不能回头),不再守序、不写清单、
-        不发布(任务书 T-D7)。"""
+        不发布(任务书 T-D7)。`skip` = 违规前已以 pass 放出过的摘要集
+        合,跳过防下游同一行收两遍(见 `_merge` 里 emitted 的注释)。"""
         n = start
         for rows, d, value in _GroupFeed(feed()).groups():
+            if d in skip:
+                continue
             n += 1
             if n % HEARTBEAT_EVERY == 0:
                 _lmdb.heartbeat_stage("plan", n)
@@ -332,13 +356,6 @@ class Plan:
         self._env = None
 
     def _abort_list(self) -> None:
-        """半截清单收摊:关写环境、删临时目录(顺序守卫 / 异常路径)。"""
-        if self._txn is not None:
-            self._txn.abort()
-            self._txn = None
-        if self._env is not None:
-            self._env.close()
-            self._env = None
-        if self.tmp_dir is not None:
-            shutil.rmtree(self.tmp_dir, ignore_errors=True)
-            self.tmp_dir = None
+        """半截清单收摊(顺序守卫 / 异常路径用名)= `close()`,留一份实
+        现免双改(评审件 P2:两函数体曾逐行相同)。"""
+        self.close()

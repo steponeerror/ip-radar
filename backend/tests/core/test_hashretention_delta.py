@@ -343,3 +343,85 @@ def test_delta_feed_out_of_order_falls_back(tmp_path, caplog, mode):
     assert [a for a, _, _, _ in actions[-3:]] == ["pass", "pass", "pass"]
     assert plan.tmp_dir is None and _no_tmp_left(tmp_path)   # 半截临时目录已删
     assert "feed order violated" in caplog.text
+
+
+# ── 接口面(filter / build_list):评审件 PR #2376 P1 补盖 ─────────
+
+
+def test_delta_filter_yields_only_pass_rows(tmp_path):
+    """OCR-2376-1:filter 只放 pass 组的行;untouched / gone 不 yield。
+    全未变轮产出 0 行。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(1), _row(2), _row(3, extra="changed")]   # 只键 3 变
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    out = list(plan.filter(lambda: iter(rows), stop_requested=lambda: False))
+    assert out == [rows[2]]                             # 只有 pass 组的行出来
+    plan.close()
+
+    plan2 = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    assert list(plan2.filter(lambda: iter([_row(1), _row(2), _row(3)]),
+                             stop_requested=lambda: False)) == []   # 全未变 → 0 行
+    plan2.close()
+
+
+def test_delta_fallback_does_not_reemit_passed_rows(tmp_path, caplog):
+    """评审件 P1 第三条:顺序守卫回退时,违规前已以 pass 放出的组
+    (键 1)不再放第二遍;其余键各恰好一遍。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(1, extra="changed"), _row(3), _row(2)]   # 键 1 先 pass 放行,再失序
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR):
+        out = list(plan.filter(lambda: iter(rows), stop_requested=lambda: False))
+    assert plan.fell_back is True
+    ids = [r["e"]["id"] for r in out]
+    assert ids.count(1) == 1                            # 违规前已放行的键 1 不重复
+    assert sorted(ids) == [1, 2, 3]                     # 全量轮其余键各一遍
+    plan.close()
+
+
+def test_delta_build_list_empty_baseline(tmp_path):
+    """OCR-2376-2:空基线 3 组 → 返回 3、tmp_dir 里 3 条、值 = 指纹 ‖
+    hash_prefix(写环境初始化由 scan 路径带上)。"""
+    rows = [_row(1), _row(2), _row(3)]
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    assert plan.build_list(lambda: iter(rows),
+                           stop_requested=lambda: False) == 3
+    assert plan.tmp_dir is not None
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        for r in rows:
+            assert txn.get(_digest(r["k"])) == _expect_fp([r]) + hash_prefix(r["k"])
+    plan.close()
+    assert _no_tmp_left(tmp_path)
+
+
+def test_delta_stop_requested_cleans_up(tmp_path):
+    """中途停:filter / build_list 都抛 SystemExit、tmp_dir 置 None、
+    lists/ 下无 .tmp. 残留。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+
+    calls = {"n": 0}
+
+    def stop_after_first() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with pytest.raises(SystemExit):
+        list(plan.filter(lambda: iter([_row(1), _row(2), _row(3)]),
+                         stop_requested=stop_after_first))
+    assert plan.tmp_dir is None
+    assert _no_tmp_left(tmp_path)
+
+    calls2 = {"n": 0}
+
+    def stop_after_first2() -> bool:
+        calls2["n"] += 1
+        return calls2["n"] > 1
+
+    plan2 = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    with pytest.raises(SystemExit):
+        plan2.build_list(lambda: iter([_row(1), _row(2), _row(3)]),
+                         stop_requested=stop_after_first2)
+    assert plan2.tmp_dir is None
+    assert _no_tmp_left(tmp_path)
