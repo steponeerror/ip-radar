@@ -42,7 +42,7 @@ REPO_ROOT="${VERIFY_UM_REPO_ROOT:-$(git -C "$SKILL_DIR" rev-parse --show-topleve
 
 # Files whose behavior the model describes (keep in step with the coverage table in SKILL.md).
 COVERED=(
-  backend/ipdb/_tasks.py
+  backend/ipdb/_tasks/__init__.py
   backend/ipdb/_task_state.py
   backend/ipdb/_memory_valve.py
 )

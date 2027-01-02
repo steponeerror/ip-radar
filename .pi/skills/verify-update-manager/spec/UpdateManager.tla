@@ -3,7 +3,7 @@
  * Formal model of IP Radar's UpdateManager concurrency protocol.
  *
  * Covered source files (at sync commit 00d4d391, the #1106 step-1 fix commit):
- *   - backend/ipdb/_tasks.py        (UpdateManager: enqueue_one, enqueue_one_detached,
+ *   - backend/ipdb/_tasks/__init__.py (UpdateManager: enqueue_one, enqueue_one_detached,
  *                                    enqueue_batch, _enqueue_one, _enqueue, _worker,
  *                                    _run_task, cancel, pause, resume, start_ops_round,
  *                                    finish_ops_round, _settle, _maybe_finish_batch,

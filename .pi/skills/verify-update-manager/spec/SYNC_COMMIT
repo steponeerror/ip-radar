@@ -52,8 +52,8 @@
 # ValveCeiling」的抽象本就覆盖任意真实调用方)。调用方是段表建表
 # (_segtable,不在覆盖文件集)。check.sh --sync IN SYNC + --all 9 不变量
 # PASS 后推进。
-bfbf74227d975e292ac3420c9ec09e8728253f27
-backend/ipdb/_tasks.py d30a9d9110272e5be3c5804c67ba78d1f3d28844
+1ce808474c1357341c0f0acab2ec266af428e26c
+backend/ipdb/_tasks/__init__.py 368e81ac5da2bde2203d190b6bda9f45a1295acc
 backend/ipdb/_task_state.py 3141f0370ffa660b58a810419ad989e64397f475
 backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # Advance note 本文件当前 HEAD → 960b6a09 之后的 r3 修复(#2175 评审 R6):
@@ -76,6 +76,11 @@ backend/ipdb/_memory_valve.py 37f4a8a64d1f113c49c6b7cfee003f260efe738a
 # 且不在持 _lock 时调,锁序与既有单锁段同层。
 
 
+# Advance note bfbf74227 → 1ce808474(票 #2388 波 6 纯搬家):
+# backend/ipdb/_tasks.py → backend/ipdb/_tasks/__init__.py(git mv,正文零改动,
+# 只改相对 import 升一层 + 头 docstring 地图注释 + 尾 __all__;_task_state /
+# _memory_valve 两文件零变化)。建模零变化,模型仍忠实。check.sh --all
+# 9 不变量 PASS + repro_findings 6/6 OK 后推进。
 # Advance note 上一提交 → bfbf74227d975e292ac3420c9ec09e8728253f27(#2287 修复轮 2:OCR-2294-1/2 重启路径收口):
 # _tasks.py:① _stopping 旗(_shutdown 与 _stop_event 同段在 _queue_cv 内置;
 # _restart_if_stopped 同锁内双查——关停轮在飞时拒绝重启,消掉调度器 scan 尾
