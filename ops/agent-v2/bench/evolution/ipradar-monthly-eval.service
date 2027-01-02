@@ -40,7 +40,7 @@ Nice=10
 IOSchedulingClass=best-effort
 IOSchedulingPriority=7
 # 内存三帽(#2339,2027-01-02 裁 R1 取 (a)):1 月轮峰值 10.36 GiB,T1+T2
-# 修法落地后预期 ≈7.5–8 GB;MemoryHigh=9G 高水位预警(在预期峰值之上
+# 修法落地后预期 ≈7.5–8 GB;MemoryHigh=9G 高水位线(在预期峰值之上
 # 1 GB),MemoryMax=12G 硬线(低于开发机 16G,整机不再先死;帽杀走
 # OnFailure 告警,不连累别的车道),MemorySwapMax=4G。
 MemoryAccounting=yes
@@ -49,6 +49,7 @@ MemoryMax=12G
 MemorySwapMax=4G
 # 镜像同步 + 评估各腿,留足半天;超时即杀(红腿明细在 leg-status 工件与
 # journal)。#2339 裁 R2:8h → 12h——慢日子前后半段合计 ≈8h46m,再留
-# 数据增长余量;卡死的轮最晚 22:00 CST 被杀,不撞任何 timer(digest
+# 数据增长余量;卡死的轮最晚 22:10 CST 被杀(10:00 + RandomizedDelaySec
+# 10min + 12h;Persistent 补跑可更晚),不撞任何 timer(digest
 # 21:00 只 stat 心跳,mirror-sync 周一 03:33)。
 TimeoutStartSec=12h
