@@ -18,6 +18,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sys
 import time
 
@@ -30,6 +31,7 @@ from ipdb._hashretention._index import (_data_mdb_size, _page_counts,
                                         needs_compaction, open_env_read)
 from ipdb._hashretention._store import (
     rebuild_from_raw,
+    request_stop,
     status,
     status_payload,
     status_report,
@@ -221,6 +223,21 @@ def _child_sink(root):
     return sink
 
 
+def _signal_to_stop_flag(signum, frame):
+    # #2344(取代 #2203 N3 的「SIG_IGN 再抛 SystemExit」闭包):只置停止
+    # 旗标、不抛任何异常——旧做法 SystemExit 可以落在
+    # GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
+    # writer.close() 把挂起缓冲重放进压缩器第二遍,写出「带完整 trailer
+    # 的毒化文件」,该源永久 RetentionError corrupt gzip member(#2244 CI
+    # 间歇红的根因)。置位后由 _store.apply_round 的归档循环在两次写入之
+    # 间的安全点检查、从安全点抛 SystemExit 交既有清理路径(登记死哨兵,
+    # 续做轮按跳过集接上)。置旗幂等,再收到一次信号再置一次无害,不再
+    # 需要 SIG_IGN;宽限期后监督线程的 SIGKILL 兜底仍在,截断尾巴交
+    # truncate_partial_tail。SIGTERM 与 SIGINT 同接(OCR-2349-3,
+    # review-2349 P2-5):交互手跑时 Ctrl-C 与 kill 同一条干净退出路。
+    request_stop()
+
+
 def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     """archive 子命令(#2195 原型 P3):跑一轮并按行协议交账。stdout 恰好
     一行:OK <json>(成功)/ DONE none(跳过或键库没纪元)/ ERR <类型>:
@@ -228,7 +245,6 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     见 _child_sink),日志与心跳日志面走 stderr(照 _rebuild_child._main)。
     """
     import logging
-    import signal
     from datetime import datetime as _dt
     from pathlib import Path as _Path
 
@@ -251,19 +267,8 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     sink = _child_sink(root)
     prev_sink = set_stage_sink(sink)
 
-    def _on_sigterm(signum, frame):
-        # N3(#2203 四轮):先把 SIGTERM 设为 SIG_IGN 再抛——stop_seed
-        # 先 terminate 一次,监督线程最迟 1 秒后在轮询路径上再 terminate
-        # 一次;若清理路径(哨兵 fsync,机械盘可过 1 秒)中间吃到第二个
-        # SIGTERM 再抛 SystemExit,哨兵写不成。清理卡死仍有监督线程的
-        # 宽限 kill 兑底。
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        # SIGTERM 抛 SystemExit(BaseException):apply_round 的清理路径有
-        # 机会把本轮登记写成死哨兵(默认行为直接杀进程写不了;写不成的
-        # 下一轮靠 round_owner_alive 判死也能续,写哨兵更干净)。
-        raise SystemExit(1)
-
-    signal.signal(signal.SIGTERM, _on_sigterm)
+    signal.signal(signal.SIGTERM, _signal_to_stop_flag)
+    signal.signal(signal.SIGINT, _signal_to_stop_flag)
     try:
         rep = _hook.archive_keys_base(
             source_name, keys_base, root=root,
