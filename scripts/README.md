@@ -37,7 +37,8 @@
 - `test_bench_lmdb_gate.py` — bench_lmdb 门逻辑的测试
 - `test_bench_query_speed.py` — bench_query_speed 的行为钉子测试
 - `test_bench_query_speed_ext.py` — bench_query_speed 扩展(#2196:冷态有效性断言 / IO 与缺页计数 / 噪声下限)的测试
-- `test_bench_query_yield.py` — bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列)
+- `test_bench_query_yield.py` — bench_query_yield 的行为钉子测试(#2221:p95 口径 / 轮循环停条件 / 子进程命令行与步调环境 / 守卫 / 汇总表列 / extra 每轮回调)
+- `test_bench_members_cap.py` — bench_members_cap 的行为钉子测试(#2221 T43:采样避开尾段 / 预核补抽 / 探针三格与哨兵 / 无帽拒跑 / 清页核对不过跳臂 / 超预算缩窗 / 窗口截断非失败 / 汇总表与 verdict 四布尔)
 - `test_bench_equiv.py` — bench_equiv 的行为钉子测试(#2196)
 - `test_bench_serializer.py` — 序列化基准的测试
 - `test_browser_shim.py` — _browser.py 垫层的测试
@@ -107,6 +108,7 @@
 - `bench_lmdb.py` — LMDB 基准
 - `bench_lookup_gate.py` — 查询基准门
 - `bench_query_speed.py` — 查询速度基准(measure/compare/noise,#2150 前后对比;#2196 加冷态有效性断言、IO 与缺页计数、噪声下限)
+- `bench_members_cap.py` — 千源成员面内存帽量测(#2221 T43,只量不改;五臂 × 两格式 × 1.5 GB / 8 GB cgroup 帽,每臂一个新 systemd-run scope,开跑前 sync -f + posix_fadvise + mincore 核对常驻为 0,逐轮 µs 分位 / 缺页 / 页数 / cgroup 读数,run-all 预算缩窗、summarize 出 summary.md 与 verdict.json 判 Q1(a) 三线)
 - `bench_family_baseline.py` — 五族基线量具(#2220,只量不改;sample 三格样本 / run 三档计时 / report 对照验收线)
 - `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键;#2278 起哈希三层两臂比对 hashret-samples/hashret-equiv/hashret-mutate/hashret-desource;#2282 起 hashret-equiv 改子进程双 dump,新增 hashret-arm 子进程入口,臂只看环境变量;正式比对显式传 --dumps-dir dev/2282-<用途>/(dump 缺省落临时目录))
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
