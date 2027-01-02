@@ -38,10 +38,13 @@ import lmdb
 
 from ipdb import _keys
 from ipdb._hashretention._index import (
+    COMPACT_READ_FACTOR,
+    COMPACTION_FACTOR,
     LOCK_WAIT_S,
     compact,
     exclusive,
     needs_compaction,
+    read_bytes_over_factor,
     open_env_read,
     open_env_write,
     switch_ptr,
@@ -98,6 +101,32 @@ from ipdb._sources import _lmdb
 _log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
+
+# #2344 SIGTERM 停止旗标:archive 子进程的信号处理器(__main__
+# ._signal_to_stop_flag)只置位、不抛异常——旧口径当场抛 SystemExit 会落
+# 在 GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
+# writer.close() 把挂起缓冲重放进压缩器第二遍,写出「带完整 trailer 的毒
+# 化文件」,该源永久 RetentionError corrupt gzip member。置位后由
+# apply_round 的归档循环在两次写入之间的安全点(每组循环体开头,跳过分
+# 支也覆盖)检查、从安全点抛 SystemExit 交既有 BaseException 清理路径。
+# 进程内归档路径从不置位,行为不变。
+_stop_requested = False
+
+
+def request_stop() -> None:
+    """置 SIGTERM 停止旗标(只许信号处理器与测试调;进程内路径不调)。"""
+    global _stop_requested
+    _stop_requested = True
+
+
+def stop_requested() -> bool:
+    return _stop_requested
+
+
+def clear_stop() -> None:
+    """旗标复位(测试用;archive 子进程一轮一命,生产不判复位)。"""
+    global _stop_requested
+    _stop_requested = False
 
 # #2170 批间让渡兜底:没有等锁方登记时,连续独占超过这个时长也让一次——
 # 等锁方可能在持锁方开轮之后才来(登记只在它轮询时写),满时钟轮不该
@@ -193,6 +222,38 @@ def _rss_mib() -> int:
     return psutil.Process().memory_info().rss >> 20
 
 
+_READ_BYTES_PROBE_WARNED = False   # 探针不可用只 WARNING 一次,不逐轮刷屏
+
+
+def read_bytes_probe() -> int:
+    """读盘字节探针(#2347):本进程累计读盘字节。模块级函数 = 公开测试缝
+    (测试替换 store_mod.read_bytes_probe——公开名(无下划线),
+    needs_compaction 的 monkeypatch 口径)。平台没有 io_counters、读
+    /proc/<pid>/io 被拒(psutil.AccessDenied 是 psutil.Error 子类)或
+    其它 OSError 一律回 0 = 读盘判据永不触发(宁少算;fail-open,先例
+    _hook._rebuild_in_flight「探针绝不挡播种」。review-2350 P1-1:旧实现
+    只兜 AttributeError,受影响主机上「永不触发」会变「永不归档」)。
+    不可用第一次打一行 WARNING(读盘半边静默失效不静默,review-2350 P3)。"""
+    global _READ_BYTES_PROBE_WARNED
+    try:
+        return psutil.Process().io_counters().read_bytes
+    except (AttributeError, OSError, psutil.Error):
+        if not _READ_BYTES_PROBE_WARNED:
+            _READ_BYTES_PROBE_WARNED = True
+            _log.warning("hash-retention read_bytes_probe unavailable "
+                         "(no io_counters / io read denied / OSError): "
+                         "read-bytes half of compaction never triggers")
+        return 0
+
+
+def read_bytes_probe_reset_warning() -> None:
+    """公开测试缝(review-2350 P1-1 配套;仿 #2323 _raw.open_member):
+    重置探针 WARNING 的一次性旗标,让测试能重新钉到那行 WARNING,
+    免 patch 私名(私名 patch 基线 #557 只降不升)。生产不调。"""
+    global _READ_BYTES_PROBE_WARNED
+    _READ_BYTES_PROBE_WARNED = False
+
+
 @dataclass
 class RoundReport:
     """一轮的账(apply_round 返回;字段清单见任务书 §7)。"""
@@ -212,6 +273,9 @@ class RoundReport:
     # P2-5(修批 3):True = 轮已提交(.count 已落盘)但索引文件没压实——
     # 不算这一轮失败,H2 别把它当「这轮没做」记 _lag.json
     compaction_failed: bool = False
+    # #2347:本轮落库段读盘字节(起止各采一次 read_bytes_probe 的差值)——
+    # 自动压实双条件的读盘半边(#2164 R1(c));yield_stopped 早退轮保持 0。
+    apply_read_bytes: int = 0
     # #1989:持锁复核发现 meta 里该源已是同纪元 → 什么都不写直接返回
     skipped_same_epoch: bool = False
     # #1989 续做:同纪元中断后接着做时,上一轮已计过的组数(跳过不重复计轮)
@@ -535,13 +599,19 @@ class RetentionStore:
     def __init__(self, root: Path | str | None = None, *,
                  wait_s: float = LOCK_WAIT_S,
                  map_size_start: int = MAP_SIZE_START,
-                 compaction_factor: float = 2.0,
+                 compaction_factor: float = COMPACTION_FACTOR,
+                 compact_read_factor: float = COMPACT_READ_FACTOR,
                  compaction_min_bytes: int = 64 * 1024 * 1024,
                  batch_rows: int = BATCH_ROWS):
         self._root = Path(root) if root is not None else None
         self.wait_s = wait_s
         self.map_size_start = map_size_start
+        # #2347(#2164 R1(c)):比例判据缺省 2.0 → 1.5。生产散布局实测读盘
+        # 比值 1.261(design-2164 §3.1),2.0 下比例半边够不着;1.5 管的是
+        # §3.3 的压实后回涨(设计稿标「推测,未生产验证」)。读盘判据阈值
+        # 系数与之同值(公式 read_bytes > k × (文件字节 + 在用字节))。
         self.compaction_factor = compaction_factor
+        self.compact_read_factor = compact_read_factor
         self.compaction_min_bytes = compaction_min_bytes
         self.batch_rows = batch_rows
 
@@ -675,6 +745,7 @@ class RetentionStore:
             writer_closed = False
             # P1-4(修批):撞过 MapFull 翻倍记进 meta 之后,下一轮要认账——
             # 拿起始大小硬开一个已经更大的库,不是打不开就是每轮白撞一次 MapFull
+            read_bytes_start = read_bytes_probe()   # #2347:落库段读盘起点
             w = _Writer(root, epoch_dir,
                         max(self.map_size_start, int(meta.get("map_size") or 0)),
                         meta, batch_rows=self.batch_rows)
@@ -685,6 +756,15 @@ class RetentionStore:
             progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():
+                    # #2344(review-2349 P2-2):停止旗标只在安全点检查,安全点
+                    # = 每组循环体最前——从这里抛 SystemExit,既有 BaseException
+                    # 清理路径接手(登记死哨兵、writer.close() 把已写行落成完
+                    # 整 gzip 成员,用例 20 语义),SIGTERM / SIGINT 打不进
+                    # GzipFile 写入临界区。摆在循环体头而非尾:跳过分支(continue)也过安全点,
+                    # stop 后不再多算一组。宽限期后被 SIGKILL 留下的截断尾巴交
+                    # truncate_partial_tail(_raw.py)处理。
+                    if stop_requested():
+                        raise SystemExit(1)
                     old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
                     if applied_ts and old0 is not None \
                             and decode_stats(old0).last_listed_ts in applied_ts:
@@ -818,6 +898,8 @@ class RetentionStore:
                     writer_closed = True
                 w.commit()
                 n_stats = w.entries(w.sdb)
+                report.apply_read_bytes = max(   # #2347:落库段读盘差值
+                    0, read_bytes_probe() - read_bytes_start)
             except BaseException:
                 # 崩在半路(用例 20):已写的原始行落盘保留(那一轮索引事务回滚),
                 # 异常一路抛,锁与环境在 finally 收尾。review-1995 P1-2:进程内
@@ -871,7 +953,27 @@ class RetentionStore:
                 report.raw_lines = writer.lines
                 report.raw_bytes = raw_file.stat().st_size - raw_start
             report.skipped = grouper.skipped
-            meta["sources"][source] = {"epoch": epoch, "round_at": round_s}
+            # #2347 R5(a):键库纪元比上次记录跳着推进(差 > 1)→ 记
+            # skipped_epochs = 差值(与 _hook 跨纪元 WARNING 同一口径);
+            # 健康轮(差 1 / 首轮)不记键,meta 形状与旧库存逐字一致。
+            prev_rec = meta["sources"].get(source, {})
+            prev_ep = prev_rec.get("epoch")
+            rec = {"epoch": epoch, "round_at": round_s}
+            # review-2350 P3:bool 是 int 子类,与 _hook 跨纪元 WARNING 同款
+            # 判据(排 bool)对齐。
+            if isinstance(epoch, int) and not isinstance(epoch, bool) \
+                    and isinstance(prev_ep, int) \
+                    and not isinstance(prev_ep, bool) \
+                    and epoch - prev_ep > 1:
+                rec["skipped_epochs"] = epoch - prev_ep
+            meta["sources"][source] = rec
+            # review-2350 P3:rows= 易读成「本轮写入行数」,实际是统计表
+            # 总条数,改名 stats_rows=。
+            _log.info("hash-retention %s: round committed stats_rows=%d "
+                      "apply_read_bytes=%d%s",
+                      source, n_stats, report.apply_read_bytes,
+                      f" skipped_epochs={rec['skipped_epochs']}"
+                      if "skipped_epochs" in rec else "")
             # #1989:轮结束与写 meta 同一次原子写清登记;异常路径登记保留,
             # 属主改死哨兵(见下方 except BaseException 块),下一轮同纪元接着做。
             meta.get("in_progress", {}).pop(source, None)
@@ -887,16 +989,21 @@ class RetentionStore:
             try:
                 renv, rstats, rev = open_env_read(epoch_dir)
                 try:
+                    # #2347(#2164 R1(c)):双条件 —— 比例半边(页数散)or
+                    # 读盘半边(本轮读盘 > k ×(文件 + 在用)字节,#2341
+                    # 独立同结论)。任一成立即压实。
                     want = needs_compaction(renv, rstats, rev,
                                             factor=self.compaction_factor,
-                                            min_file_bytes=self.compaction_min_bytes)
+                                            min_file_bytes=self.compaction_min_bytes) \
+                        or read_bytes_over_factor(
+                            renv, rstats, rev,
+                            read_bytes=report.apply_read_bytes,
+                            factor=self.compact_read_factor)
                 finally:
                     renv.close()
                 if want:
                     compact(root, map_size=max(meta.get("map_size") or MAP_SIZE_START,
-                                               self.map_size_start),
-                            factor=self.compaction_factor,
-                            min_file_bytes=self.compaction_min_bytes)
+                                               self.map_size_start))
                     report.compacted = True
             except Exception as exc:
                 report.compaction_failed = True
@@ -1128,7 +1235,9 @@ def status_report(root: Path | str) -> StatusReport:
     lines.append(f"ptr epoch: {ptr}")
     for name in sorted(meta["sources"]):
         s = meta["sources"][name]
-        lines.append(f"source {name}: epoch={s.get('epoch')} round_at={s.get('round_at')}")
+        skip = s.get('skipped_epochs')
+        skip_txt = f" 跳过 {skip} 纪元" if isinstance(skip, int) else ""
+        lines.append(f"source {name}: epoch={s.get('epoch')} round_at={s.get('round_at')}" + skip_txt)
     lines.append(dirs_line)
     # #1989 R4:每源「键库纪元 / 留档纪元 / 落后小时」;真落后(宽限期外、
     # 无活着的在途登记)退 1。键库定位走注册表 name→filename 权威映射
@@ -1880,7 +1989,12 @@ def rebuild_from_raw(root: Path | str, *, dry_run: bool = False,
         meta["rebuilt"] = True
         for sname, rs in last_round.items():
             prev = meta["sources"].get(sname, {})
-            meta["sources"][sname] = {"epoch": prev.get("epoch"), "round_at": rs}
+            rec = {"epoch": prev.get("epoch"), "round_at": rs}
+            # #2347 R5(a):重建重写记录时保留 skipped_epochs(证据永不灭失;
+            # 原记录没有就不加键,meta 形状不变)
+            if "skipped_epochs" in prev:
+                rec["skipped_epochs"] = prev["skipped_epochs"]
+            meta["sources"][sname] = rec
         # #1989:重建收尾与写 meta 同一次原子写清全部进行中登记(索引已
         # 从原始文件重算,旧登记没有任何续做意义)
         meta.pop("in_progress", None)

@@ -189,7 +189,9 @@ def test_old_format_table_rejected_and_needs_rebuild(tmp_path):
     (root2 / "segtable.v4.1").mkdir(parents=True)
     (root2 / "segtable.v4.1" / "meta.json").write_text(json.dumps(meta2))
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", root2)), "1")
+    # T40:格式 2 表不再是不需要重建的「现役格式」,升级判据 = != FORMAT
     assert st.needs_rebuild("v4", root2) is True
+    assert meta2["format"] == 2
 
     target, _meta3 = _build_table(tmp_path / "root3", ("dbip_city",),
                                   {"dbip_city": [(2**16, 2**17 - 1)]}, ())
@@ -271,6 +273,7 @@ def test_query_skip_names_unchanged_semantics(tmp_path, monkeypatch):
         st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态复位
         st._fullskip_streak_max.clear()
         st._fullskip_info_done.clear()
+        st._fullskip_probe_inflight.clear()
 
 
 def test_close_still_branch_and_retry(big_table):

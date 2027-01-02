@@ -316,12 +316,30 @@ def exclusive(root: Path, wait_s: float = LOCK_WAIT_S,
         os.close(fd)
 
 
-def open_env_write(epoch_dir: Path, map_size: int):
+READAHEAD_ENV = "IP_RADAR_RETENTION_WRITE_READAHEAD"
+
+
+def write_readahead_enabled() -> bool:
+    """写环境预读开关(#2341 C5,#2347):恰好 "0" = 关预读,其余(含未设)
+    = 开预读(现状)。只喂 lmdb.open 的 readahead 参数,不改变任何字节;
+    供 #2348 在服务器做关预读 A/B(慢盘预读把一轮读盘放大 8 倍,
+    design-2341 §8)。键库读环境早就是 readahead=False(见
+    ipdb/_sources/_lmdb.py 的 open_env:4KB 单点随机读),本开关只管写
+    环境;留档读环境 open_env_read 未动。"""
+    return os.environ.get(READAHEAD_ENV, "") != "0"
+
+
+def open_env_write(epoch_dir: Path, map_size: int, *,
+                   readahead: bool | None = None):
     """写环境(调用方必须已持锁;用完 close)。返回 (env, stats_db, evidence_db)。
     open_db 失败先 env.close() 再抛(P2-3 修批 3):py-lmdb 同路径同进程
-    只许一个句柄,不关的话这个目录在本进程里此后恒「already open」。"""
+    只许一个句柄,不关的话这个目录在本进程里此后恒「already open」。
+    readahead(#2341 C5):None = 读 IP_RADAR_RETENTION_WRITE_READAHEAD
+    (缺省开,现状);显式 True/False 覆盖环境(测试用)。"""
+    if readahead is None:
+        readahead = write_readahead_enabled()
     env = lmdb.open(str(epoch_dir), subdir=True, max_dbs=2,
-                    map_size=map_size or MAP_SIZE_START)
+                    map_size=map_size or MAP_SIZE_START, readahead=readahead)
     try:
         return env, env.open_db(DB_STATS), env.open_db(DB_EVIDENCE)
     except BaseException:
@@ -366,23 +384,66 @@ def _data_mdb_size(env) -> int | None:
         return None
 
 
-def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
-                     min_file_bytes: int = 64 * 1024 * 1024) -> bool:
-    """文件的页数(last_pgno+1)超过在用页数(两表 branch+leaf+overflow)的
-    factor 倍,且文件不小于 min_file_bytes(小时不折腾)。阈值经参数传,
-    测试把 min_file_bytes 调小来触发(用例 18),不 monkeypatch。"""
-    file_pages = env.info()["last_pgno"] + 1
-    if file_pages <= 0:
-        return False
+def _page_counts(env, stats_db, ev_db) -> tuple[int, int]:
+    """(文件页数, 在用页数):自动压实两个判据共用的唯一一份页数统计
+    (#2347,#2164 §12)——needs_compaction 的比例半边与 read_bytes_over_factor
+    的读盘半边必须同口径,否则「双条件」各说各话。"""
     used = 0
-    with env.begin() as txn:                      # lmdb 2.3.0:per-db 统计走 txn.stat(db)
+    with env.begin() as txn:                      # lmdb 2.3.0:per-db 统计走 txn.stat
         for db in (stats_db, ev_db):
             st = txn.stat(db)
             used += st["branch_pages"] + st["leaf_pages"] + st["overflow_pages"]
+    return env.info()["last_pgno"] + 1, used
+
+
+# #2347 自动压实双阈值(#2164 R1(c);design-2164 §16 要点 2「两阈值只
+# 一处定义」):比例半边(页数散)与读盘半边的系数。常量落在 _index
+# (两个判据函数旁边)——_store 已 import _index,反向会循环。
+# RetentionStore __init__ 缺省与 __main__._compact_cli 的 dry-run 判定都
+# 引这里的同一份;判据函数的缺省也引常量,不让裸调缺省和生产系数漂移
+# (review-2350-r2 P2-2)。
+COMPACTION_FACTOR = 1.5
+COMPACT_READ_FACTOR = 1.5
+
+
+def needs_compaction(env, stats_db, ev_db, *, factor: float = COMPACTION_FACTOR,
+                     min_file_bytes: int = 64 * 1024 * 1024) -> bool:
+    """文件的页数(last_pgno+1)超过在用页数(两表 branch+leaf+overflow)的
+    factor 倍,且文件不小于 min_file_bytes(小时不折腾)。阈值经参数传,
+    测试把 min_file_bytes 调小来触发(用例 18),不 monkeypatch。
+    #2347:页数统计抽 _page_counts,与新读盘判据共用;缺省引
+    COMPACTION_FACTOR(生产系数 1.5)。"""
+    file_pages, used = _page_counts(env, stats_db, ev_db)
+    if file_pages <= 0:
+        return False
     if file_pages <= factor * used:
         return False
     size = _data_mdb_size(env)
     return size is not None and size >= min_file_bytes
+
+
+def read_bytes_over_factor(env, stats_db, ev_db, *, read_bytes: int,
+                           factor: float = COMPACT_READ_FACTOR) -> bool:
+    """自动压实双条件的读盘半边(#2347,#2164 R1(c);#2341 独立同结论):
+    开轮登记后到提交后本进程累计读盘字节(read_bytes_probe 两次采样差;
+    rows 是惰性迭代器,分桶段读键库与桶回读都落在窗口内;io_counters 是
+    整进程含其它线程)超过 factor ×(索引文件字节 + 在用页字节)→ 布局
+    散了,该压实。与 needs_compaction(比例半边)在轮尾 or 起来;不带
+    min_file_bytes 门(设计 §12 公式原文)。
+    不误触发的口径:比例 1 的布局阈值 ≈ 3 × 文件;成本模型最坏估计散布局
+    一轮读盘 ≈ 2.3 × 文件(design-2164 §11,是估计不是实测),生产实测
+    比值 1.261(§3.1)、压实后 1.19–1.22 × 文件。余量估算(未实测):
+    压实后 codelake 一轮读盘约 2.2 GB,阈值约 3.24 GB。公式钉子
+    test_read_bytes_over_factor_formula_strictly_greater_with_used_bytes,
+    误触发守卫见 test_unchanged_round_on_dense_layout_does_not_compact。"""
+    file_pages, used = _page_counts(env, stats_db, ev_db)
+    if file_pages <= 0:
+        return False
+    size = _data_mdb_size(env)
+    if size is None:
+        return False
+    used_bytes = used * env.stat()["psize"]
+    return read_bytes > factor * (size + used_bytes)
 
 
 def switch_ptr(base: Path, epoch: int, count: int) -> None:
@@ -417,11 +478,12 @@ def _n_stats(env, sdb) -> int:
         return txn.stat(sdb)["entries"]
 
 
-def compact(root: Path, *, map_size: int, factor: float = 2.0,
-            min_file_bytes: int = 64 * 1024 * 1024) -> int:
+def compact(root: Path, *, map_size: int) -> int:
     """索引压实:全部内容写进新纪元目录 → 核对两张表条数 → 写 .count →
     切 .ptr → 删旧纪元。调用方必须已持锁,且当前写环境已关(同路径不能开
-    两个环境)。返回新纪元号。"""
+    两个环境)。返回新纪元号。(review-2350 P3:形参 factor /
+    min_file_bytes 函数体内从未使用,删;CLI 非 dry-run 与自动触发都是
+    无条件压实,判据只决定「要不要调」,不在这里。 )"""
     base = index_base(root)
     old_epoch = _lmdb.read_ptr(base)
     if old_epoch is None:

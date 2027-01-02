@@ -401,3 +401,66 @@ def test_1891_lock_registration_write_failure_does_not_block_lock(tmp_path, monk
     monkeypatch.undo()
     with exclusive(root, wait_s=5.0):
         pass
+
+
+# ── #2347 review-2350 P2-5:写环境预读开关 ──
+
+class _FakeEnv:
+    """open_env_write 只用 open_db / close 两个面,替掉 lmdb.open 抓 kwargs。"""
+
+    def __init__(self):
+        self.closed = False
+
+    def open_db(self, name):
+        return object()
+
+    def close(self):
+        self.closed = True
+
+
+def test_write_readahead_env_parsing(monkeypatch):
+    """review-2350 P2-5:write_readahead_enabled 的环境解析——恰好 "0" 判关,
+    其余(未设 / "1" / "00" / 任何别的串)都判开(缺省开,#2348 A/B 用)。"""
+    from ipdb._hashretention._index import READAHEAD_ENV, write_readahead_enabled
+
+    monkeypatch.delenv(READAHEAD_ENV, raising=False)
+    assert write_readahead_enabled() is True       # 未设 = 开(缺省)
+    monkeypatch.setenv(READAHEAD_ENV, "1")
+    assert write_readahead_enabled() is True
+    monkeypatch.setenv(READAHEAD_ENV, "00")        # 恰好 "0" 才关,"00" 是开
+    assert write_readahead_enabled() is True
+    monkeypatch.setenv(READAHEAD_ENV, "0")
+    assert write_readahead_enabled() is False
+
+
+def test_open_env_write_passes_readahead_from_env(tmp_path, monkeypatch):
+    """review-2350 P2-5:开关真的喂到 lmdb.open 的 readahead 形参——
+    env="0" 时 readahead=False;未设时 readahead=True(不是 None,即开关
+    已解析);显式实参覆盖环境(既有行为,顺带钉住)。"""
+    import ipdb._hashretention._index as idx
+    from ipdb._hashretention._index import READAHEAD_ENV, open_env_write
+
+    epoch_dir = tmp_path / "epoch-1"
+    epoch_dir.mkdir(parents=True)
+    captured = {}
+
+    def fake_open(path, **kwargs):
+        captured["path"] = path
+        captured.update(kwargs)
+        return _FakeEnv()
+
+    monkeypatch.setattr(idx.lmdb, "open", fake_open)
+
+    monkeypatch.setenv(READAHEAD_ENV, "0")
+    env, _sdb, _edb = open_env_write(epoch_dir, 1 << 20)
+    env.close()
+    assert captured["readahead"] is False          # "0" → 关预读
+
+    monkeypatch.delenv(READAHEAD_ENV)
+    env, _sdb, _edb = open_env_write(epoch_dir, 1 << 20)
+    env.close()
+    assert captured["readahead"] is True           # 未设 → 开(已解析,非 None)
+
+    env, _sdb, _edb = open_env_write(epoch_dir, 1 << 20, readahead=False)
+    env.close()
+    assert captured["readahead"] is False          # 显式实参覆盖环境

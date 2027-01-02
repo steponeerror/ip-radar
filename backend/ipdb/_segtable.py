@@ -2130,6 +2130,7 @@ _degrade_counts: dict[str, int] = {}
 _fullskip_streak: dict[str, int] = {}
 _fullskip_streak_max: dict[str, int] = {}
 _fullskip_info_done: set[str] = set()
+_fullskip_probe_inflight: set[str] = set()   # 已有线程在探针(OCR-2336-2 三跑:达阈值不 N 探)
 
 
 def mark_source_stale(name: str) -> None:
@@ -2238,6 +2239,21 @@ def _note_fullskip_clear(family: str) -> None:
         _fullskip_streak.pop(family, None)
 
 
+def _try_begin_fullskip_probe(family: str) -> bool:
+    """探针在飞标记:占到了才探(OCR-2336-2 三跑)——并发下阈值跨越
+    一次只发一个探针,其余请求照旧全跳,不各自同步直问一遍。"""
+    with _degrade_lock:
+        if family in _fullskip_probe_inflight:
+            return False
+        _fullskip_probe_inflight.add(family)
+        return True
+
+
+def _end_fullskip_probe(family: str) -> None:
+    with _degrade_lock:
+        _fullskip_probe_inflight.discard(family)
+
+
 def _note_fullskip_legit(family: str) -> None:
     """探针无命中 = 合法无覆盖:INFO 每进程每族一次、连续计数清零,
     不改行为(#2337 r2 裁决 ②)。"""
@@ -2253,7 +2269,8 @@ def _note_fullskip_legit(family: str) -> None:
 
 
 def _fullskip_probe(family: str, view: "SegTable", addr,
-                    skip: "frozenset[str]") -> "frozenset[str] | None":
+                    skip: "frozenset[str]",
+                    allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
     """全跳探针(#2337 r2,所有者裁决):连续 FULLSKIP_PROBE_STREAK 条
     全跳后对该地址真问一次表内非 stale 源——有命中 = 成员面静默回空
     (正是 #2337 bench 形态)→ 走既有降级(_note_degrade,本查询返回
@@ -2261,25 +2278,41 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
     清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
     过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
     (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
-    = 证据不足,按无命中继续(宁少算,不降级)。"""
+    = 证据不足,按无命中继续(宁少算,不降级);一次都没问成(setup
+    失败 / askable 空 / 单源全抛错)= 零证据:不消耗每族一次的 INFO
+    (「无证据即无话」——零直问不许被记成「直问无命中」,OCR-2336-1
+    三/四/五跑),计数退回阈值以下按阈值节拍重试(五跑)。探针源集再与本次请求
+    的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
+    名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
+    说没有」,证据同样成立且不越界。askable 为空的零证据口径见尾部
+    asked == 0 分支。"""
     hits = False
+    asked = 0
     try:
         from ipdb import _registry
         enabled = {s.name: s for s in _registry.default.enabled_sources()}
         with _stale_lock:
             askable = [n for n in view.names
-                       if (family, n) not in _stale and n in enabled]
-        for name in askable:
+                       if (family, n) not in _stale and n in enabled
+                       and (allowed_sources is None
+                            or n in allowed_sources)]
+        for name in askable:   # askable 空 → asked 0,走尾部零证据支
             try:
-                if enabled[name].query(str(addr)):
-                    hits = True
-                    break
+                result = enabled[name].query(str(addr))
             except Exception:
+                # 抛错 = 没问成,不计 asked(OCR-2336-1 五跑:全抛错也
+                # 走零证据支,不许被记成「直问无命中」)
                 logger.exception("segtable %s: fullskip probe query failed "
-                                 "for %s; counted as no hit", family, name)
+                                 "for %s; not counted as asked", family, name)
+                continue
+            asked += 1
+            if result:
+                hits = True
+                break
     except Exception:
         logger.exception("segtable %s: fullskip probe setup failed; "
-                         "counted as no hit", family)
+                         "counted as zero evidence (nothing asked), "
+                         "streak reset", family)
     if hits:
         _note_fullskip_clear(family)
         _note_degrade(family,
@@ -2287,6 +2320,13 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
                       reason="member face fullskip streak probed, direct "
                              "ask has hits (#2337)")
         return None
+    if asked == 0:
+        # 一次都没问成(setup 失败 / askable 空 / 单源全抛错)= 零证据:
+        # 不消耗每族一次的 INFO(OCR-2336-1 四跑);计数退回阈值以下,
+        # 重试按阈值节拍而非逐条跑探针装配(热路径,OCR-2336-3 五跑)
+        with _degrade_lock:
+            _fullskip_streak[family] = 0
+        return skip
     _note_fullskip_legit(family)
     return skip
 
@@ -2294,14 +2334,23 @@ def _fullskip_probe(family: str, view: "SegTable", addr,
 def scan_view(family: str) -> "SegTable | None":
     """扫描接线的取视图(#2193 a3):开关关 / 无表 → None;load 抛错按族
     降级(_note_degrade,warning 每族每进程一次)返回 None。与 query_skip_names
-    的取视图同一套守卫;视图由进程缓存(_views)整场持有,扫描期中途换表
+    的取视图同一套守卫,含降级门(OCR-2336-1 六跑:探针命中是第一个
+    「视图仍在缓存、members() 又不抛错」的降级原因,已降级族把缓存视图
+    交给扫描器会让扫描按空成员集静默变少 → 返 None 全问,宁多问);
+    视图由进程缓存(_views)整场持有,扫描期中途换表
     不换视图(裁决 1:无终态钩子、无周期对账)。开关由调用方(UnitScanner
     .__init__)先判,get_view 第一行也判,这里不再重复。"""
     try:
-        return get_view(family)
+        view = get_view(family)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         _note_degrade(family, e)
         return None
+    if view is None:
+        return None
+    with _degrade_lock:
+        if family in _degraded:   # 降级门(与 query_skip_names 同款)
+            return None
+    return view
 
 
 def view_epoch_of(view: "SegTable", name: str) -> "str | None":
@@ -2319,13 +2368,16 @@ def scan_degrade(family: str, err: Exception) -> None:
     """members() 抛错的降级(任务书要点 3:留 bug 证据,不许吞)。"""
     logger.exception("segtable %s: members() raised on scan path; bug",
                      family)
-    _note_degrade(family, err)
+    _note_degrade(family, err,
+                  reason="members() raised on scan path")  # OCR-2336-3
 
 
-def query_skip_names(addr) -> "frozenset[str] | None":
+def query_skip_names(addr, allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
     """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
     源名集合(表收录 − 成员 − 过期源);None = 全源直问(开关关 /
-    无表 / 该族已降级 / #2337 r2 探针命中)。
+    无表 / 该族已降级 / #2337 r2 探针命中)。allowed_sources 从
+    collect 原样透传,仅供探针收敛直问源集(OCR-2336-2;跳过集本身
+    无需此参——collect 循环另行过滤,跳错只会多问不会泄)。
 
     每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
     逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
@@ -2382,7 +2434,12 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
         # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
         if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
-            return _fullskip_probe(family, view, addr, skip)
+            if not _try_begin_fullskip_probe(family):
+                return skip   # 已有线程在探:本条照旧全跳(OCR-2336-2 三跑)
+            try:
+                return _fullskip_probe(family, view, addr, skip, allowed_sources)
+            finally:
+                _end_fullskip_probe(family)
         return skip
     _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
     return skip

@@ -18,6 +18,7 @@ import contextlib
 import io
 import json
 import os
+import signal
 import sys
 import time
 
@@ -26,9 +27,11 @@ from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionBusy,
                                          default_root, index_base, read_meta,
                                          round_owner_alive)
 from ipdb._hashretention._index import compact as _compact_index
-from ipdb._hashretention._index import _data_mdb_size, needs_compaction, open_env_read
+from ipdb._hashretention._index import (_data_mdb_size, _page_counts,
+                                        needs_compaction, open_env_read)
 from ipdb._hashretention._store import (
     rebuild_from_raw,
+    request_stop,
     status,
     status_payload,
     status_report,
@@ -109,7 +112,12 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
     """#2016 手工压实:锁同 apply_round(exclusive),在途判定同
     status()/播种的 round_owner_alive;调 _index.compact,成功/失败各打
     一行 JSON。非 --dry-run 无条件压实,不看 needs:needs 只表示自动触发
-    会不会命中,与这条命令压不压无关(#2042 评审 P2-1)。
+    会不会命中,与这条命令压不压无关(#2042 评审 P2-1)。dry-run 的
+    needs 按自动触发的同一系数(_index.COMPACTION_FACTOR,与
+    needs_compaction 的缺省同源)评,且只含比例半边;读盘半边要到轮尾
+    才有数,输出 JSON 里带 note 一行(review-2350 P2-1/P2-2,
+    review-2350-r2 P2-2:常量与缺省都落在 _index,不再有裸调缺省 2.0
+    的坑)。
 
     退出码:0 成功(或 --dry-run 判定打完);1 失败(JSON ok:false,含
     RetentionUnavailable / 核对不过 / LMDB 错);3 锁等不到(RetentionBusy,
@@ -132,13 +140,10 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
                 raise RetentionUnavailable(f"no index to compact under {root}")
             env, sdb, ev = open_env_read(_lmdb.env_dir(base, epoch))
             try:
-                file_pages = env.info()["last_pgno"] + 1
-                used = 0
-                with env.begin() as txn:
-                    for db in (sdb, ev):
-                        st = txn.stat(db)
-                        used += st["branch_pages"] + st["leaf_pages"] \
-                            + st["overflow_pages"]
+                file_pages, used = _page_counts(env, sdb, ev)
+                # review-2350 P2-1:与轮尾自动触发同一系数(缺省即引
+                # COMPACTION_FACTOR,不另传参,review-2350-r2 P2-2);
+                # review-2350 P1-2:页数统计走 _page_counts,不再手抄一份。
                 needs = needs_compaction(env, sdb, ev)
                 size = _data_mdb_size(env)
                 # #2042 评审 P2-1:派生字段只读不写;est_after_bytes 是
@@ -153,7 +158,8 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
                               "used_pages": used, "file_bytes": size,
                               "page_size": page_size,
                               "fill_ratio": fill_ratio,
-                              "est_after_bytes": est_after_bytes}))
+                              "est_after_bytes": est_after_bytes,
+                              "note": "needs 只含比例半边,读盘半边要到轮尾才有数"}))
             return 0
         meta = read_meta(root)             # 版本不认 → RetentionUnavailable
         map_size = meta.get("map_size") or MAP_SIZE_START
@@ -217,6 +223,21 @@ def _child_sink(root):
     return sink
 
 
+def _signal_to_stop_flag(signum, frame):
+    # #2344(取代 #2203 N3 的「SIG_IGN 再抛 SystemExit」闭包):只置停止
+    # 旗标、不抛任何异常——旧做法 SystemExit 可以落在
+    # GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
+    # writer.close() 把挂起缓冲重放进压缩器第二遍,写出「带完整 trailer
+    # 的毒化文件」,该源永久 RetentionError corrupt gzip member(#2244 CI
+    # 间歇红的根因)。置位后由 _store.apply_round 的归档循环在两次写入之
+    # 间的安全点检查、从安全点抛 SystemExit 交既有清理路径(登记死哨兵,
+    # 续做轮按跳过集接上)。置旗幂等,再收到一次信号再置一次无害,不再
+    # 需要 SIG_IGN;宽限期后监督线程的 SIGKILL 兜底仍在,截断尾巴交
+    # truncate_partial_tail。SIGTERM 与 SIGINT 同接(OCR-2349-3,
+    # review-2349 P2-5):交互手跑时 Ctrl-C 与 kill 同一条干净退出路。
+    request_stop()
+
+
 def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     """archive 子命令(#2195 原型 P3):跑一轮并按行协议交账。stdout 恰好
     一行:OK <json>(成功)/ DONE none(跳过或键库没纪元)/ ERR <类型>:
@@ -224,7 +245,6 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     见 _child_sink),日志与心跳日志面走 stderr(照 _rebuild_child._main)。
     """
     import logging
-    import signal
     from datetime import datetime as _dt
     from pathlib import Path as _Path
 
@@ -247,19 +267,8 @@ def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
     sink = _child_sink(root)
     prev_sink = set_stage_sink(sink)
 
-    def _on_sigterm(signum, frame):
-        # N3(#2203 四轮):先把 SIGTERM 设为 SIG_IGN 再抛——stop_seed
-        # 先 terminate 一次,监督线程最迟 1 秒后在轮询路径上再 terminate
-        # 一次;若清理路径(哨兵 fsync,机械盘可过 1 秒)中间吃到第二个
-        # SIGTERM 再抛 SystemExit,哨兵写不成。清理卡死仍有监督线程的
-        # 宽限 kill 兑底。
-        signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        # SIGTERM 抛 SystemExit(BaseException):apply_round 的清理路径有
-        # 机会把本轮登记写成死哨兵(默认行为直接杀进程写不了;写不成的
-        # 下一轮靠 round_owner_alive 判死也能续,写哨兵更干净)。
-        raise SystemExit(1)
-
-    signal.signal(signal.SIGTERM, _on_sigterm)
+    signal.signal(signal.SIGTERM, _signal_to_stop_flag)
+    signal.signal(signal.SIGINT, _signal_to_stop_flag)
     try:
         rep = _hook.archive_keys_base(
             source_name, keys_base, root=root,

@@ -5,12 +5,17 @@
 - C2–C5 / C9:子进程监督协议(假命令测 OK / 非 0 退 / stop 终止 / 停顿线 / stop_seed);
 - C6 / C7 / C10:真子进程端到端(一轮跑完可查、SIGTERM 写死哨兵后下一轮续做;
   C10 走生产接线的 stop_seed 双 SIGTERM 路);
-- C8:开关缺省关 = 走进程内 archive_source_keys,行为不变。
+- C8:开关缺省关 = 走进程内 archive_source_keys,行为不变;
+- C11(#2344):SIGTERM 恰落在 GzipFile._write_raw 写入临界区时,处理器只置
+  停止旗标不抛,归档文件仍严格可读、下一轮不再 RetentionError。
 
 私源、证据桩与建库写法照 tests/core/test_strkeys.py 与
 test_hashretention_hook.py 的 test_streaming_archive_memory_growth_under_64mb。
 """
+import gzip
 import logging
+import os
+import signal
 import subprocess
 import sys
 import threading
@@ -21,8 +26,8 @@ from pathlib import Path
 import psutil
 import pytest
 
-from ipdb import _revindex, _strkeys
-from ipdb._hashretention import _hook
+from ipdb import _revindex, _strkeys, _tasks
+from ipdb._hashretention import _hook, _raw
 from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionUnavailable,
                                          default_root, index_base, lag_path,
                                          progress_path, read_meta)
@@ -52,6 +57,19 @@ def _stage(tmp_path, rows):
 @pytest.fixture(autouse=True)
 def _no_revindex(monkeypatch):
     monkeypatch.setenv(_revindex.SWITCH_ENV, "0")   # 照 64MB 用例口径,关反查索引
+
+
+def _wait_registered(deadline_s):
+    """#2340(评审 review-2345 抽取):轮询等子进程登记进 _archive_children
+    (锁内查非空,步 0.05 秒)。到 deadline 直接返回;调用方自行决定登记
+    没出现怎么处置。只服务本 diff 新增的等待;存量两份(c4 下半段、c9)
+    写法不同,不动(评审候选清单)。"""
+    deadline = time.monotonic() + deadline_s
+    while time.monotonic() < deadline:
+        with _hook._archive_children_lock:
+            if _hook._archive_children:
+                return
+        time.sleep(0.05)
 
 
 def test_c1_write_env_blocks_same_process_lookup(tmp_path):
@@ -100,7 +118,17 @@ def test_c4_stop_event_terminates_child(tmp_path):
     src = _stage(tmp_path, _hash_rows(1))
     argv = [sys.executable, "-c", "import time; time.sleep(60)"]
     stop_event = threading.Event()
-    threading.Timer(0.5, stop_event.set).start()
+
+    # #2340:停发不再用 Timer(0.5) 赌固定冷启时长;停发等登记 = 与生产
+    # 关停同前提(生产 stop_seed 只 terminate 登记过的子进程)。改等子进程
+    # 登记进 _archive_children 再停——与下半段同一明确信号;deadline
+    # 10 秒防挂死(登记没出现照样置停,用例红在 rep is None,暴露的
+    # 正是「登记没发生」)。
+    def _stop_when_registered():
+        _wait_registered(10)
+        stop_event.set()
+
+    threading.Thread(target=_stop_when_registered, daemon=True).start()
     t0 = time.monotonic()
     rep = _hook.archive_in_subprocess(
         src, root=tmp_path / "rr", argv=argv, stop_event=stop_event)
@@ -191,7 +219,7 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
                 and src.name in meta["in_progress"] \
                 and progress_path(root).exists():
             break
-        time.sleep(0.1)
+        time.sleep(0.05)   # #2340:轮询步压到 0.05(信号本身已确定性)
     else:
         pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     stop_event.set()
@@ -210,11 +238,13 @@ def test_c7_sigterm_writes_dead_sentinel_then_resume(tmp_path, monkeypatch):
 
 
 def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
-                                                                monkeypatch):
+                                                                monkeypatch,
+                                                                caplog):
     """N3(#2203 四轮):生产接线 = stop_seed 先置事件再 terminate,
     监督线程最迟 1 秒后在轮询路径再 terminate 一次——子进程吃到两次
-    SIGTERM。_on_sigterm 先把 SIGTERM 设为 SIG_IGN 再抛,清理路径不被第二次
-    SIGTERM 打断:登记写成死哨兵(pid 0)或已清,下一轮能续做完。"""
+    SIGTERM。#2344 起处理器(_signal_to_stop_flag)只置停止旗标、置旗幂等,
+    第二次 SIGTERM 再置一次无害;登记写成死哨兵(pid 0)或已清,下一轮能
+    续做完。"""
     monkeypatch.setenv(SWITCH, "1")
     rows = _hash_rows(30_000)
     src = _stage(tmp_path, rows)
@@ -242,16 +272,29 @@ def test_c10_stop_seed_sigterm_writes_dead_sentinel_then_resume(tmp_path,
                 and src.name in meta["in_progress"] \
                 and progress_path(root).exists():
             break
-        time.sleep(0.1)
+        time.sleep(0.05)   # #2340:轮询步压到 0.05(信号本身已确定性)
     else:
         pytest.fail(f"child never wrote in_progress journal + progress file; meta={meta} pf={progress_path(root).exists()}")
     # 生产关停路:stop_seed 先置 _seed_stop(此处同一 Event)再 terminate
     # 子进程;第二次 terminate 来自监督线程的轮询检查点。
-    stop_event.set()
-    _hook.stop_seed()
-    t.join(timeout=120)
+    stop_t0 = time.monotonic()
+    with caplog.at_level(logging.INFO,
+                         logger="ipdb._hashretention._hook"):
+        stop_event.set()
+        _hook.stop_seed()
+        t.join(timeout=120)
+    join_elapsed = time.monotonic() - stop_t0
     assert not t.is_alive()
+    # review-2349 P2-2:停发到收尸完成必须在 SIGTERM 宽限期内——超期说明
+    # 安全点没起作用(子进程卡死在写临界区被 SIGKILL,走 truncate 而非
+    # 干净退出)。
+    assert join_elapsed < _tasks._TERM_GRACE_S
     assert result["rep"] is None
+    # review-2349 P2-2:取消终态信息行要带子进程真实 rc=1——安全点
+    # SystemExit(1) 退出(不是 terminate 的 -15),证明 SIGTERM 确实
+    # 打进子进程并被处理器转成了干净退出。
+    assert any("cancelled (stop_event set) rc=1" in r.getMessage()
+               for r in caplog.records)
     meta = read_meta(root)
     rec = (meta.get("in_progress") or {}).get(src.name)
     assert rec is None or rec.get("pid") == 0
@@ -349,7 +392,19 @@ def test_r11_stderr_heartbeat_does_not_hit_quiet_line(tmp_path, monkeypatch,
             "    time.sleep(0.3)\n",
             str(root)]
     stop_event = threading.Event()
-    threading.Timer(3.0, stop_event.set).start()
+    # #2340:停发不再用 Timer(3.0) 与断言 elapsed>=2.5 赛跑(余量只有
+    # 0.5 秒,CI 2 核高载下 terminate+收尸可吃掉余量 = 假红)。改 deadline
+    # 轮询(步 0.05 秒)到 3×静默线才置 stop_event:「活过静默线」由构造
+    # 保证(停发不早于 3.6 秒),断言只钉真性质(无静默误杀 + stop 收尾)。
+    stop_after_s = 0.02 * 60 * 3
+
+    def _stop_later():
+        deadline = time.monotonic() + stop_after_s
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+        stop_event.set()
+
+    threading.Thread(target=_stop_later, daemon=True).start()
     with caplog.at_level(logging.ERROR,
                          logger="ipdb._hashretention._hook"):
         t0 = time.monotonic()
@@ -484,3 +539,96 @@ def test_r17_archive_cli_wires_stage_sink(tmp_path, monkeypatch, capsys):
     rc = _cli._archive_cli(root, src.name, _strkeys.keys_base(src))
     assert rc == 0
     assert "STAGE archive 1" in capsys.readouterr().out
+
+
+def test_sigterm_handler_sets_flag_without_raising():
+    """#2344:_signal_to_stop_flag 只置停止旗标、不抛(旧口径当场抛
+    SystemExit 会落进 GzipFile 写入临界区);置旗幂等,clear_stop 复位;
+    SIGINT 与 SIGTERM 同接(OCR-2349-3,review-2349 P2-5)。"""
+    from ipdb._hashretention import _store
+    from ipdb._hashretention import __main__ as _arch_main
+    _store.clear_stop()
+    try:
+        _arch_main._signal_to_stop_flag(signal.SIGTERM, None)
+        assert _store.stop_requested()
+        _arch_main._signal_to_stop_flag(signal.SIGTERM, None)   # 幂等
+        assert _store.stop_requested()
+        _arch_main._signal_to_stop_flag(signal.SIGINT, None)    # SIGINT 同路
+        assert _store.stop_requested()
+    finally:
+        _store.clear_stop()
+    assert not _store.stop_requested()
+
+
+def test_c11_sigterm_in_write_raw_keeps_member_strict_readable(tmp_path,
+                                                               monkeypatch):
+    """#2344 回归(毒化文件根因):SIGTERM 恰落在 GzipFile._write_raw 的
+    compress 之后、crc/size 更新之前——旧口径处理器当场抛 SystemExit,清理
+    路径 writer.close() 经 self._buffer.flush() 把挂起缓冲重放进压缩器第二
+    遍,写出「带完整 trailer 的毒化成员」(trailer 记的是前缀 C 的 crc/size,
+    deflate 流解出来是 C+B),该源下一轮永久 RetentionError corrupt gzip
+    member(#2244 CI 间歇红的根因;现场 dev/2340-sigterm/bt/failed-r{17,19})。
+    新口径:处理器只置停止旗标(_signal_to_stop_flag),apply_round 在组循
+    环体开头的安全点抛 SystemExit,清理路径把已写行落成完整成员。断言四件事——
+    SystemExit 从安全点抛出、归档文件 gzip 严格读通过(读尾校验
+    crc32/isize,毒化即 BadGzipFile)、登记成死哨兵、同源下一轮续做完且
+    verify 全绿。"""
+    from ipdb._hashretention import _store
+    from ipdb._hashretention import __main__ as _arch_main
+    src = _stage(tmp_path, _hash_rows(1200))   # >2 个 32KB 写缓冲,火点成员写之后轮还在中途
+    root = tmp_path / "hash-retention"
+    fired = {"n": 0}
+
+    class _KillAfterCompress:
+        """compress 吃掉 data 之后再发 SIGTERM:处理器在下一个字节码边界
+        执行,必落 _write_raw 里「compress 已消耗 data、crc/size 还没更新」
+        的生产毒化临界区(直接在成员写之前发会赶在 compress 之前跑,
+        打不进临界区,变异测不出毒化)。"""
+
+        def __init__(self, inner):
+            self._inner = inner
+
+        def compress(self, data):
+            out = self._inner.compress(data)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return out
+
+        def flush(self, *args):
+            return self._inner.flush(*args)
+
+    real_open = _raw.open_member
+
+    def _armed_open(path):
+        # 公开缝 _raw.open_member(#2344)只换实例、不 patch 私名(私名
+        # patch 基线只降不升,#557);武装只认原始证据文件(spool 桶同为
+        # .jsonl.gz,按路径段区分),SIGTERM 由 _KillAfterCompress 在
+        # compress 之后发出。
+        gzf = real_open(path)
+        if fired["n"] == 0 and "raw" in Path(path).parts:
+            fired["n"] += 1
+            gzf.compress = _KillAfterCompress(gzf.compress)
+        return gzf
+
+    monkeypatch.setattr(_raw, "open_member", _armed_open)
+    old_handler = signal.signal(signal.SIGTERM, _arch_main._signal_to_stop_flag)
+    _store.clear_stop()
+    try:
+        with pytest.raises(SystemExit):
+            _hook.archive_source_keys(src, root=root, round_at=FIXED_NOW,
+                                      store=RetentionStore(root))
+    finally:
+        signal.signal(signal.SIGTERM, old_handler)
+        _store.clear_stop()
+    assert fired["n"] == 1              # 火点确实武装进了原始成员写
+    raw_files = sorted((root / "raw").rglob("*.jsonl.gz"))
+    assert len(raw_files) == 1
+    with gzip.open(raw_files[0], "rb") as fh:
+        fh.read()                        # 严格读:读尾校验 crc32/isize,毒化即 BadGzipFile
+    meta = read_meta(root)
+    assert meta["in_progress"][src.name]["pid"] == 0    # 死哨兵,续做轮按跳过集接上
+    rep2 = _hook.archive_source_keys(src, root=root, round_at=FIXED_NOW,
+                                     store=RetentionStore(root))
+    assert rep2 is not None
+    code, _lines = verify(root)
+    assert code == 0
+    assert not (read_meta(root).get("in_progress") or {})

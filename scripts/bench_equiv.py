@@ -292,14 +292,20 @@ def cmd_dump(data: Path, n: int, seed: int, out: Path,
 
 
 def _segtable_readings() -> "dict | None":
-    """段表读数(#2337 r2):fullskip_streak_max(本进程最大连续全跳)
-    + degrade_count(降级计数),各只留非零族;读不到(开关关 / 无表 /
-    读数异常)记 None——不与「读到、零触发」在产物里混淆(OCR-2336-3),
+    """段表读数(#2337 r2):enabled(开关状态自描述,OCR-2336-1
+    二跑——status() 在开关关/无表时不抛错,不带它则与「读到、零触发」
+    在产物里无法区分)+ epochs(两族 ptr 纪元,无表为 None——OCR-2336-2
+    五跑:enabled=True 但 ptr 缺时 enabled 分支兑不住,由 compare 侧
+    验 epochs)+ fullskip_streak_max(本进程最大连续全跳)
+    + degrade_count(降级计数),计数各只留非零族;读不到(读数异常)
+    记 None——不与「读到、零触发」在产物里混淆(OCR-2336-3 一跑),
     stderr 一句留证据,等价门不因读数读不到而挂。"""
     try:
         from ipdb import _segtable
         s = _segtable.status()
-        return {"fullskip_streak_max":
+        return {"enabled": bool(s["enabled"]),
+                "epochs": dict(s["epochs"]),
+                "fullskip_streak_max":
                 {f: n for f, n in s["fullskip_streak_max"].items() if n},
                 "degrade_count":
                 {f: n for f, n in s["degrade_count"].items() if n}}
@@ -369,6 +375,18 @@ def cmd_compare(a_path: Path, b_path: Path) -> int:
             elif seg.get("start") is None or seg.get("end") is None:
                 print(f"警告:{tag} 臂段表读数缺失(None,读数失败),"
                       "降级检查可能未生效", file=sys.stderr)
+            elif seg.get("start", {}).get("enabled") is False:
+                # OCR-2336-1 二跑:开关关/无表的臂,跳过门根本没被验到,
+                # 不许被当成「验过且零降级」;只警告不退(等价门口径同上)
+                print(f"警告:{tag} 臂段表开关关或无表(enabled=False),"
+                      "跳过门未被验到", file=sys.stderr)
+            elif not any((seg.get("start", {}).get("epochs") or {}).values()):
+                # OCR-2336-2 五跑:enabled 兑不住「开关开但 ptr 缺」——
+                # get_view 对无表返 None 且不走 _note_degrade,该臂
+                # enabled=True、degrade 全零,静默绿;epochs 全 None
+                # = 表不存在,跳过门同样没被验到
+                print(f"警告:{tag} 臂段表无表(ptr 缺,epochs 全 None),"
+                      "跳过门未被验到", file=sys.stderr)
         if _segtable_degraded(a_seg) or _segtable_degraded(b_seg):
             print(f"a sha256={a_sum.get('sha256')}  "
                   f"b sha256={b_sum.get('sha256')}", file=sys.stderr)

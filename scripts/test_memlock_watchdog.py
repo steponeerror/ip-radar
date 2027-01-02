@@ -40,7 +40,7 @@ def _run_memlock(args, meminfo: Path | None = None, timeout: float = 90) -> subp
     r = subprocess.run(
         # --wait 20(review-1969 P2-2):等锁超时退 75 时 skip 而不是 TimeoutExpired 整份红——
         # 两条全量门占着槽时本文件七条不该全红;--min-free-gb 0:不测盘门(#2040),别让盘余量决定这些测试的红绿
-        ["bash", str(SCRIPT), "--min-avail", "0", "--min-free-gb", "0", "--wait", "20", *args],
+        ["bash", str(SCRIPT), "--min-avail", "0", "--peak-mb", "0", "--min-free-gb", "0", "--wait", "20", *args],
         capture_output=True, text=True, env=env, timeout=timeout,
     )
     if r.returncode == 75:
@@ -123,7 +123,7 @@ def test_memlock_parent_death_kills_wrapped_command(tmp_path):
         return out
 
     p = subprocess.Popen(
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--min-free-gb", "0",
+        ["bash", str(SCRIPT), "--min-avail", "0", "--peak-mb", "0", "--wait", "20", "--min-free-gb", "0",
          "--name", "wd1952-parent-kill", "--", "sleep", sleep_arg],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         env={**os.environ, "MEMLOCK_MEMINFO_FILE": str(m)},
@@ -162,7 +162,7 @@ def test_stdin_pipe_inherited(tmp_path):
     env = dict(os.environ)
     r = subprocess.run(
         # --min-free-gb 0(review-2081 P2-2):真身装上新脚本后,盘余量低于缺省 20 GB 不能让本条退 79
-        ["bash", str(SCRIPT), "--min-avail", "0", "--wait", "20", "--min-free-gb", "0", "--", "cat"],
+        ["bash", str(SCRIPT), "--min-avail", "0", "--peak-mb", "0", "--wait", "20", "--min-free-gb", "0", "--", "cat"],
         input="x", capture_output=True, text=True, env=env, timeout=90,
     )
     if r.returncode == 75:
