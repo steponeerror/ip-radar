@@ -7,7 +7,7 @@ error);键序定死(域名 / URL 顶层六键、resolutions 八键、记录八�
 IP 与哈希响应不带 resolutions 键);resolver 与 /api/db-status 同源
 (去掉 lookup 侧保留的旧两键后逐键相等)+ configured / reachable 与
 state 的对应关系矩阵;URL 主机提取。零外网、不 patch 私有符号——
-loading 态经公有入口 ipdb._dns_obs.get_default_index 注入折盘中的
+loading 态经公有入口 ipdb._dns.get_default_index 注入折盘中的
 索引(补丁闸不计数:get_default_index 无下划线前缀)。
 """
 import asyncio

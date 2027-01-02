@@ -1798,7 +1798,8 @@ def aliases_for_name(
 
 
 # ── 包面再导出(design-revised §2.3 种子表 = 包外生产代码今天实际用的 5 个名字;
-#    逐名注释 = 用途 + 出处,任务书 task-wave2.md §4)──
+#    逐名注释 = 用途 + 出处,任务书 task-wave2.md §4;#2388 波 2;两个别名 =
+#    R3 裁 (a),rulings-2027-01-03-restructure-round2.md Q10)──
 
 # 用途:解析轮状态快照,状态页与就绪态的唯一读入口(main.py、routers/query.py)。
 # 出处:task-wave2.md §4、design-revised §2.3 种子表。

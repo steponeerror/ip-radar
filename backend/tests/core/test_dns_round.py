@@ -1,4 +1,4 @@
-"""#1048 D2:_dns_round 配置解析/唯一构造口/探活退避/路由集成单测
+"""#1048 D2:原 _dns_round 配置解析/唯一构造口/探活退避/路由集成单测
 (任务书 §4.2)。
 
 硬规则:绝不对带下划线开头的名字 patch;探活依赖经 probe_fn / wait_fn /
@@ -130,7 +130,7 @@ def _iter_backend_py_files():
 
 
 def test_single_resolver_construction_site():
-    """全仓 AST 守卫:Resolver( 只许出现在 _dns_round.build_resolver
+    """全仓 AST 守卫:Resolver( 只许出现在 _dns._round.build_resolver
     一处且必带 configure=False;碰系统默认解析器的三个 dnspython 捷径
     (默认解析器 getter / make_resolver_at / 模块级 resolve 函数)全仓
     禁用——它们会读系统 resolv.conf,违反纯本地与确定性。"""

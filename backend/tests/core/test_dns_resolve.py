@@ -1,4 +1,4 @@
-"""#1049 切法二 D3b:每天一轮解析(_dns_resolve / DnsRoundScheduler /
+"""#1049 切法二 D3b:每天一轮解析(原 _dns_resolve / DnsRoundScheduler /
 ResolverState 公有更新口 / scan_canonical_keys)定向单测(任务书 §2
 用例 T7 / T8 / T9 / T10b / T11 / T12)。
 
