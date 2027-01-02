@@ -27,7 +27,8 @@ from ipdb._hashretention._layout import (MAP_SIZE_START, RetentionBusy,
                                          default_root, index_base, read_meta,
                                          round_owner_alive)
 from ipdb._hashretention._index import compact as _compact_index
-from ipdb._hashretention._index import _data_mdb_size, needs_compaction, open_env_read
+from ipdb._hashretention._index import (_data_mdb_size, _page_counts,
+                                        needs_compaction, open_env_read)
 from ipdb._hashretention._store import (
     rebuild_from_raw,
     request_stop,
@@ -111,7 +112,12 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
     """#2016 手工压实:锁同 apply_round(exclusive),在途判定同
     status()/播种的 round_owner_alive;调 _index.compact,成功/失败各打
     一行 JSON。非 --dry-run 无条件压实,不看 needs:needs 只表示自动触发
-    会不会命中,与这条命令压不压无关(#2042 评审 P2-1)。
+    会不会命中,与这条命令压不压无关(#2042 评审 P2-1)。dry-run 的
+    needs 按自动触发的同一系数(_index.COMPACTION_FACTOR,与
+    needs_compaction 的缺省同源)评,且只含比例半边;读盘半边要到轮尾
+    才有数,输出 JSON 里带 note 一行(review-2350 P2-1/P2-2,
+    review-2350-r2 P2-2:常量与缺省都落在 _index,不再有裸调缺省 2.0
+    的坑)。
 
     退出码:0 成功(或 --dry-run 判定打完);1 失败(JSON ok:false,含
     RetentionUnavailable / 核对不过 / LMDB 错);3 锁等不到(RetentionBusy,
@@ -134,13 +140,10 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
                 raise RetentionUnavailable(f"no index to compact under {root}")
             env, sdb, ev = open_env_read(_lmdb.env_dir(base, epoch))
             try:
-                file_pages = env.info()["last_pgno"] + 1
-                used = 0
-                with env.begin() as txn:
-                    for db in (sdb, ev):
-                        st = txn.stat(db)
-                        used += st["branch_pages"] + st["leaf_pages"] \
-                            + st["overflow_pages"]
+                file_pages, used = _page_counts(env, sdb, ev)
+                # review-2350 P2-1:与轮尾自动触发同一系数(缺省即引
+                # COMPACTION_FACTOR,不另传参,review-2350-r2 P2-2);
+                # review-2350 P1-2:页数统计走 _page_counts,不再手抄一份。
                 needs = needs_compaction(env, sdb, ev)
                 size = _data_mdb_size(env)
                 # #2042 评审 P2-1:派生字段只读不写;est_after_bytes 是
@@ -155,7 +158,8 @@ def _compact_cli(root, *, dry_run: bool, wait_s: float) -> int:
                               "used_pages": used, "file_bytes": size,
                               "page_size": page_size,
                               "fill_ratio": fill_ratio,
-                              "est_after_bytes": est_after_bytes}))
+                              "est_after_bytes": est_after_bytes,
+                              "note": "needs 只含比例半边,读盘半边要到轮尾才有数"}))
             return 0
         meta = read_meta(root)             # 版本不认 → RetentionUnavailable
         map_size = meta.get("map_size") or MAP_SIZE_START

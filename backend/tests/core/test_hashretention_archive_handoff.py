@@ -14,6 +14,7 @@ wait_disk_quiet / _disk_busy 的 probe / rebuild_in_flight 参数缝
 wait_disk_quiet 本身(播种接线用例 monkeypatch 公开名)。
 """
 
+import logging
 import threading
 import time
 from datetime import datetime, timezone
@@ -279,3 +280,63 @@ def test_yield_logs_start_and_resume(monkeypatch, caplog):
     msgs = [r.getMessage() for r in caplog.records]
     assert any("yielding" in m and "iowait" in m for m in msgs)
     assert any("resumed" in m and "re-checks" in m for m in msgs)
+
+
+# ── 盘忙让路的上限(#2164 R4(a),#2347):到期 WARNING + 照常开轮 ──
+
+def test_wait_disk_quiet_gives_up_at_max_wait(monkeypatch, caplog):
+    """#2347:盘忙让路带 max_wait_s 上限(缺省 6 小时,TUNING 测试调小),
+    到期打 WARNING 并照常返回开轮——落后源永远补不上,比盘忙慢一轮更糟。
+    摘掉到期分支(变异)→ 一直睡到 stop(3 秒)才回、无 WARNING → 红。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.02)
+    monkeypatch.setitem(_hook.TUNING, "max_wait_s", 0.15)
+    monkeypatch.setattr(_hook, "LAST_QUIET_AT", 0.0)
+    ticks = {"n": 0}
+
+    def probe():                        # iowait 60% 恒忙(累计 jiffies 对)
+        ticks["n"] += 1
+        return (1000 + ticks["n"] * 100, 50 + ticks["n"] * 60)
+
+    stop = threading.Event()            # 兜底:真死等时 3 秒后放行(变异 红)
+    threading.Timer(3.0, stop.set).start()
+    try:
+        t0 = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="ipdb._hashretention._hook"):
+            wait_disk_quiet(stop_event=stop, probe=probe,
+                            rebuild_in_flight=lambda: False)
+        took = time.monotonic() - t0
+    finally:
+        stop.set()
+    assert took < 2.0                   # 到期放行(变异:等满 3 秒 → 红)
+    assert took >= 0.15                 # 不是提前放行
+    warns = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert any("max_wait" in m for m in warns), warns
+
+
+def test_wait_disk_quiet_no_warning_when_stop_before_max_wait(monkeypatch, caplog):
+    """#2347:没到 max_wait_s 就停(stop 置位)→ 走既有 stop 出口,
+    不打上限 WARNING。到期分支误把提前 stop 也算到期(变异变体)→ 红。"""
+    monkeypatch.setitem(_hook.TUNING, "iowait_window_s", 0.01)
+    monkeypatch.setitem(_hook.TUNING, "busy_poll_s", 0.02)
+    monkeypatch.setitem(_hook.TUNING, "max_wait_s", 30.0)
+    monkeypatch.setattr(_hook, "LAST_QUIET_AT", 0.0)
+    ticks = {"n": 0}
+
+    def probe():
+        ticks["n"] += 1
+        return (1000 + ticks["n"] * 100, 50 + ticks["n"] * 60)
+
+    stop = threading.Event()
+    threading.Timer(0.2, stop.set).start()
+    try:
+        t0 = time.monotonic()
+        with caplog.at_level(logging.WARNING, logger="ipdb._hashretention._hook"):
+            wait_disk_quiet(stop_event=stop, probe=probe,
+                            rebuild_in_flight=lambda: False)
+        took = time.monotonic() - t0
+    finally:
+        stop.set()
+    assert took < 2.0                   # stop 出口(没等到 30 秒上限)
+    warns = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert not any("max_wait" in m for m in warns), warns
