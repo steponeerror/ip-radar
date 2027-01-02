@@ -145,7 +145,6 @@ class Plan:
         self.tmp_dir: Path | None = None
         self._env = None                      # 新清单写环境(seal/close 后置 None)
         self._txn = None
-        self._old_env = None                  # 旧清单读环境(scan 收尾关)
         self._since_commit = 0
 
     # ── 扫描核心 ────────────────────────────────────────────────
@@ -165,8 +164,6 @@ class Plan:
         finally:
             if old is not None:
                 old[0].abort()                # 只读事务,不走 commit
-                self._old_env.close()         # 本 Plan 自己的读环境,显式关
-                self._old_env = None          # (不靠 GC 回收时机)
 
     def filter(self, feed: Callable[[], Iterator[dict]], *,
                stop_requested: Callable[[], bool]) -> Iterator[dict]:
@@ -312,8 +309,10 @@ class Plan:
     # ── 旧清单只读游标 ──────────────────────────────────────────
 
     def _open_old(self):
-        """旧清单的只读环境与读事务(每个 Plan 一个只读环境,`scan`
-        收尾显式关)→ (读事务, 状态盒);状态盒
+        """旧清单的只读句柄(`open_list_read` 是进程级同路径共享 env,
+        收尾只 abort 读事务、不 close,强引用随 Plan 交 refcount 回收;
+        OCR-2376-1r3:显式 close 会抽掉同进程其他持有者脚下的句柄)
+        → (读事务, 状态盒);状态盒
         = [是否还有, 当前摘要, 当前值, 游标]。打不开(lmdb.Error)→
         RetentionError 让轮失败(设计稿 §4.2:清单中途读坏抛
         RetentionError,摘 list 的事在 S3);此时什么都没落盘。"""
@@ -321,7 +320,6 @@ class Plan:
             return None
         try:
             env = _list.open_list_read(self.old_list)
-            self._old_env = env
             txn = env.begin()
             cur = txn.cursor()
             ok = cur.first()
