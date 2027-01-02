@@ -1,7 +1,7 @@
 {
   "_meta": {
-    "note": "initial baseline #2385",
-    "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红",
+    "note": "review-2399-r1 一审修复重生成:P1-1 生产语句剔除 22 模块本体;P1-2 边源按父目录归包(含 __init__.py);P1-3 伸包 L2+ 也查;P1-4 删内置名单/映射、production 按最终包建桶、DNS 最终包 _dns(R2 裁 (b));--force 因 package_map 改名后旧边名红",
+    "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红。第二节(#2388 按包记账):生产语句 / 包间边 / 伸包登记全部只减不增,根绑定不计生产语句(三待裁 ①),按 package_map 记账、同包互引不算(三待裁 ③)",
     "scopes": {
       "scripts": [
         "scripts",
@@ -101,5 +101,355 @@
       "scripts": 0,
       "tests": 44
     }
+  },
+  "edges": {
+    "_declarations": {
+      "_source_state": 1
+    },
+    "_dns": {
+      "_registry": 1,
+      "_strkeys": 1
+    },
+    "_keytable": {
+      "_bloom": 2,
+      "_rebuild_child": 1,
+      "_registry": 3,
+      "_segtable": 1,
+      "_strkeys": 10,
+      "_task_state": 1
+    },
+    "_rebuild_child": {
+      "_registry": 1,
+      "_strkeys": 1
+    },
+    "_registry": {
+      "_declarations": 3,
+      "_keytable": 1,
+      "_segtable": 1,
+      "_source_state": 1,
+      "_strkeys": 5,
+      "_task_state": 1,
+      "_tasks": 1
+    },
+    "_segtable": {
+      "_bloom": 1,
+      "_rebuild_child": 1,
+      "_registry": 8,
+      "_task_state": 1
+    },
+    "_stix_model": {
+      "_registry": 1
+    },
+    "_strkeys": {
+      "_registry": 1
+    },
+    "_tasks": {
+      "_alerts": 1,
+      "_rebuild_log": 3,
+      "_strkeys": 2,
+      "_task_state": 1
+    }
+  },
+  "package_map": {
+    "_alerts": "_alerts",
+    "_bloom": "_bloom",
+    "_declarations": "_declarations",
+    "_dns_obs": "_dns",
+    "_dns_resolve": "_dns",
+    "_dns_round": "_dns",
+    "_keytable": "_keytable",
+    "_memberface": "_segtable",
+    "_rebuild_child": "_rebuild_child",
+    "_rebuild_log": "_rebuild_log",
+    "_registry": "_registry",
+    "_segtable": "_segtable",
+    "_source_base": "_source_base",
+    "_source_categories": "_source_categories",
+    "_source_state": "_source_state",
+    "_stix_build": "_stix_model",
+    "_stix_export": "_stix_model",
+    "_stix_model": "_stix_model",
+    "_strkeys": "_strkeys",
+    "_strkeys_negidx": "_strkeys",
+    "_task_state": "_task_state",
+    "_tasks": "_tasks"
+  },
+  "production": {
+    "_alerts": {
+      "stmts": 0
+    },
+    "_bloom": {
+      "stmts": 0
+    },
+    "_declarations": {
+      "stmts": 1
+    },
+    "_dns": {
+      "stmts": 0
+    },
+    "_keytable": {
+      "stmts": 0
+    },
+    "_rebuild_child": {
+      "stmts": 0
+    },
+    "_rebuild_log": {
+      "stmts": 0
+    },
+    "_registry": {
+      "stmts": 29
+    },
+    "_segtable": {
+      "stmts": 0
+    },
+    "_source_base": {
+      "stmts": 1
+    },
+    "_source_categories": {
+      "stmts": 0
+    },
+    "_source_state": {
+      "stmts": 0
+    },
+    "_stix_model": {
+      "stmts": 5
+    },
+    "_strkeys": {
+      "stmts": 0
+    },
+    "_task_state": {
+      "stmts": 2
+    },
+    "_tasks": {
+      "stmts": 0
+    }
+  },
+  "存量": {
+    "_eval": [
+      {
+        "file": "backend/ipdb/_admission_probe.py",
+        "target": "ipdb._eval.exclusive"
+      }
+    ],
+    "_hashretention": [
+      {
+        "file": "backend/ipdb/_keytable.py",
+        "target": "ipdb._hashretention._layout"
+      },
+      {
+        "file": "backend/ipdb/_scheduler.py",
+        "target": "ipdb._hashretention._layout"
+      },
+      {
+        "file": "backend/ipdb/_warm.py",
+        "target": "ipdb._hashretention._layout"
+      },
+      {
+        "file": "backend/startup.py",
+        "target": "ipdb._hashretention._layout"
+      }
+    ],
+    "_sources": [
+      {
+        "file": "backend/ipdb/_declarations.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/external_control.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/mutation_check.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/sampling_compare.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_validate.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_alerts.py",
+        "target": "ipdb._sources._download"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._download"
+      },
+      {
+        "file": "backend/ipdb/_tasks.py",
+        "target": "ipdb._sources._download"
+      },
+      {
+        "file": "backend/ipdb/_warm.py",
+        "target": "ipdb._sources._flatarray"
+      },
+      {
+        "file": "backend/ipdb/_alerts.py",
+        "target": "ipdb._sources._freshness"
+      },
+      {
+        "file": "backend/ipdb/_ops_autoclose.py",
+        "target": "ipdb._sources._freshness"
+      },
+      {
+        "file": "backend/ipdb/_ops_detectors.py",
+        "target": "ipdb._sources._freshness"
+      },
+      {
+        "file": "backend/ipdb/_registry.py",
+        "target": "ipdb._sources._freshness"
+      },
+      {
+        "file": "backend/ipdb/_scheduler.py",
+        "target": "ipdb._sources._freshness"
+      },
+      {
+        "file": "backend/ipdb/_batch_pool.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_disk_tier.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_eval/keyed_evidence.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/__main__.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_delta.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_hook.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_index.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_layout.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_list.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_spool.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_hashretention/_store.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_keytable.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_rebuild_child.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_registry.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_scan.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_segtable.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_strkeys.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_strkeys_negidx.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_tasks.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_units_export.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_warm.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/startup.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_registry.py",
+        "target": "ipdb._sources._popular_hosts"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._rebuild_tail"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._retry"
+      },
+      {
+        "file": "backend/ipdb/_source_base.py",
+        "target": "ipdb._sources._textlines"
+      },
+      {
+        "file": "backend/ipdb/_eval/commands/readout.py",
+        "target": "ipdb._sources.cloud_ranges"
+      },
+      {
+        "file": "backend/ipdb/_eval/commands/readout.py",
+        "target": "ipdb._sources.dns_public"
+      },
+      {
+        "file": "backend/ipdb/_eval/commands/exclusive.py",
+        "target": "ipdb._sources.infra_services"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources.otx"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources.reportedip"
+      },
+      {
+        "file": "backend/ipdb/_eval/key_verdict_worklist.py",
+        "target": "ipdb._sources.threatfox"
+      }
+    ]
   }
 }

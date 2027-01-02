@@ -10,7 +10,7 @@
 - `check_conflict_markers.py` — 冲突标记检查
 - `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账(名单在 `copy_sync_roster.json`)
 - `check_data_license.py` — 数据许可证声明门
-- `check_import_contract.py` — import 合同棘轮门:tests/scripts 对 22 个待搬模块私名 import 只减不增(#2385)
+- `check_import_contract.py` — import 合同棘轮门:tests/scripts 对 22 个待搬模块私名 import 只减不增(#2385);第二节(#2388)生产侧三数(生产语句 / 包间边 / 伸包登记)按最终包记账只减不增,根绑定形态不计,同包互引不算边;22 模块本体语句只计边不计生产语句,包内成员(含 __init__.py)按父目录归包,伸包相对导入解析到底(L2 也查);名单与映射从基线 JSON 读,门红时 --update-baseline 拒绝重生成(--force 才洗)
 - `check_lineno_refs.py` — 行号引用门:注释与文本里的 :行号 新键会红
 - `check_locale_keys.py` — locale 键完整性门
 - `check_patch_baseline.py` — 私有名 patch 基线门
@@ -54,7 +54,7 @@
 - `test_check_copy_sync.py` — 文案同步门的测试
 - `test_check_data_license.py` — 数据许可证门的测试
 - `test_check_lane_fill.py` — check_lane_fill 的测试
-- `test_check_import_contract.py` — import 合同棘轮门的测试
+- `test_check_import_contract.py` — import 合同棘轮门的测试(含第二节生产侧三数)
 - `test_check_lineno_refs.py` — 行号引用门的测试
 - `test_check_locale_keys.py` — locale 键门的测试
 - `test_check_patch_baseline.py` — patch 基线门的测试
@@ -203,7 +203,7 @@
 - `baseline-linux.json` — Linux 基线数据
 - `changelog_pairing_baseline.json` — CHANGELOG 配对基线
 - `check_lineno_refs_baseline.json` — 行号引用门基线
-- `import_contract_baseline.json` — import 合同棘轮基线:22 模块 tests/scripts 私名 import 条数(#2385)
+- `import_contract_baseline.json` — import 合同棘轮基线:22 模块 tests/scripts 私名 import 条数(#2385);第二节(#2388)加 package_map(模块→最终包映射,各波只改这个 JSON)、生产语句(按最终包建桶)/ 包间边 / 伸包存量三节
 - `patch_baseline.json` — 私有名 patch 基线数据
 
 ## 夹具与装机资产(16)
