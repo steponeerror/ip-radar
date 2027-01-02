@@ -4,6 +4,16 @@
 (T14 / T15 / H1)建表部分整体移植,格式与原型逐字节相同,T15 的
 ``verify`` 能直接对拍本模块建的表)。
 
+地图(#2388 波 4,包化):
+- 职责:键表查询层与建表 / 重建 / 预热编排(正文是原 ``_keytable.py`` 原文)。
+- 入口:组合根(生产代码)只用 ``__all__`` 里的名字;tests 与 scripts 照旧
+  直连;CLI 走 ``python -m ipdb._keytable``
+  (建表子进程车道 ``_spawn_build`` 也走这条)。
+- 改它先读:文档仓 docs/reports/2027-01-02-restructure/design-revised.md
+  §2.1、backend/tests/lookup/test_keytable_wiring.py。
+- 不要放:键编码格式(归 ``_strkeys``)、段表存储(归 ``_segtable``)、
+  哈希留存(归 ``_hashretention``)。
+
 一张表装全部键源(目录名 ``keytable.keys.*``):摘要边车按源建、不分
 键型,源可混三型(任务书 §8 R1:分三表要重写已合入的
 ``_strkeys_negidx.build``,不值;键型过滤在读侧按 meta 的每源
@@ -1646,5 +1656,19 @@ def bloom_miss(key_info) -> bool | None:
         return None
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+# ── 包出口(#2388 波 4:单文件包,包外只用 __all__ 里的名字)──
+__all__ = [
+    "keytable_enabled",        # 开关读数(startup._ensure_keytable / _registry / _batch_pool / _warm,#2388 波 4)
+    "needs_startup_build",     # 启动是否要排一次建表(startup._ensure_keytable,#2388 波 4)
+    "on_task_terminal",        # 任务终态钩子(startup._ensure_keytable 挂 manager.register_terminal_hook,#2388 波 4)
+    "request_build",           # 排一次建表(startup._ensure_keytable 的 __startup__ 排程,#2388 波 4)
+    "retention_skip",          # 留档跳过判定(_registry T27 读侧,#2388 波 4)
+    "skip_sources",            # 源跳过判定(_registry T27 读侧,#2388 波 4)
+    "get_view",                # 读侧视图(_registry T27 读侧,#2388 波 4)
+    "bloom_miss",              # 键布隆判定(_registry T27 留档补调,#2388 波 4)
+    "current_epoch",           # 当前纪元(_batch_pool 指纹掺 epoch,#2388 波 4)
+    "reconcile_all_sources",   # 全源对账(_batch_pool 重建后,#2388 波 4)
+    "table_base",              # 表根目录解析(_warm 预热,#2388 波 4)
+    "_note_degrade",           # 私名:降级记账(_registry T27 except 路径,#2388 波 4)
+    "_resolve_root",           # 私名:根解析(_warm 预热取表根,#2388 波 4)
+]
