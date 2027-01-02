@@ -748,6 +748,50 @@ jobs:
   # 给墙钟加 ~20-30s 尾巴,认账。permissions 带 actions:read
   # (拉本 run 的 jobs API 要它);python 脚本 = scripts/ci_budget_gate.py(最长链
   # 算法 + --self-test;needs 图从 ci.yml 通用解析,新 job 自动进图)。
+  # 三条瘦身门(#2385):import 合同棘轮是唯一会红的(裁决
+  # rulings-2027-01-03 Q3:tests/scripts 对 22 个待搬模块的私名 import
+  # 只减不增,超出 scripts/import_contract_baseline.json 即红);大小报告
+  # 与子包说明页覆盖只报告不拦合并(Q4:生产侧合同由评审纪律管)。
+  # 报告写进 job 摘要,红绿由人看报告裁。与 workflow_lint 一样无依赖照跑,
+  # 不进 ci_budget 的 needs 列表。
+  slim_gates:
+    name: Slim gates (import contract / size report / agentreadme)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # check_size_report.py 要 git diff origin/master,浅克隆没有这个 ref
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Self-test the three gates
+        run: |
+          python scripts/check_import_contract.py --self-test
+          python scripts/check_size_report.py --self-test
+          python scripts/check_agentreadme.py --self-test
+      - name: Run gates, write report to job summary
+        run: |
+          set -o pipefail
+          {
+            echo "## Slim gates report (#2385)"
+            echo "只有 import 合同棘轮会红;大小报告与子包说明页只报告,红绿由人看报告裁。"
+          } >> "$GITHUB_STEP_SUMMARY"
+          run_gate() {
+            echo "### $1" >> "$GITHUB_STEP_SUMMARY"
+            if "$2" | tee -a "$GITHUB_STEP_SUMMARY"; then
+              echo "**结果: 绿**" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "**结果: 红**" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+          run_gate "import 合同棘轮(check_import_contract.py)" python scripts/check_import_contract.py
+          run_gate "大小报告(check_size_report.py,只报告)" python scripts/check_size_report.py
+          run_gate "子包说明页覆盖(check_agentreadme.py,只报告)" python scripts/check_agentreadme.py
+
   ci_budget:
     name: CI duration budget (soft gate)
     needs: [frontend, backend, backend_toplevel, ops_unit, docker, contrast, repo_gates, dist_gates]
