@@ -63,7 +63,14 @@ def max_seq(root: Path, source: str) -> int | None:
         names = os.listdir(parent)
     except OSError:
         return None
-    seqs = [seq_of(Path(n)) for n in names if n.startswith(prefix)]
+    seqs = []
+    for n in names:
+        if not n.startswith(prefix):
+            continue
+        try:
+            seqs.append(seq_of(Path(n)))
+        except ValueError:
+            continue               # 尾段解不出序号:跳过,与 clear_orphan_tmp 口径一致
     return max(seqs) if seqs else None
 
 
@@ -72,8 +79,12 @@ def tmp_dir(root: Path, source: str) -> Path:
     进程被杀就留孤儿,由下一轮 clear_orphan_tmp 清(设计稿 §3.2 崩溃表
     第一行)。"""
     check_source_name(source)
-    d = lists_dir(root) / f"{source}.tmp.{os.getpid()}.{os.urandom(4).hex()}"
+    parent = lists_dir(root)
+    first = not parent.exists()
+    d = parent / f"{source}.tmp.{os.getpid()}.{os.urandom(4).hex()}"
     d.mkdir(parents=True)
+    if first:
+        fsync_dir(Path(root))      # 首次建 lists/:目录项也要 fsync 才在掉电后站得住
     return d
 
 
@@ -90,7 +101,8 @@ def open_list_write(tmp_dir: Path, *, map_size: int = LIST_MAP_SIZE):
 def bulk_put(env, pairs, *, batch: int = DEFAULT_BATCH) -> int:
     """按序批量写进缺省库,每 batch 条显式 commit 一次,末尾也显式
     commit(附录 A 坑 ④:`with` 里重赋值 txn 会漏最后一个事务,d8 首跑
-    少 27,004 条)。返回写入条数。"""
+    少 27,004 条)。返回喂入条数(重复键会多计;按设计喂入是去重的
+    分组,不影响正确性)。"""
     n = 0
     txn = env.begin(write=True)
     try:
@@ -112,9 +124,12 @@ def bulk_put(env, pairs, *, batch: int = DEFAULT_BATCH) -> int:
 
 def seal(env) -> None:
     """喂入扫完的收尾:`env.sync(True)` 把页缓存压盘,再关环境(设计稿
-    §3.2;只读开走 open_list_read,不复活这个句柄)。"""
-    env.sync(True)
-    env.close()
+    §3.2;只读开走 open_list_read,不复活这个句柄)。sync 抛异常也要
+    把环境关掉——句柄泄漏会让同路径的 open_env_read 复用表挂死。"""
+    try:
+        env.sync(True)
+    finally:
+        env.close()
 
 
 def fsync_dir(path: Path) -> None:
@@ -163,9 +178,14 @@ def prune(root: Path, source: str, keep_latest: int) -> list[Path]:
         if not name.startswith(prefix):
             continue
         p = lists_dir(root) / name
-        if seq_of(p) <= keep_latest - 2:
+        try:
+            stale = seq_of(p) <= keep_latest - 2
+        except ValueError:
+            continue               # 尾段解不出序号:不动,与 clear_orphan_tmp 口径一致
+        if stale:
             shutil.rmtree(p, ignore_errors=True)
-            removed.append(p)
+            if not p.exists():     # 删成功了才计数(ignore_errors 吞掉的失败不虚报)
+                removed.append(p)
     return removed
 
 
@@ -208,10 +228,11 @@ def clear_orphan_tmp(root: Path, source: str, own: Path | None = None) -> int:
             continue
         p = parent / name
         if pid == mine_pid:
-            if own is not None and p == Path(own):
-                continue               # 本轮自己的目录
+            if own is not None and p.name == Path(own).name:
+                continue               # 本轮自己的目录(比名字:root 含符号链接/相对段时拼写不同)
         elif _pid_alive(pid):
             continue                   # 别的活进程的目录
         shutil.rmtree(p, ignore_errors=True)
-        removed += 1
+        if not p.exists():             # 删成功了才计数(ignore_errors 吞掉的失败不虚报)
+            removed += 1
     return removed
