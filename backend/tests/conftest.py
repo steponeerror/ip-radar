@@ -151,7 +151,7 @@ def _inventory_diff(before, after):
 # dir_fd 传裸文件名(backend/ipdb/_ops_store.py 的 atomic_write_text,
 # 审计参数不含目录,_realpath 按 cwd 解析永远匹配不上,<data_dir>/ops/
 # 下的 web-search.json / auth.json 写了不归本会话);⑤sqlite3 在 C 层
-# 开文件不发 open 事件(backend/ipdb/_alerts.py、_scan.py,只有
+# 开文件不发 open 事件(backend/ipdb/_alerts/__init__.py、_scan.py,只有
 # IP_RADAR_ACCEPT_REAL_DATA=1 或 SOURCE_STATE_PATH 指真目录才碰得到);
 # ⑥会话中途才出现的被盯目录(sessionstart 只算一次 _watched_prefixes,
 # 但收尾 _own_changes 对前缀不在台账里的目录直接返回未过滤差异,

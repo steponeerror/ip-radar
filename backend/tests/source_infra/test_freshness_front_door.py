@@ -24,7 +24,7 @@ ALLOWED = {
     # 两个函数都定义在这个文件里:类内取内容修改时间(排期和退避),_due_at 排期用 _period_of
     "backend/ipdb/_scheduler.py": {"_read_mtime", "_period_of"},
     # content_stall_threshold_h 公式体内那一次;另有 test_alerts_formula_calls_period_of_exactly_once 钉
-    "backend/ipdb/_alerts.py": {"_period_of"},
+    "backend/ipdb/_alerts/__init__.py": {"_period_of"},
     # 录放量具:要在 U1 之前就能在 master 头上跑,算网格和元信息时直接用公式函数
     "backend/scripts/freshness_replay.py": ALL,
 }
@@ -127,8 +127,8 @@ def test_checker_on_snippets(rel, code, expected):
 
 
 def test_alerts_formula_calls_period_of_exactly_once():
-    """_alerts.py 里 _period_of 只许在 content_stall_threshold_h 公式体内出现一次。"""
-    path = REPO / "backend/ipdb/_alerts.py"
+    """_alerts 包里 _period_of 只许在 content_stall_threshold_h 公式体内出现一次。"""
+    path = REPO / "backend/ipdb/_alerts/__init__.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
     calls = []
     for fn in ast.walk(tree):

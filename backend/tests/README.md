@@ -136,7 +136,7 @@ core 里多个测试文件在同一条 Python 进程里前后脚跑:注册表、
   另有(review-1906-r2 P2-3)三类:④os.* 经 `dir_fd` 传裸文件名
   (如 `backend/ipdb/_ops_store.py` 的 `atomic_write_text`,审计参数
   不含目录、按 cwd 解析匹配不上);⑤sqlite3 在 C 层开文件不发
-  open 事件(`backend/ipdb/_alerts.py`、`_scan.py`,只有
+  open 事件(`backend/ipdb/_alerts/__init__.py`、`_scan.py`,只有
   `IP_RADAR_ACCEPT_REAL_DATA=1` 或 `SOURCE_STATE_PATH` 指真目录才
   碰得到);⑥会话中途才出现的被盯目录不按归因过滤,直接全量判
   本会话(宁多算勿漏算,#1151 修批 P2-a 场景)。开关
