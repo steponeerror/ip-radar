@@ -809,30 +809,26 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
                                         + n_members).astype("<u4"))
                     n_tseg += run
                     n_members += run * row.size
-                # 本桶记录侧临时全放开,下一桶重读:峰值常驻只留事件数组与
-                # change(原型 J6 ≤ 300 MB;不放开则跨桶累计 GB 级);
-                # 成员面三份桶内块拼成单块入桶级 parts 再清空(对象头
-                # 不跨桶累积,OCR-2346-1 r4)
-                if tseg_chunks:
-                    members_parts.append(np.concatenate(members_chunks))
-                    tseg_parts.append(np.concatenate(tseg_chunks))
-                    toff_parts.append(np.concatenate(toff_chunks))
-                    members_chunks.clear()
-                    tseg_chunks.clear()
-                    toff_chunks.clear()
-                del rec, flat, order, st, en, src, en1, lo, hi, span, total
-                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
-                del counts, members
-            else:
-                if tseg_chunks:
-                    members_parts.append(np.concatenate(members_chunks))
-                    tseg_parts.append(np.concatenate(tseg_chunks))
-                    toff_parts.append(np.concatenate(toff_chunks))
-                    members_chunks.clear()
-                    tseg_chunks.clear()
-                    toff_chunks.clear()
-                del rec, flat, order, st, en, src, en1, lo, hi, span, total
-                del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+                # counts 只在本块内建过:change 为空(密集源全滤空)时未
+                # 绑定,不能无条件 del(OCR-2308-1 同款,v6 同口径)
+                del counts
+            # 本桶记录侧临时全放开,下一桶重读:峰值常驻只留事件数组与
+            # change(原型 J6 ≤ 300 MB;不放开则跨桶累计 GB 级);
+            # 成员面三份桶内块拼成单块入桶级 parts 再清空(对象头
+            # 不跨桶累积,OCR-2346-1 r4)。chunks 只在 if len(change)
+            # 块内追加(空桶 / total==0 两条提前 continue 都在追加之前,
+            # 前一桶末已清空),所以桶级收敛只需这一处 flush,与 v6
+            # 对齐(review-2346-r3 P1:原 else 支那份按构造走不到非空,删)
+            if tseg_chunks:
+                members_parts.append(np.concatenate(members_chunks))
+                tseg_parts.append(np.concatenate(tseg_chunks))
+                toff_parts.append(np.concatenate(toff_chunks))
+                members_chunks.clear()
+                tseg_chunks.clear()
+                toff_chunks.clear()
+            del rec, flat, order, st, en, src, en1, lo, hi, span, total
+            del ev_src, ev_add, ev_del, ev_src_del, dsel, dord, change
+            del members
         _check_toff_u32(n_members)
         toff_parts.append(np.array([n_members], dtype="<u4"))
         for f in (f_starts, f_enrich):
@@ -2268,6 +2264,10 @@ def _note_recovered(family: str) -> None:
         if family not in _degraded:
             return
         _degraded.discard(family)
+        # 停读告知记忆一并清:同进程「拒载 → 重建 → ptr 回滚旧纪元」
+        # 再拒载时那句要重打(review-2346-r3 P3-3,与 _degraded 同锁)
+        for key in [k for k in _noread_warned if k[0] == family]:
+            _noread_warned.discard(key)
     logger.info("segtable %s: view recovered; member-skip path resumed",
                 family)
 

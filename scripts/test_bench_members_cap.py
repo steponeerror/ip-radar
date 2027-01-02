@@ -410,9 +410,11 @@ def _arm_doc(arm, fmt, cap):
              "faults_per_query": 2.0, "mem_avail_mb": 8000,
              "resident_after_cold": {"resident_ratio": 0.5}},
             {"i": 1, "p50_us": 12.0, "p95_us": 400.0,
-             "faults_per_query": 0.01, "mem_avail_mb": 7900},
+             "faults_per_query": 0.01, "mem_avail_mb": 7900,
+             "pages_axis_per_query": 0.5, "pages_row_per_query": 1.25},
             {"i": 2, "p50_us": 10.0, "p95_us": 300.0,
-             "faults_per_query": 0.01, "mem_avail_mb": 7800},
+             "faults_per_query": 0.01, "mem_avail_mb": 7800,
+             "pages_axis_per_query": 0.5, "pages_row_per_query": 1.25},
         ],
         "resident_ratio_after_cold": 0.97,
         "resident_end": {"resident_ratio": 0.98},
@@ -438,6 +440,10 @@ def test_summarize_tables_and_verdict(tmp_path):
     md = (tmp_path / "summary.md").read_text()
     assert md.count("### 表 A") == 1
     assert md.count("### 表 B") == 1
+    # review-2346-r3 P3-1:表 A 分隔行钉 10 列(OCR-2346-r3-1 修的那行),
+    # 「轴/行」格钉热轮页数中位值;冷轮(i=0)不带页数键不参与
+    assert md.count("|" + "---|" * 10) == 1
+    assert "| 0.5/1.25 |" in md
     assert "空载臂并排" in md
     assert md.count("(结论:待填)") == 3  # 每张表下一句,人写
     v = json.loads((tmp_path / "verdict.json").read_text())
