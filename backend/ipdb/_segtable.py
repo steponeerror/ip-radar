@@ -649,8 +649,11 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
     # 两级列表(OCR-2346-1 r4,high):桶内 chunks 逐 stretch 收,桶末
     # 立刻拼成单块入桶级 parts——全局列表长度 ≤ 桶数,ndarray 对象头
     # (~100+ B)不再随 stretch 数(上界 n_tseg,千万级)线性累积;
-    # 最终 concatenate 一次拿全文,峰值 = parts + 拼接副本的一瞬
-    # (≈2×),拼完即 del,face 写入期间只留拼接副本单份
+    # 最终 concatenate 一次拿全文,峰值 = parts + 拼接副本的一瞬,
+    # 拼完即 del,face 写入期间只留拼接副本单份。真数据实测(67 源 /
+    # n_tseg 7609473,同机背靠背,review-2346-r3 P2):旧扁平表
+    # peak_rss 3745 MB(每面累计 ~717 万个 chunk 对象常驻),两级表
+    # 1205 MB;桶级 parts 恒 256(+哨兵),chunks 桶末即清
     members_chunks: list = []
     tseg_chunks: list = []
     toff_chunks: list = []
@@ -849,7 +852,9 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
     del toff_parts, toff_chunks  # 同上
     members_arr = (np.concatenate(members_parts) if members_parts
                    else np.empty(0, dtype="<u2"))
-    del members_parts, members_chunks  # 同上(千源成员 ≈ 3 GB,不留即少 3 GB 常驻)
+    del members_parts, members_chunks  # 同上,拼完即放(实测 67 源
+    # 背靠背 peak_rss 3745 → 1205 MB,review-2346-r3 P2;本级
+    # members_arr ≈ 28 MB,千源成员 ≈ 3 GB 为外推,估)
     # 成员面(T37 写入器):三数组直接交写入器写 4 个 face 文件。写入器
     # 对 <u4 / <u2 输入是零拷贝视图、返回后不保留引用,提前释放安全。
     # 写完逐件 fsync,落在 meta.json 之前(「数据 fsync → meta → ptr」
