@@ -193,7 +193,7 @@ def long_memory_ips(keyset_dir: Path, min_days: int = 90,
     进 array('I') 排序去重(4 字节/址),非点分四段行(IPv6、异常串)
     照旧走字符串路径;多轮 heapq.merge 按 (值, 日期) 归并、值内日期
     升序,边归并边套保守三连,不建全网 presence 表——月度轮真数据
-    (3 轮 49,898,368 行)峰值 RSS 5,799 MB → 1,462,984 kB,返回集合
+    (3 轮 49,898,368 行)峰值 RSS 5,799 MB → 1,429 MB(1,462,984 kB),返回集合
     与旧实现相同(worklog-2339-T1.md 对拍读数)。
     """
     kd = Path(keyset_dir)
