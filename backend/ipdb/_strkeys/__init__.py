@@ -1,8 +1,11 @@
 """证据索引(标准键库)包 —— 原 ipdb/_strkeys.py 整体搬入(#2388 波5)。
 
 职责:每源一个小库的串行键库格式与读写层,`KEYS_FORMAT_REV` 的家。
-入口:包外只用本模块顶层名(`__all__` 列出);revindex / 负索引细节归
-卫星 `_strkeys_negidx`(包外 `from ipdb._strkeys import _strkeys_negidx`)。
+入口:组合根(生产代码)只用 `__all__` 里的名字;tests 与 scripts 照旧
+直连;CLI 走 `python -m ipdb._strkeys`(经 `__main__.py` 壳)。负索引边车
+细节归卫星 `_strkeys_negidx`(包外 `from ipdb._strkeys import
+_strkeys_negidx`);反查 `read_keys_rev` 在本模块,纪元指针存取归顶层
+`_revindex` 模块。
 改前先读:docs 仓 design-revised.md §2.1、`backend/tests/core/test_strkeys.py`。
 不要放:键表查询编排(归 `_keytable`)、LMDB 通用环境(归 `_sources/_lmdb`)。
 
@@ -2208,7 +2211,7 @@ def keys_status(source) -> dict:
 
 # 卫星 _strkeys_negidx 搬进本包后(#2388 波5)在包 import 期挂到本名下:
 # 包外一律 `from ipdb._strkeys import _strkeys_negidx`(裸名
-# ipdb._strkeys_negidx 已不存在)。惰性点 keys_status 里的同款 import
+# ipdb._strkeys_negidx 已不存在)。惰性点 read_rows 里的同款 import
 # 不再需要改,同包解析。
 from . import _strkeys_negidx
 

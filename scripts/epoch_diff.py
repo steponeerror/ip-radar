@@ -115,7 +115,7 @@ _IP_BIN_V6 = 0x02          # IP 行值:二进制 v6(end 16B 大端)
 _DATA_WIDTHS = (4, 5, 16, 17)
 
 # 键库(#1865 第②步给 --strkeys 加的族):证据行键 = sha256 摘要 32B +
-# NUL + >I 序号 = 37 字节(backend/ipdb/_strkeys.py 头注「键的编码」);
+# NUL + >I 序号 = 37 字节(backend/ipdb/_strkeys/__init__.py 头注「键的编码」);
 # 建了反查索引的源主库里另有一条子库名登记项(宽度不是 37),过滤掉。
 _STRKEYS_ROW_WIDTH = 37
 _STRKEYS_INDEX_DB = b"revindex"

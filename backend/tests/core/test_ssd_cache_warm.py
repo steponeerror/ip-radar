@@ -912,7 +912,7 @@ def test_startup_round_reads_real_files_after_refresh_idle(tmp_path,
     # target 只对 _watched_prefixes(IP_RADAR_ACCEPT_REAL_DATA=1 的环境
     # 目录 + 真 backend/data)内的路径记账,会话临时数据目录不在名单
     # 里,所以「hash-retention/ 条目 0 条」不说明有没有人写。写入方仍
-    # 未定位;一条不需要线程、更值得先查的路径:_strkeys.py 重建收尾直
+    # 未定位;一条不需要线程、更值得先查的路径:_strkeys/__init__.py 重建收尾直
     # 接调 _hashretention.archive_source_keys(source),落点 source._
     # data_dir / "hash-retention"。本用例仍钉留档名单为空;test_startup
     # _round_ignores_stray_retention_index 的钉子是目前唯一的防线。

@@ -9,7 +9,8 @@
 #
 # 实现:每键取 SHA-256 前 8 字节转 int(大端,与 bytes 序一致),键库
 # 本身按键序迭代,去重后天然升序,写成 array('Q') 裸文件(本机字节序,
-# x86-64 小端;本原型只在本机 / 同架构容器里用)。8 字节截断在 595 万
+# x86-64 小端;本原型只在本机 / 同架构容器里用)。运行入口统一走包壳
+# `python -m ipdb._strkeys`(见 `__main__.py`)。8 字节截断在 595 万
 # 键里期望约 1 次碰撞(推算),碰上只是多探一次 LMDB,结果不变。
 # 不是改键库格式,不动 KEYS_FORMAT_REV,不动留档读取。
 from array import array
@@ -295,7 +296,3 @@ def main(argv=None) -> None:
               f"bytes={r['bytes']} secs={r['seconds']}")
     print(f"negidx total: keys={total_n} bytes={total_b} "
           f"secs={round(time.monotonic() - t0, 3)}")
-
-
-if __name__ == "__main__":
-    main()
