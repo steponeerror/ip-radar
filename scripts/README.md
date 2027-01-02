@@ -107,7 +107,7 @@
 - `test_verify_deploy.py` — verify_deploy 的测试
 - `test_worktree_prep.py` — worktree-prep / worktree_init 的测试
 
-## 工具:活的小管线与运维脚本(63)
+## 工具:活的小管线与运维脚本(64)
 
 - `_browser.py` — Playwright 浏览器垫层(截图与取证家族的共享 import;ci.yml 里仅注释提到)
 - `audit_sample_vs_ingest.py` — 抽样与入库对账
@@ -120,6 +120,7 @@
 - `bench_equiv.py` — 固定样本逐字节一致门(#2196,dump/compare,查询路径与生产同一调用;#2230 起键样本可单独放大、可掺未收录键、可只跑键;#2278 起哈希三层两臂比对 hashret-samples/hashret-equiv/hashret-mutate/hashret-desource;#2282 起 hashret-equiv 改子进程双 dump,新增 hashret-arm 子进程入口,臂只看环境变量;正式比对显式传 --dumps-dir dev/2282-<用途>/(dump 缺省落临时目录);#2363 起 hashret-delta 对拍(真 raw 造逐日证据索引纪元喂 v1 留档根 + dump + 行数校验,单元 A 只有 v1 臂,v2 与两臂比对在单元 B))
 - `bench_resulttable_sort.mts` — ResultTable 排序基准(vitest)
 - `bootstrap-rrsi.sh` — RRSI 引导脚本
+- `build_identity.py` — 建表产物字节一致性门(#2388,G-B;bytecheck.py 参数化版,两侧各建 v4 + v6 格式 3 合成表 25 个数据文件 sha256 对比;波 12 搬 scripts/bench/)
 - `caddy_template_diff.py` — Caddyfile 模板差异对账
 - `cdn_edge_share.py` — CDN 边缘证据分享
 - `check_harvest_member_networks_bytes.py` — 采集 member networks 字节数核查

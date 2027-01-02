@@ -8,11 +8,16 @@ docs/reports/2026-12-29-hash-retention-scale/design-hashret-delta-2027-01-02.md
 路上抛 `RetentionError`——没有清单可发布,静默返回条数会让调用方
 拿正数去发布空轮)。
 
-本票只做扫描核心(`Plan.scan`)与钩子过滤层(`Plan.filter`);守卫、
-`gone.bin`、基线判定在 S2b,接归档轮在 S3 / S5。本票合入后生产零行为
-变化(没人调用它)。
+S2b(票 #2358)补三件:基线判定(`Plan.open`,meta 里该源的清单序号
+目录打得开才给旧清单;N 打不开试 N−1)、两道守卫(`Plan.bind` 注入
+索引探针,第一次拉行时抽 256 条核指纹、核 `meta["stats_count"]` 对
+`.count`,任一不过打 ERROR 改空基线自愈)、消失键流式落盘
+(`gone.bin`,S3 回写用 `iter_gone` 读)。接归档轮在 S3 / S5;本票
+合入后生产零行为变化(没人调用它;直接 `__init__` 的构造面与 S2a
+逐字节同,守卫与 bind 纪律只对经 `open()` 建的 plan 生效)。
 
-依赖纪律:只依赖 `_list`、`_layout`、`_lmdb.heartbeat_stage`,**不
+依赖纪律:只依赖 `_list`、`_layout`、`_logodds.parse_ts`(叶子模块,
+`_layout` 同款)、`_lmdb.heartbeat_stage` / `_lmdb.count_path`,**不
 import `_store`**——S3 起 `_store` 要 import 本模块,反过来会成环
 (行校验 therefore 自带一份 `_hash_value`,共用 `ipdb._keys.recognize`,
 与 `_store._hash_value` 同 8 行;分组同款抄 `_store._Grouper` 的「连着
@@ -29,7 +34,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import random
 import shutil
+import struct
 from pathlib import Path
 from typing import Callable, Iterator
 
@@ -41,7 +48,13 @@ from ipdb._hashretention._layout import (
     RetentionError,
     canonical_json,
     hash_prefix,
+    index_base,
+    read_meta,
+    read_sources,
+    source_id_for,
+    ts_number,
 )
+from ipdb._logodds import parse_ts
 from ipdb._sources import _lmdb
 
 _log = logging.getLogger(__name__)
@@ -51,6 +64,23 @@ _log = logging.getLogger(__name__)
 HEARTBEAT_EVERY = 10_000
 
 BATCH_ROWS = _list.DEFAULT_BATCH          # 每 2000 组显式 commit 一次
+
+# 守卫抽样上限(#2358 任务书):清单 ≤ 256 条全查;再大就无种子随机抽
+# 256 条(random.Random().randbytes,3.9+)。256 条 × 2 次探针读是毫秒
+# 级,不构成每轮负担。
+GUARD_SAMPLE_N = 256
+
+# 指纹长度:清单值前 FP_BYTES 字节是 sha256(证据行)的前 FP_BYTES 字节
+# (#2358 任务书;S2a 打包同一口径)。
+FP_BYTES = 16
+
+# gone.bin 记录 = uint16 前缀长度 ‖ hash_prefix(17/21/33/65 字节)‖
+# uint32 prev_round_ts;大端,随 `_layout._STATS_STRUCT` 的盘上惯例。
+# prev_round_ts 写 0 = meta 里没有上一轮时间(纪元之前,S3 回写时当
+# 「从未列过」处理)。
+GONE_FILE = "gone.bin"
+_GONE_HEAD = struct.Struct(">H")
+_GONE_TS = struct.Struct(">I")
 
 
 def _hash_value(k) -> str | None:
@@ -121,8 +151,10 @@ class Plan:
     临时目录,发布(rename 成正式序号目录)由 S3 / S6 做,没发布的由
     `close()` 删掉。
 
-    基线判定(meta 里有序号、目录打得开才给 `old_list`)在 S2b;本票
-    `old_list` 给 None 就是空基线,给路径就是旧清单基线。"""
+    基线判定在 `Plan.open`(meta 里有序号、目录打得开才给 `old_list`);
+    直接 `__init__` 给 `old_list` 就是旧清单基线、给 `None` 就是空基线
+    (既有构造面,行为与 S2a 同)。经 `open()` 建的 plan 才带两道守卫与
+    bind 纪律(S3 的生产入口)。"""
 
     def __init__(self, root: Path, source: str, *, old_list: Path | None = None,
                  prev_round_ts: int | None = None,
@@ -146,6 +178,73 @@ class Plan:
         self._env = None                      # 新清单写环境(seal/close 后置 None)
         self._txn = None
         self._since_commit = 0
+        # S2b 守卫与消失键状态(直接 __init__ 的 plan 全空 → 行为与
+        # S2a 逐字节同;守卫只对经 open() 建的 plan 生效)。
+        self._managed = False                 # 经 Plan.open 建的 plan
+        self._meta: dict | None = None        # open 时留的 meta(守卫②用)
+        self._probes: tuple[Callable, Callable] | None = None  # bind 注入
+        self._sid: int | None = None          # bind 时算一次的源编号
+        self._gone_fh = None                  # gone.bin 追加写句柄
+
+    @classmethod
+    def open(cls, root: Path, source: str, *, meta: dict | None = None,
+             map_size: int = _list.LIST_MAP_SIZE) -> "Plan":
+        """S3 的轮入口用:meta 里该源记的清单序号 N、目录打得开 → 旧清单
+        基线;N 打不开试 N−1;都不行 → 空基线(#2358 任务书接口面)。
+        prev_round_ts = 上一轮 round_at 的秒数(消失键冻结用,rec 没有
+        就 None);顺手清掉本源上次被杀留下的临时目录。map_size 是测试
+        缝(同 `__init__`)。经这里建的 plan 才带两道守卫与 bind 纪律
+        (第一次拉行、基线是 list 时必须先 `bind`,否则抛
+        RetentionError)。"""
+        root = Path(root)
+        if meta is None:
+            meta = read_meta(root)
+        rec = meta.get("sources", {}).get(source)
+        rec = rec if isinstance(rec, dict) else {}
+        seq = rec.get("list")
+        old_list = None
+        if isinstance(seq, int) and not isinstance(seq, bool):
+            old_list = cls._probe_list(root, source, seq) \
+                or cls._probe_list(root, source, seq - 1)
+        ts = parse_ts(rec.get("round_at"))
+        prev_round_ts = ts_number(ts) if ts is not None else None
+        _list.clear_orphan_tmp(root, source)
+        plan = cls(root, source, old_list=old_list,
+                   prev_round_ts=prev_round_ts, map_size=map_size)
+        plan._managed = True
+        plan._meta = meta
+        return plan
+
+    @staticmethod
+    def _probe_list(root: Path, source: str, seq: int) -> Path | None:
+        """序号 seq 的清单目录打得开(只读环境能开、有首条可读)→ 路径,
+        否则 None(序号越界 / 目录缺 / 库坏)。读事务随手 abort,环境
+        是 `_list.open_list_read` 的共享句柄不关。"""
+        if seq < 1:
+            return None
+        d = _list.list_dir(root, source, seq)
+        try:
+            txn = _list.open_list_read(d).begin()
+            txn.cursor().first()
+            txn.abort()
+        except lmdb.Error:
+            return None
+        return d
+
+    def bind(self, *, read_stats: Callable[[bytes], bytes | None],
+             read_evidence: Callable[[bytes], bytes | None]) -> None:
+        """S3 在建好 `_Writer` 后调(#2358 任务书接口面):注入两道守卫
+        用的探针(轮内已有共享索引读环境,守卫不能自己开索引句柄);
+        源编号在这里算一次。sources 字典里没有该源时 `source_id_for`
+        会当场分配新号,与 `apply_round` 稍后同款再分配结果一致。"""
+        # 顺序纪律(评审件 PR #2390 P2-1):_sid 先算好写进,_probes
+        # 最后一行才写——sources 读坏 / 号段用尽在这里抛出时,plan 必须
+        # 仍处「未绑定」态(_probes is None),scan 的未绑定检查才接得
+        # 住;反过来写会把半绑定态漏进守卫的宽兜底,被吞成「改判空基
+        # 线」。
+        sid, _allocated = source_id_for(read_sources(self.root), self.source)
+        self._sid = sid
+        self._probes = (read_stats, read_evidence)
 
     # ── 扫描核心 ────────────────────────────────────────────────
 
@@ -157,7 +256,14 @@ class Plan:
         rows = 该组原始行 dict 列表(gone 时为空);digest = 32 字节摘要;
         value = 16 字节指纹 ‖ hash_prefix。pass / untouched 同时把
         (digest, value) 写进新清单;gone 不写。扫完把写环境 seal 好等
-        调用方发布。"""
+        调用方发布。经 `open()` 建的 plan、基线是 list 时,第一次拉行
+        先过两道守卫(没有 bind 过 → RetentionError,不许静默跳过
+        守卫)。"""
+        if self._managed and self.old_list is not None:
+            if self._probes is None:
+                raise RetentionError(
+                    f"hash-retention delta {self.source}: plan not bound")
+            self._run_guards()
         old = self._open_old()
         try:
             yield from self._merge(feed, old)
@@ -168,18 +274,22 @@ class Plan:
     def filter(self, feed: Callable[[], Iterator[dict]], *,
                stop_requested: Callable[[], bool]) -> Iterator[dict]:
         """钩子用(设计稿 §4.2 第 1 步):yield 放行行;untouched 不
-        yield;gone 交给 S2b 写 gone.bin(本票只计数)。每 10,000 组
+        yield;gone 流式追加写 `gone.bin`(S2b)。每 10,000 组
         `heartbeat_stage("plan", n)`(在 scan 里发);每组头
         stop_requested() 为真 → raise SystemExit(1)(与 apply_round
         主循环的安全点同一个异常,#2344 口径)。"""
         try:
-            for action, rows, _digest, _value in self.scan(feed):
+            for action, rows, _digest, value in self.scan(feed):
                 # 安全点在放行筛之前:untouched / gone 组也过(每组头)。
                 if stop_requested():
                     raise SystemExit(1)
+                if action == "gone":          # 消失键流式落盘(S2b;
+                    self._write_gone(value)   # 计数已在 scan 里加过)
+                    continue
                 if action != "pass":          # 只放 pass;untouched 不 yield
                     continue
                 yield from rows
+            self._close_gone_file()           # 正常扫完:落盘等 S3 回写读
         except BaseException:
             # 停止旗标 / 上游异常时主动收摊,不等 GC 触发生成器 close
             # (SystemExit 的回溯持着本帧,释放时机不确定;幂等)。
@@ -210,16 +320,23 @@ class Plan:
 
     def close(self) -> None:
         """关写环境;没发布的临时目录删掉(设计稿 §3.2:半截清单不是
-        任何版本的候选)。已发布的目录已被 rename 走,这里自然找不着。"""
-        if self._txn is not None:
-            self._txn.abort()
-            self._txn = None
-        if self._env is not None:
-            self._env.close()
-            self._env = None
-        if self.tmp_dir is not None:
-            shutil.rmtree(self.tmp_dir, ignore_errors=True)
-            self.tmp_dir = None
+        任何版本的候选)。已发布的目录已被 rename 走,这里自然找不着。
+
+        try/finally 纪律(评审件 PR #2390 P3-1):任何一步收尾抛出
+        (盘满时 gone.bin 的 close 抛 OSError),后面的 abort / 关写
+        环境 / 删目录也必须跑完,原始异常不被收尾异常顶替。"""
+        try:
+            self._close_gone_file()
+        finally:
+            if self._txn is not None:
+                self._txn.abort()
+                self._txn = None
+            if self._env is not None:
+                self._env.close()
+                self._env = None
+            if self.tmp_dir is not None:
+                shutil.rmtree(self.tmp_dir, ignore_errors=True)
+                self.tmp_dir = None
 
     # ── 归并与守卫 ──────────────────────────────────────────────
 
@@ -266,7 +383,7 @@ class Plan:
                     self._advance_old(old)
                 if old is None or not old[1][0] or old[1][1] > d:
                     action = "pass"           # 只在喂入(或旧清单耗尽)
-                elif value[:16] == old[1][2][:16]:
+                elif value[:FP_BYTES] == old[1][2][:FP_BYTES]:
                     action = "untouched"      # 未变:零索引 IO,清单照写
                 else:
                     action = "pass"           # 内容变了
@@ -305,6 +422,137 @@ class Plan:
                 _lmdb.heartbeat_stage("plan", n)
             self.passed += 1
             yield "pass", rows, d, value
+
+    # ── 基线守卫(S2b,#2358 任务书) ─────────────────────────────
+
+    def _run_guards(self) -> None:
+        """两道守卫(第一次拉行、基线是 list 才跑到这里):① 抽样核
+        「统计行在、证据指纹对」;② 核 meta["stats_count"] 对 .count。
+        任一不过各打一条 ERROR、基线改判空(本轮全量自愈;序号 N 留在
+        meta 给落位算 N+1)。① 挂了 ② 不必跑(索引对不上时 ② 的读数
+        没意义)。读坏 / 探针抛错都算守卫不过——守卫的本分就是疑罪从
+        无(宁少算:改全量慢一天,不错删)。"""
+        read_stats, read_evidence = self._probes
+        ok, why = self._guard_sample(read_stats, read_evidence)
+        if not ok:
+            self._guard_failed("sample", why)
+            return
+        ok, why = self._guard_count()
+        if not ok:
+            self._guard_failed("count", why)
+
+    def _guard_failed(self, name: str, why: str) -> None:
+        """守卫不过的统一出口:打一条 ERROR、基线改判空(两道守卫同款
+        日志格式,抽出来免双改;评审件 PR #2390 P3-5)。"""
+        _log.error("hash-retention delta %s: guard %s failed (%s); "
+                   "falling back to empty baseline", self.source, name, why)
+        self._fallback_to_empty()
+
+    def _fallback_to_empty(self) -> None:
+        self.baseline = "empty"
+        self.old_list = None
+
+    def _guard_sample(self, read_stats, read_evidence) -> tuple[bool, str]:
+        """守卫①:从旧清单抽 GUARD_SAMPLE_N 条(≤ 上限全查),逐条核
+        「清单值里的指纹 == 留档索引 sha256(证据行)的前 16 字节」。统计行缺 /
+        证据行缺 / 指纹对不上 / 探针或清单抛错 → (False, 原因)。"""
+        rng = random.Random()                 # 无种子:每轮抽样不同
+        try:
+            env = _list.open_list_read(self.old_list)
+            txn = env.begin()
+            try:
+                cur = txn.cursor()
+                n = txn.stat()["entries"]
+                entries: list[tuple[bytes, bytes]] = []
+                if n <= GUARD_SAMPLE_N:
+                    ok = cur.first()
+                    while ok:                 # 小清单全查
+                        entries.append((cur.key(), cur.value()))
+                        ok = cur.next()
+                else:
+                    for _ in range(GUARD_SAMPLE_N):
+                        if not cur.set_range(rng.randbytes(32)):
+                            cur.first()       # 随机键越过末尾 → 回到头
+                        entries.append((cur.key(), cur.value()))
+            finally:
+                txn.abort()
+            for _key, value in entries:
+                skey = value[FP_BYTES:] + self._sid.to_bytes(2, "big")
+                stats = read_stats(skey)
+                if stats is None:
+                    return False, f"stats row missing for {value[FP_BYTES:].hex()}"
+                ev = read_evidence(skey)
+                if ev is None:
+                    return False, f"evidence row missing for {value[FP_BYTES:].hex()}"
+                if hashlib.sha256(ev).digest()[:FP_BYTES] != value[:FP_BYTES]:
+                    return False, f"fingerprint mismatch for {value[FP_BYTES:].hex()}"
+            return True, ""
+        except Exception as exc:              # noqa: BLE001 — 守卫疑罪从无
+            return False, f"{type(exc).__name__}: {exc}"
+
+    def _guard_count(self) -> tuple[bool, str]:
+        """守卫②:meta 记的 stats_count == 索引旁证 .count 的整数
+        (#2358 任务书;索引被整体换过时对不上)。任一缺席 / 读不出 →
+        不过(旁证缺席是另一类故障,verify / 重建兑底,这里不猜)。"""
+        n_meta = (self._meta.get("stats_count")
+                  if isinstance(self._meta, dict) else None)
+        if not isinstance(n_meta, int) or isinstance(n_meta, bool):
+            return False, f"meta stats_count missing ({n_meta!r})"
+        try:
+            n_disk = int(_lmdb.count_path(index_base(self.root)).read_text())
+        except (OSError, ValueError) as exc:
+            return False, f".count unreadable: {exc}"
+        if n_meta != n_disk:
+            return False, f"meta stats_count={n_meta} .count={n_disk}"
+        return True, ""
+
+    # ── 消失键落盘(S2b) ─────────────────────────────────────
+
+    def _write_gone(self, value: bytes) -> None:
+        """消失键追加进 tmp_dir/gone.bin(#2358 任务书:前缀 + 上一轮
+        秒数,定长头变长体流式写、不占内存;S3 回写用 iter_gone 读)。
+        fell_back 的轮 _abort_list → close 删 tmp_dir,gone.bin 自然没有。"""
+        if self._gone_fh is None:
+            self._gone_fh = open(self.tmp_dir / GONE_FILE, "ab")
+        self._gone_fh.write(_GONE_HEAD.pack(len(value[FP_BYTES:]))
+                            + value[FP_BYTES:]
+                            + _GONE_TS.pack(self.prev_round_ts or 0))
+
+    def _close_gone_file(self) -> None:
+        # 先取走句柄再 close(评审件 PR #2390 P3-1):close 抛 OSError
+        # (盘满 flush)时句柄也已置 None,重入(幂等)安全。
+        fh, self._gone_fh = self._gone_fh, None
+        if fh is not None:
+            fh.close()
+
+    def iter_gone(self) -> Iterator[tuple[bytes, int]]:
+        """逐条读 gone.bin(S3 的消失键回写用,#2358 任务书):
+        (hash_prefix, prev_round_ts)。没有 gone.bin(空基线轮 /
+        fell_back 轮 / 没拉过 filter)→ 空序列;记录截断 →
+        RetentionError(半截记录说明盘上文件坏了,不猜)。"""
+        if self.tmp_dir is None:
+            return
+        p = self.tmp_dir / GONE_FILE
+        if not p.exists():
+            return
+        with open(p, "rb") as fh:
+            while True:
+                head = fh.read(_GONE_HEAD.size)
+                if not head:
+                    return
+                if len(head) < _GONE_HEAD.size:
+                    raise RetentionError(
+                        f"hash-retention delta {self.source}: {GONE_FILE} "
+                        "truncated at length prefix")
+                (n,) = _GONE_HEAD.unpack(head)
+                prefix = fh.read(n)
+                ts_buf = fh.read(_GONE_TS.size)
+                if len(prefix) < n or len(ts_buf) < _GONE_TS.size:
+                    raise RetentionError(
+                        f"hash-retention delta {self.source}: {GONE_FILE} "
+                        f"truncated record (prefix {len(prefix)}/{n})")
+                (ts,) = _GONE_TS.unpack(ts_buf)
+                yield prefix, ts
 
     # ── 旧清单只读游标 ──────────────────────────────────────────
 
