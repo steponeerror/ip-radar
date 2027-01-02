@@ -18,13 +18,26 @@ import hashlib
 import logging
 import os
 import random
+import shutil
+from datetime import datetime, timezone
 from pathlib import Path
 
 import lmdb
 import pytest
 
-from ipdb._hashretention import _delta, _list
-from ipdb._hashretention._layout import RetentionError, canonical_json, hash_prefix
+from ipdb._hashretention import _delta, _index, _list
+from ipdb._hashretention._layout import (
+    RetentionError,
+    canonical_json,
+    hash_key,
+    hash_prefix,
+    index_base,
+    read_meta,
+    read_sources,
+    write_meta,
+)
+from ipdb._hashretention._store import RetentionStore
+from ipdb._sources import _lmdb
 
 S = "s1"
 
@@ -425,3 +438,122 @@ def test_delta_stop_requested_cleans_up(tmp_path):
                          stop_requested=stop_after_first2)
     assert plan2.tmp_dir is None
     assert _no_tmp_left(tmp_path)
+
+
+# ── S2b(票 #2358):基线判定(Plan.open)+ 两道守卫(bind / 抽样 / 条数)──
+
+T_R1 = datetime(2026, 12, 11, 4, 10, 0, tzinfo=timezone.utc)
+T_R2 = datetime(2026, 12, 12, 4, 10, 0, tzinfo=timezone.utc)
+
+
+def _publish_list(root, feed):
+    """S2b 台面(任务书测试帮手):空基线 build_list → publish 成第 1 版
+    清单,meta 记 sources[S]["list"] = 1 与 stats_count = int(.count)
+    (生产由轮末落位写,S3;这里测试代劳)。"""
+    plan = _delta.Plan(root, S, map_size=TEST_MAP_SIZE)
+    plan.build_list(feed, stop_requested=lambda: False)
+    target = _list.list_dir(root, S, 1)
+    _list.publish(plan.tmp_dir, target)
+    plan.close()
+    meta = read_meta(root)
+    meta["sources"][S]["list"] = 1
+    meta["stats_count"] = int(_lmdb.count_path(index_base(root)).read_text())
+    write_meta(root, meta)
+
+
+def _probes(root):
+    """真索引读探针(生产 bind 的实参同款:读当前纪元的统计行与证据行,
+    自己不开写环境;用完关)。返回 (read_stats, read_evidence, env)。"""
+    base = index_base(root)
+    env, sdb, edb = _index.open_env_read(_lmdb.env_dir(base, _lmdb.read_ptr(base)))
+
+    def read_stats(skey: bytes):
+        with env.begin() as txn:
+            return txn.get(skey, db=sdb)
+
+    def read_evidence(skey: bytes):
+        with env.begin() as txn:
+            return txn.get(skey, db=edb)
+
+    return read_stats, read_evidence, env
+
+
+def _sid(root) -> int:
+    return read_sources(root)["ids"][S]
+
+
+def test_delta_guard_sample_detects_missing_stats_row(tmp_path, caplog):
+    """T-D5 守卫①:清单里的键在留档索引里少了统计行 → 打一条
+    "guard sample failed"、基线改判空(全放行、清单照产),不是硬失败;
+    ① 挂了 ② 不必跑(日志里没有 count failed)。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)          # 两轮:stats 行在、
+    store.apply_round(S, T_R2, rows, epoch=5)          # last_listed 推过一轮
+    _publish_list(root, lambda: iter(rows))
+
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    wenv, sdb, _edb = _index.open_env_write(epoch_dir, 64 * 1024 * 1024)
+    try:
+        with wenv.begin(write=True) as txn:
+            txn.delete(hash_key(_canon(2), _sid(root)), db=sdb)
+    finally:
+        wenv.close()
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"                     # 开轮时只看目录,看不出坏
+    r_stats, r_ev, penv = _probes(root)
+    plan.bind(read_stats=r_stats, read_evidence=r_ev)
+    try:
+        with caplog.at_level(logging.ERROR):
+            out = list(plan.filter(lambda: iter(rows),
+                                   stop_requested=lambda: False))
+    finally:
+        penv.close()
+    assert plan.baseline == "empty" and plan.old_list is None
+    assert plan.fell_back is False
+    assert [r["e"]["id"] for r in out] == [1, 2, 3]    # 全放行
+    assert plan.passed == 3 and plan.untouched == 0
+    assert "guard sample failed" in caplog.text
+    assert "guard count failed" not in caplog.text
+    plan.close()
+
+
+def test_delta_guard_count_detects_swapped_index(tmp_path, caplog):
+    """T-D6 守卫②:索引被整体换过(别的根的纪元目录 + .count 搬进来)
+    → 抽样守卫过(清单 3 个键的统计行都在、指纹都对)、条数守卫挂
+    (.count = 4 ≠ meta 记的 3)→ 基线改判空、日志含 "guard count failed"。
+    (设计稿原文「改 .count 一个字节」在现码不红:apply_round 入口
+    _reconcile_count_sidecar 会自愈;所以钉「索引被整体换过」。)"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    rows_b = rows + [_row(4)]                          # 多一个不在 A 清单里的键
+    other = tmp_path / "other"
+    RetentionStore(other).apply_round(S, T_R1, rows_b, epoch=5)
+    epoch_dir = _lmdb.env_dir(index_base(root), _lmdb.read_ptr(index_base(root)))
+    epoch_b = _lmdb.env_dir(index_base(other), _lmdb.read_ptr(index_base(other)))
+    for name in ("data.mdb", "lock.mdb"):
+        shutil.copyfile(epoch_b / name, epoch_dir / name)
+    shutil.copyfile(_lmdb.count_path(index_base(other)),
+                    _lmdb.count_path(index_base(root)))
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    r_stats, r_ev, penv = _probes(root)
+    plan.bind(read_stats=r_stats, read_evidence=r_ev)
+    try:
+        with caplog.at_level(logging.ERROR):
+            out = list(plan.filter(lambda: iter(rows),
+                                   stop_requested=lambda: False))
+    finally:
+        penv.close()
+    assert plan.baseline == "empty" and plan.old_list is None
+    assert [r["e"]["id"] for r in out] == [1, 2, 3]    # 全放行
+    assert "guard count failed" in caplog.text
+    assert "guard sample failed" not in caplog.text    # ① 同轮是过的
+    plan.close()
