@@ -2,17 +2,20 @@
 
 真源 = `scripts_manifest.py`,本页漂了以名册为准;名册与目录一致、索引不漂移由 `test_scripts_manifest.py` 守(#2125)。
 
-## 门:CI / 钩子 / 合并链的闸(21)
+## 门:CI / 钩子 / 合并链的闸(24)
 
 - `audit_same_start.py` — 同起点审计:docker job 断言镜像内存在,ops 运行时在用
+- `check_agentreadme.py` — 子包说明页覆盖门:backend/ipdb 子包 AGENTREADME.md 存在性与页内死链,只报告(#2385)
 - `check_changelog_structure.py` — CHANGELOG 结构门
 - `check_conflict_markers.py` — 冲突标记检查
 - `check_copy_sync.py` — 文案同步门:locale 与文档镜像逐条对账(名单在 `copy_sync_roster.json`)
 - `check_data_license.py` — 数据许可证声明门
+- `check_import_contract.py` — import 合同棘轮门:tests/scripts 对 22 个待搬模块私名 import 只减不增(#2385)
 - `check_lineno_refs.py` — 行号引用门:注释与文本里的 :行号 新键会红
 - `check_locale_keys.py` — locale 键完整性门
 - `check_patch_baseline.py` — 私有名 patch 基线门
 - `check_prepush.py` — pre-push 钩子闸:patch 基线 + CHANGELOG 结构
+- `check_size_report.py` — 大小报告门:超 1500 行文件与相对基线新增超 120 行函数,只报告(#2385)
 - `check_source_counts.py` — 源计数门:README/手册的源数字与现量对账
 - `check_stale_branches.py` — 过期分支检查(定时工作流)
 - `check_third_party_notices.py` — 第三方声明存在性门
@@ -26,7 +29,7 @@
 - `secret_scan.py` — 密钥扫描门(dist_gates)
 - `sync_github_about.py` — 合并后同步 GitHub About 档
 
-## 测试:pytest 收 64 个 .py,dist_gates 的 node --test 收 5 个 .mjs(69)
+## 测试:pytest 收 67 个 .py,dist_gates 的 node --test 收 5 个 .mjs(72)
 
 - `honeypot_share/test_otx_share.py` — otx_share 的测试
 - `honeypot_share/test_threatfox_share.py` — threatfox_share 的测试
@@ -45,15 +48,18 @@
 - `test_caddyfile_headers.py` — Caddyfile 头配置的测试
 - `test_caddyfile_template.py` — Caddyfile 模板与差异脚本的测试
 - `test_cdn_edge_share.py` — cdn_edge_share 的测试
+- `test_check_agentreadme.py` — 子包说明页覆盖门的测试
 - `test_check_changelog_structure.py` — CHANGELOG 结构门的测试
 - `test_check_conflict_markers.py` — 冲突标记门的测试
 - `test_check_copy_sync.py` — 文案同步门的测试
 - `test_check_data_license.py` — 数据许可证门的测试
 - `test_check_lane_fill.py` — check_lane_fill 的测试
+- `test_check_import_contract.py` — import 合同棘轮门的测试
 - `test_check_lineno_refs.py` — 行号引用门的测试
 - `test_check_locale_keys.py` — locale 键门的测试
 - `test_check_patch_baseline.py` — patch 基线门的测试
 - `test_check_prepush.py` — pre-push 钩子闸的测试
+- `test_check_size_report.py` — 大小报告门的测试
 - `test_copy_sync_roster.py` — 文案同步门名单数据文件(`copy_sync_roster.json`)的测试
 - `test_check_source_counts.py` — 源计数门的测试
 - `test_check_stale_branches.py` — 过期分支检查的测试
@@ -192,11 +198,12 @@
 - `streaming_rows_screenshot.py` — 流式行数截图
 - `tr_focus_evidence_843.py` — 表焦点取证(#843)
 
-## 基线数据(4)
+## 基线数据(5)
 
 - `baseline-linux.json` — Linux 基线数据
 - `changelog_pairing_baseline.json` — CHANGELOG 配对基线
 - `check_lineno_refs_baseline.json` — 行号引用门基线
+- `import_contract_baseline.json` — import 合同棘轮基线:22 模块 tests/scripts 私名 import 条数(#2385)
 - `patch_baseline.json` — 私有名 patch 基线数据
 
 ## 夹具与装机资产(16)
