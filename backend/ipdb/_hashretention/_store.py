@@ -38,6 +38,8 @@ import lmdb
 
 from ipdb import _keys
 from ipdb._hashretention._index import (
+    COMPACT_READ_FACTOR,
+    COMPACTION_FACTOR,
     LOCK_WAIT_S,
     compact,
     exclusive,
@@ -559,13 +561,6 @@ def _mark_dead_sentinel_if_unlocked(root, source: str, round_s: int) -> bool:
             "in_progress registration left as-is; it "
             "self-heals via its yield_until deadline", source)
         return False
-
-
-# #2347 自动压实双阈值(#2164 R1(c);design-2164 §16 要点 2「两阈值只
-# 一处定义」):比例半边(页数散)与读盘半边的系数。RetentionStore.__init__
-# 缺省与 __main__._compact_cli 的 dry-run 判定都引这里的同一份。
-COMPACTION_FACTOR = 1.5
-COMPACT_READ_FACTOR = 1.5
 
 
 class RetentionStore:

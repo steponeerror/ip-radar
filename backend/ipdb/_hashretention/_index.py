@@ -396,12 +396,23 @@ def _page_counts(env, stats_db, ev_db) -> tuple[int, int]:
     return env.info()["last_pgno"] + 1, used
 
 
-def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
+# #2347 自动压实双阈值(#2164 R1(c);design-2164 §16 要点 2「两阈值只
+# 一处定义」):比例半边(页数散)与读盘半边的系数。常量落在 _index
+# (两个判据函数旁边)——_store 已 import _index,反向会循环。
+# RetentionStore __init__ 缺省与 __main__._compact_cli 的 dry-run 判定都
+# 引这里的同一份;判据函数的缺省也引常量,不让裸调缺省和生产系数漂移
+# (review-2350-r2 P2-2)。
+COMPACTION_FACTOR = 1.5
+COMPACT_READ_FACTOR = 1.5
+
+
+def needs_compaction(env, stats_db, ev_db, *, factor: float = COMPACTION_FACTOR,
                      min_file_bytes: int = 64 * 1024 * 1024) -> bool:
     """文件的页数(last_pgno+1)超过在用页数(两表 branch+leaf+overflow)的
     factor 倍,且文件不小于 min_file_bytes(小时不折腾)。阈值经参数传,
     测试把 min_file_bytes 调小来触发(用例 18),不 monkeypatch。
-    #2347:页数统计抽 _page_counts,与新读盘判据共用。"""
+    #2347:页数统计抽 _page_counts,与新读盘判据共用;缺省引
+    COMPACTION_FACTOR(生产系数 1.5)。"""
     file_pages, used = _page_counts(env, stats_db, ev_db)
     if file_pages <= 0:
         return False
@@ -412,7 +423,7 @@ def needs_compaction(env, stats_db, ev_db, *, factor: float = 2.0,
 
 
 def read_bytes_over_factor(env, stats_db, ev_db, *, read_bytes: int,
-                           factor: float = 1.5) -> bool:
+                           factor: float = COMPACT_READ_FACTOR) -> bool:
     """自动压实双条件的读盘半边(#2347,#2164 R1(c);#2341 独立同结论):
     开轮登记后到提交后本进程累计读盘字节(read_bytes_probe 两次采样差;
     rows 是惰性迭代器,分桶段读键库与桶回读都落在窗口内;io_counters 是
