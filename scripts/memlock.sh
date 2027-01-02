@@ -45,7 +45,7 @@
 # 环境变量 MEMLOCK_FREE_FILE:--free-bytes 与盘门共用的注入读数文件(缺省不设,真读盘),只给测试用。
 # 盘门(#2040):包命令起跑之前查两次真实盘余量——进等锁模式、排队之前,和等到内存以后、setsid 之前。
 # 盘门不排队等:没有人会自动腾盘,等一小时再拒绝只是白占槽,所以非 WSL 立刻判;WSL 下 reg.exe 最多重试 3 次(review-2081 OCR-2:最坏约 47 秒)。
-# 退出码 = 被包命令的退出码;75 = 等锁/等准入超时;77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量;79 = 起跑前真实盘余量不够或读不到,不起跑(#2040)。
+# 退出码 = 被包命令的退出码;75 = 等锁/等准入超时(含准入互斥锁 30s 拿不到、meminfo 读不到的 fail-closed,review-2351 F1/F3);77 = 参数错;78 = 看门狗运行期杀掉被包命令(#1952);3 = --free-bytes 读不到真实盘余量;79 = 起跑前真实盘余量不够或读不到,不起跑(#2040)。
 # stdin / tty(review-1969 P2-5):被包命令以非交互后台起,stdin 恒被 bash 换成 /dev/null
 # (POSIX:无 job control 的异步命令;CI 实测管道输入进不去),要喂 stdin 的命令在自己那侧显式重定向;
 # 新会话没有控制终端,需要 /dev/tty 的程序(ssh 口令、pinentry)不可用。
@@ -123,7 +123,7 @@ case "$min_free_gb" in ''|*[!0-9]*) echo "memlock: --min-free-gb 的参数必须
 case "$reserve_gb" in ''|*[!0-9]*) echo "memlock: --reserve-gb 的参数必须是非负整数 GB: $reserve_gb" >&2; exit 77;; esac
 # 前导零防呆(review-2081 P2-3 / OCR-1):case 校验放行 010,$(( )) 会按八进制判成 8,绕过盘门;强制按十进制重读
 min_free_gb=$((10#$min_free_gb)); reserve_gb=$((10#$reserve_gb))
-# --slots 机器硬帽:非负整数,缺省 0 = 不设(r2;旧「--slots 0 伪装假超时」OCR-2351-1 在缺省不设的设计下不存在:0 不再进槽位循环)
+# --slots 机器硬帽:非负整数,缺省 0 = 不设(r2;r1 轮的 OCR-2351-1「--slots 0 伪装假超时」在缺省不设的设计下不存在:0 不再进槽位循环)
 case "$slots" in ''|*[!0-9]*) echo "memlock: --slots 的参数必须是非负整数槽数: $slots" >&2; exit 77;; esac
 # --min-avail 显式给值(含 0)= 绝对底线,整体替代百分比底线(r2 老任务书兼容);空 = 走 --floor-pct
 case "$min_avail" in '') ;; *[!0-9]*) echo "memlock: --min-avail 的参数必须是数字 MB: $min_avail" >&2; exit 77;; esac
@@ -144,22 +144,28 @@ total_mem_mb() { awk '/^MemTotal:/ {printf "%d", $2/1024}' "$meminfo_file"; }
 # ---- 实时预留准入(r2,2027-01-02 所有者两令,出处与理由在文件头)----
 proc_root=${MEMLOCK_PROC_ROOT:-/proc}
 
-floor_mb() { # 系统底线 MB:显式 --min-avail = 绝对底线;否则 floor_pct% × MemTotal(实时读,每次准入重算);读不到 MemTotal 按 0(底线消失,准入只看在跑预留——meminfo 读不出时 avail 也读不出,不会误放行)
+floor_mb() { # 系统底线 MB:显式 --min-avail = 绝对底线;否则 floor_pct% × MemTotal(实时读,每次准入重算);读不到 MemTotal → 退 1 不输出,调用方 fail-closed(review-2351 F3:老注释「meminfo 读不出时 avail 也读不出,不会误放行」不成立——MemTotal 与 MemAvailable 是 meminfo 里两行,读哪个文件互不绑定,得各自判)
   if [ -n "$min_avail" ]; then printf '%d' "$min_avail"; return 0; fi
   local t; t=$(total_mem_mb)
-  case "$t" in ''|*[!0-9]*) t=0;; esac
+  case "$t" in ''|*[!0-9]*) return 1;; esac
   printf '%d' $(( t * floor_pct / 100 ))
 }
 
 rss_group_mb() { # $1 = pgid → 该进程组所有进程 VmRSS 合计(MB,整数);一个进程都没配上 → 退 1(调用方按满额预留,保守)
-  local pgid="$1" p rest pgrp kb total_kb=0 found=0
+  # 全程 shell 内建 read,不逐进程 fork cat / awk(review-2351 F5:老写法每个数字目录一只 cat、每个配对进程一只 awk,
+  # 在跑 × 等待车道数相乘每 10 秒一轮上千 fork);读数口径不变:stat 取「最后一个 ) 」之后第 3 字段 = pgrp
+  # (comm 可含空格与括号),status 取 VmRSS: 的第 2 字段 kB
+  local pgid="$1" p rest kb total_kb=0 found=0 flds k v
   for p in "$proc_root"/*; do
     case "$p" in */[0-9]*) ;; *) continue;; esac
-    rest=$(cat -- "$p/stat" 2>/dev/null) || continue
-    rest=${rest##*) }   # 去掉「pid (comm) 」前缀(comm 可含空格与括号,取最后一个 ) 之后);剩 state ppid pgrp …(pgrp = 第 3 个字段,即 stat 原始第 5 字段)
-    pgrp=$(printf '%s\n' "$rest" | awk '{print $3}')
-    [ "$pgrp" = "$pgid" ] || continue
-    kb=$(awk '/^VmRSS:/ {printf "%d", $2}' "$p/status" 2>/dev/null)
+    IFS= read -r rest < "$p/stat" 2>/dev/null || continue
+    rest=${rest##*) }
+    read -ra flds <<< "$rest"
+    [ "${flds[2]:-}" = "$pgid" ] || continue
+    kb=""
+    while read -r k v _; do
+      if [ "$k" = "VmRSS:" ]; then kb=$v; break; fi
+    done < "$p/status" 2>/dev/null
     case "$kb" in ''|*[!0-9]*) continue;; esac
     found=1; total_kb=$((total_kb + kb))
   done
@@ -168,7 +174,7 @@ rss_group_mb() { # $1 = pgid → 该进程组所有进程 VmRSS 合计(MB,整数
 }
 
 running_reserve_mb() { # 其他车道在跑命令的预留合计:Σ max(0, peak_i − rss_i);旧格式状态文件(无 cmd_pid)或读不到 RSS 按满额 peak(保守),cmd_pid 已死不算
-  local total=0 f st peak pid rss mb owner
+  local total=0 f st peak pid rss mb owner gname cl
   for f in "$dir"/waiter.*; do
     [ -e "$f" ] || continue
     [ "${f##*/}" = "waiter.$$" ] && continue   # 自己不算
@@ -182,9 +188,19 @@ running_reserve_mb() { # 其他车道在跑命令的预留合计:Σ max(0, peak_
       owner=${f##*/waiter.}
       case "$owner" in ''|*[!0-9]*) continue;; esac
       kill -0 "$owner" 2>/dev/null || continue
+      # pid 回绕防呆(review-2351 F4):kill -0 只证明「这个号现在有主」,不证明主是当年的 memlock;
+      # cmdline 前 10 个参数里有以 memlock.sh 结尾的才认(--clean-orphans 同判法,review-1776 P2-5)
+      tr '\0' '\n' 2>/dev/null < "$proc_root/$owner/cmdline" | head -10 | grep -q 'memlock\.sh$' || continue
       total=$((total + peak)); continue
     fi
     kill -0 "$pid" 2>/dev/null || continue                          # cmd_pid 已死:忽略
+    # pid 回绕防呆(review-2351 F4):cmd_pid 这个号现在活着的新进程未必是当年那条命令(setsid 起的命令
+    # pgid = pid,回绕进程恰好自成进程组时会被误认)。argv0 与状态文件记录的命令首词对不上就不认
+    # (name = 起跑时的 "$1 ${2:-}",首词 = setsid 的 argv0,恒一致);cmdline 读不到(空)不算对不上,
+    # 照旧走 RSS 记账(保守)。残留风险:回绕进程恰好同名命令时仍会误认——要根除得在状态文件存整个 argv,不值。
+    gname=$(state_get "$f" name); gname=${gname%% *}
+    cl=$(tr '\0' '\n' 2>/dev/null < "$proc_root/$pid/cmdline" | head -1)
+    [ -n "$cl" ] && [ "$cl" != "$gname" ] && continue
     rss=$(rss_group_mb "$pid") || { total=$((total + peak)); continue; }   # 读不到 RSS:满额(保守)
     mb=$(( peak - rss )); [ "$mb" -lt 0 ] && mb=0
     total=$((total + mb))
@@ -272,7 +288,10 @@ state_get() { # $1=文件 $2=key → stdout:值(没有则空)
 # ---------- 子命令:--print-budget(只读,不碰锁;给测试与排障) ----------
 if [ "$print_budget" -eq 1 ]; then
   [ $# -eq 0 ] || { echo "memlock: --print-budget 不包命令" >&2; exit 77; }
-  f=$(floor_mb); a=$(avail_mb); y=$(running_reserve_mb)
+  f=$(floor_mb) || { echo "memlock: 读不到 meminfo(MemTotal),fail-closed(review-2351 F3)" >&2; exit 75; }
+  a=$(avail_mb)
+  [ -n "$a" ] || { echo "memlock: 读不到 meminfo(MemAvailable),fail-closed(review-2351 F3)" >&2; exit 75; }
+  y=$(running_reserve_mb)
   printf '底线 %dMB\n可用 %dMB\n在跑预留 %dMB\n本命令需 ≥ %dMB\n' "$f" "$a" "$y" "$(( f + peak_mb ))"
   exit 0
 fi
@@ -399,18 +418,35 @@ if [ "$slots" -ge 1 ]; then
   done
   log "$name: 拿到槽位($i/$slots)"
 fi
-# 2) 实时预留准入(r2):可用 − 在跑预留 ≥ 底线 + 本命令峰值才开跑;不够 log 一次算式,每 10 秒重算
-#    status 仍保持 waiting——acquired 语义 = 「命令真的在跑」;若先翻 acquired,同时起的多条车道
-#    会在准入里互相看见对方无 cmd_pid 的满额预留而集体挡死到超时(2027-01-02 test_default_no_slot_cap 红,实测判例)
+# 2) 实时预留准入(r2):可用 − 在跑预留 ≥ 底线 + 本命令峰值才开跑;不够 log 一次算式,每 10 秒重算。
+#    「读账 → 判定 → 翻 acquired」整段拿同一把 flock 互斥、判定过了当场在锁内翻 acquired,盘门挪到翻之后
+#    (review-2351 F1:老写法判完先过盘门再翻,判定到翻之间这条车道已占预算、账上却是 0,对别的车道不可见
+#    ——WSL 盘门最坏约 47 秒;且读账无互斥,同秒齐发的一批在同一轮询瞬间读到同一组数会各放一条,缺省
+#    --slots 0 后超放无上限)。acquired 语义 = 「预算已记到本车道头上」:别的车道从此按本车道满额 peak 记账
+#    (cmd_pid 还没写,走上面旧格式分支按文件名 pid 记满额——文件名 pid = 本 memlock 进程,活着),
+#    不会再回到判例②集体挡死:能翻 acquired 说明预算当时够本车道自己,后来者被它挡住是记账本来的意思。
+#    翻转仍保持就地 sed(2026-12-25 #2005:车道名不丢,--clean-orphans 清单看得到谁占着),ppid / start_ep /
+#    name / lane / peak_mb 都留着;盘门失败退 79 时 EXIT trap 删状态文件,不留假占位。
 admit_logged=0
 while :; do
+  exec {admit_fd}>"$dir/admit"   # 每轮重开(fd 不能在循环外开一次:等一轮关掉后下一轮 flock 会撞坏描述符)
+  if ! flock -w 30 "$admit_fd"; then
+    log "$name: 准入互斥锁(admit)30s 拿不到,fail-closed 退出 75(review-2351 F1:宁可不开跑,不可无锁记账)"
+    exit 75
+  fi
   a=$(avail_mb)
-  f=$(floor_mb)
+  if ! f=$(floor_mb); then
+    log "$name: 读不到 meminfo(MemTotal),fail-closed 退出 75(review-2351 F3)"; exit 75
+  fi
+  [ -n "$a" ] || { log "$name: 读不到 meminfo(MemAvailable),fail-closed 退出 75(review-2351 F3)"; exit 75; }
   y=$(running_reserve_mb)
   if [ $(( a - y )) -ge $(( f + peak_mb )) ]; then
     log "$name: 可用 ${a}MB − 在跑预留 ${y}MB ≥ 底线 ${f}MB + 峰值 ${peak_mb}MB,开跑(等了 $(( $(date +%s) - start ))s)"
+    sed -i 's/^status=.*/status=acquired/' "$state"   # 锁内当场翻(review-2351 F1);盘门失败时 EXIT trap 删它
+    exec {admit_fd}>&-
     break
   fi
+  exec {admit_fd}>&-
   if [ "$admit_logged" -eq 0 ]; then
     log "$name: 可用 ${a}MB − 在跑预留 ${y}MB = $(( a - y ))MB < 底线 ${f}MB + 本命令峰值 ${peak_mb}MB,等"
     admit_logged=1
@@ -418,10 +454,7 @@ while :; do
   if [ "$(date +%s)" -ge "$deadline" ]; then log "$name: 等准入超时(可用 ${a}MB,在跑预留 ${y}MB,底线 ${f}MB,峰值 ${peak_mb}MB,${wait_s}s),退出 75"; exit 75; fi
   sleep 10
 done
-disk_gate "拿到槽后" || exit $?  # 盘门第二次:等到内存以后、setsid 之前(#2040)
-# 状态就地翻转(准入过了才翻;review-1969 没改这里;2026-12-25 #2005:原先整份覆盖成一行 status=acquired,
-# 车道名跟着丢,--clean-orphans 清单就看不到谁占着槽),ppid / start_ep / name / lane / peak_mb 都留着
-sed -i 's/^status=.*/status=acquired/' "$state"
+disk_gate "拿到槽后" || exit $?  # 盘门第二次:等到内存以后、setsid 之前(#2040);已翻 acquired,失败退 79 时 EXIT trap 删状态文件不留假占位
 # setsid 起成独立进程组(#1952):pgid 只属于本条命令,看门狗 kill -- -pgid 碰不到别人的进程
 cmd_pid=""
 memlock_pid=$$

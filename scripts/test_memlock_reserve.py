@@ -50,6 +50,24 @@ def _fake_proc(tmp_path: Path, pid: int, pgrp: int, rss_kb: int, comm: str = "ba
     (d / "status").write_text(f"Name:\t{comm}\nVmRSS:\t{rss_kb} kB\n")
 
 
+def _fake_cmdline(tmp_path: Path, pid: int, *args: str) -> None:
+    # 活性锚的 cmdline 核对(review-2351 F4)读的是 MEMLOCK_PROC_ROOT 下的假进程树,这里造 cmdline
+    d = tmp_path / "proc" / str(pid)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "cmdline").write_bytes("\0".join(args).encode() + b"\0")
+
+
+def _fill_proc_tree(tmp_path: Path, n: int) -> None:
+    # 拉长 running_reserve_mb 扫描窗(给 ⑩):n 个 pgrp 永远配不上的幌子进程目录,让每条车道的
+    # 「读账」阶段拉到几百毫秒,互斥拆掉后后来者在先到者的读账窗内就能读到同一组数(变异红可复现)
+    root = tmp_path / "proc"
+    root.mkdir(parents=True, exist_ok=True)
+    for i in range(n):
+        d = root / str(700000 + i)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "stat").write_text(f"{700000 + i} (decoy{i}) S 1 {i} {i} 0 0 0 0\n")
+
+
 def _ghost_state(tmp_path: Path, pid: int, peak_mb: int, *, with_cmd_pid: bool = True) -> None:
     lock = tmp_path / "lock"
     lock.mkdir(parents=True, exist_ok=True)
@@ -111,7 +129,7 @@ def test_reserve_blocks_then_releases(tmp_path):
         p = _spawn(tmp_path, "b", "true", env, extra=("--peak-mb", "3000"))
         assert _wait_until(lambda: "在跑预留 2500MB" in _stderr(tmp_path, "b")), _stderr(tmp_path, "b")
         assert "等" in _stderr(tmp_path, "b")
-        assert "third" not in _marks(tmp_path)  # 没起跑
+        assert "b" not in _marks(tmp_path)  # 没起跑(变异一是等 40 秒超时才红;改成 "b" 后看到等日志立刻断言)
         _set_avail(tmp_path, AVAIL_OK_KB)       # 放宽可用 → 下一轮放行
         p.wait(timeout=40)
         assert p.returncode == 0, _stderr(tmp_path, "b")
@@ -136,10 +154,12 @@ def test_reserve_zero_when_rss_ge_peak(tmp_path):
 
 
 def test_old_format_state_reserves_full_peak(tmp_path):
-    # ④ 旧格式状态文件(无 cmd_pid)→ 按满额 peak 预留(锚 = 文件名里的 memlock 进程号,这里用真活 ghost 当文件名);
+    # ④ 旧格式状态文件(无 cmd_pid)→ 按满额 peak 预留(锚 = 文件名里的 memlock 进程号,这里用真活 ghost 当文件名,
+    # fake proc 树里给它一份以 memlock.sh 结尾的 cmdline——锚现在要过 cmdline 核对,review-2351 F4);
     # 7812 − 3000 = 4812 < 6125 → 等;放宽后放行。memlock 进程已死的 stale 孤儿不算(production dir 实测会积)
     alive = _alive_pid()
     try:
+        _fake_cmdline(tmp_path, alive.pid, "bash", "/home/x/.pi/agent/scripts/memlock.sh", "--watchdog", "off")
         _ghost_state(tmp_path, alive.pid, peak_mb=3000, with_cmd_pid=False)
         env = _env(tmp_path, avail_kb=8_000_000)
         p = _spawn(tmp_path, "d", "true", env)
@@ -147,6 +167,21 @@ def test_old_format_state_reserves_full_peak(tmp_path):
         _set_avail(tmp_path, AVAIL_OK_KB)
         p.wait(timeout=40)
         assert p.returncode == 0, _stderr(tmp_path, "d")
+    finally:
+        alive.kill(); alive.wait()
+
+
+def test_old_format_owner_cmdline_checked(tmp_path):
+    # ④c 旧格式锚加 cmdline 核对(review-2351 F4):文件名 pid 活着但 cmdline 里没有 memlock.sh
+    # (pid 回绕到别的进程)→ 不算,不按满额记假预留
+    alive = _alive_pid()
+    try:
+        _fake_cmdline(tmp_path, alive.pid, "vim", "notes.md")
+        _ghost_state(tmp_path, alive.pid, peak_mb=3000, with_cmd_pid=False)
+        p = _spawn(tmp_path, "d3", "true", _env(tmp_path))
+        p.wait(timeout=30)
+        assert p.returncode == 0, _stderr(tmp_path, "d3")
+        assert "在跑预留 0MB" in _stderr(tmp_path, "d3"), _stderr(tmp_path, "d3")
     finally:
         alive.kill(); alive.wait()
 
@@ -170,6 +205,82 @@ def test_dead_cmd_pid_ignored(tmp_path):
     p.wait(timeout=30)
     assert p.returncode == 0, _stderr(tmp_path, "e")
     assert "在跑预留 0MB" in _stderr(tmp_path, "e"), _stderr(tmp_path, "e")
+
+
+def test_cmd_pid_cmdline_checked(tmp_path):
+    # ⑤b cmd_pid 活性锚加 argv0 核对(review-2351 F4):cmd_pid 这个号活着但 argv0 对不上状态文件
+    # 记录的命令首词(pid 回绕到别家进程)→ 不算,不按 peak − 别家 RSS 记假预留
+    alive = _alive_pid()
+    try:
+        _fake_proc(tmp_path, alive.pid, alive.pid, rss_kb=512_000)
+        _fake_cmdline(tmp_path, alive.pid, "vim", "notes.md")   # ghost 记录的 name = "ghost cmd",首词 ghost
+        _ghost_state(tmp_path, alive.pid, peak_mb=3000)
+        p = _spawn(tmp_path, "e2", "true", _env(tmp_path))
+        p.wait(timeout=30)
+        assert p.returncode == 0, _stderr(tmp_path, "e2")
+        assert "在跑预留 0MB" in _stderr(tmp_path, "e2"), _stderr(tmp_path, "e2")
+    finally:
+        alive.kill(); alive.wait()
+
+
+def test_unreadable_memavailable_fails_closed(tmp_path):
+    # ⑪ meminfo 缺 MemAvailable 行 → fail-closed 退 75,不起跑(review-2351 F3:老写法空串按 0 算,
+    # --peak-mb 0 且底线为 0 时会静默放行)
+    env = _env(tmp_path)
+    (tmp_path / "meminfo").write_text("MemTotal:       16000000 kB\nSwapTotal:       0 kB\n")
+    r = subprocess.run(
+        ["bash", str(SCRIPT), "--peak-mb", "0", "--watchdog", "off", "--min-free-gb", "0",
+         "--wait", "5", "--", "true"],
+        env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 75, r.stderr
+    assert "读不到 meminfo" in r.stderr, r.stderr
+    assert _marks(tmp_path) == []
+
+
+def test_unreadable_memtotal_fails_closed(tmp_path):
+    # ⑪b meminfo 缺 MemTotal 行、底线走 --floor-pct → floor_mb 退 1 → fail-closed 退 75(review-2351 F3);
+    # --print-budget 同口径(退 75 + 同句报错),不再打「底线 0MB」假账
+    env = _env(tmp_path)
+    (tmp_path / "meminfo").write_text("MemAvailable:   12000000 kB\n")
+    r = subprocess.run(
+        ["bash", str(SCRIPT), "--watchdog", "off", "--min-free-gb", "0", "--wait", "5", "--", "true"],
+        env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 75, r.stderr
+    assert "读不到 meminfo" in r.stderr, r.stderr
+    assert _marks(tmp_path) == []
+    r = subprocess.run(
+        ["bash", str(SCRIPT), "--print-budget"], env=env, capture_output=True, text=True, timeout=30)
+    assert r.returncode == 75, r.stderr
+    assert "读不到 meminfo" in r.stderr, r.stderr
+    assert "底线" not in r.stdout
+
+
+def test_concurrent_admission_is_mutually_exclusive(tmp_path):
+    # ⑩ 同秒齐发的一批(review-2351 F1):「读账 → 判定 → 翻 acquired」在一把 flock 内互斥、判定过了当场翻。
+    # 预算恰好只够一条(7812 − 3000 = 4812 < 6125);互斥拆掉时三条在同一轮询瞬间读到同一组数
+    # (幌子进程树把读账窗拉到几百毫秒)各放一条 → 第一条命令(sleep 5)还在跑第二条就起跑 → 本用例红
+    _fill_proc_tree(tmp_path, 1500)
+    env = _env(tmp_path, avail_kb=5_500_000)   # 5371MB:一条都不够(需 6125),三条先都等
+    ps = [_spawn(tmp_path, tag, "sleep 5", env, extra=("--peak-mb", "3000", "--lane", tag))
+          for tag in ("c1", "c2", "c3")]
+    try:
+        time.sleep(2.0)                        # 让三条都进等准入循环
+        _set_avail(tmp_path, 8_000_000)        # 7812MB:预算恰好一条
+        assert _wait_until(lambda: len(_marks(tmp_path)) >= 1), (
+            "放宽后应有恰好一条车道起跑: " + "\n".join(_stderr(tmp_path, t) for t in ("c1", "c2", "c3")))
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 3.0:
+            assert len(_marks(tmp_path)) <= 1, (
+                f"第一条命令(sleep 5)还在跑,第二条车道不应起跑: {_marks(tmp_path)}")
+            time.sleep(0.1)
+        for i, p in enumerate(ps):
+            p.wait(timeout=70)
+            assert p.returncode == 0, _stderr(tmp_path, f"c{i + 1}")
+        assert sorted(_marks(tmp_path)) == ["c1", "c2", "c3"]
+    finally:
+        for p in ps:
+            if p.poll() is None:
+                p.kill(); p.wait()
 
 
 def test_floor_pct_override(tmp_path):
