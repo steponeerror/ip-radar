@@ -25,6 +25,10 @@
 - 伸包登记:越过包根 import 包成员模块、基线没有该条目 → 红;
   登记后绿;语句没了、登记行还在 → 绿 + 可删提示。
 - 第二节键缺失也退 2(与 counts 缺失同口径)。
+- 一审修复(review-2399-r1):22 模块本体的语句只计边不计生产语句(P1-1);
+  大文件挪成 <包>/__init__.py 后源按父目录归包、边不丢(P1-2);
+  L2 深相对伸包也查(P1-3);基线红时 --update-baseline 拒绝重生成、
+  --force 才洗(P2-3)。
 """
 import sys
 from pathlib import Path
@@ -53,7 +57,6 @@ def patched(tmp_path, monkeypatch):
     repo = make_repo(tmp_path)
     monkeypatch.setattr(cic, "REPO", repo)
     monkeypatch.setattr(cic, "BASELINE_PATH", repo / "scripts" / "import_contract_baseline.json")
-    monkeypatch.setattr(cic, "SLIM_MODULES", ["_demo"])  # --update-baseline 只登记本仓的模块
     return repo
 
 
@@ -62,10 +65,9 @@ def _write_baseline(repo: Path, tests: int, scripts: int) -> None:
 
     path = repo / "scripts" / "import_contract_baseline.json"
     path.write_text(json.dumps({
-        "modules": ["_demo"],
         "counts": {"_demo": {"tests": tests, "scripts": scripts}},
         "package_map": {"_demo": "_demo"},
-        "production": {"_demo": {"stmts": 0, "legacy": []}},
+        "production": {"_demo": {"stmts": 0}},
         "edges": {},
         "存量": {},
     }), encoding="utf-8")
@@ -124,6 +126,8 @@ def test_subpackage_deep_path_counted(tmp_path):
 
 
 def test_update_baseline_roundtrip(patched, capsys):
+    # 名单与映射从现有 JSON 读(P1-4):先落一份种子基线再重生成
+    _write_baseline(patched, tests=1, scripts=1)
     assert cic.main(["--update-baseline"]) == 0
     data = cic.load_baseline(cic.BASELINE_PATH)
     assert data["counts"]["_demo"] == {"tests": 1, "scripts": 1}
@@ -169,11 +173,11 @@ def make_repo2(tmp_path: Path) -> Path:
     return repo
 
 
-def _write_baseline2(repo: Path, *, stmts=None, edges=None, stock=None, production_legacy=None,
+def _write_baseline2(repo: Path, *, stmts=None, edges=None, stock=None,
                      package_map=None, drop=None) -> None:
     """写带第二节的基线。stmts = {模块: 条数};edges = {源: {目标: 条数}};
-    stock = {包: [登记行]};production_legacy = {模块: [登记行]};
-    package_map = 模块映射(缺省恒等);drop = 要去掉的顶节键(测退 2)。"""
+    stock = {包: [登记行]};package_map = 模块映射(缺省恒等);
+    drop = 要去掉的顶节键(测退 2)。"""
     import json
 
     path = repo / "scripts" / "import_contract_baseline.json"
@@ -181,14 +185,11 @@ def _write_baseline2(repo: Path, *, stmts=None, edges=None, stock=None, producti
         "_demo": {"tests": 1, "scripts": 1},   # t.py + s.py(与第一节测试同底)
         "_demo2": {"tests": 0, "scripts": 0},
     }
-    prod = {}
-    for m in SLIM2:
-        prod[m] = {
-            "stmts": (stmts or {}).get(m, 0),
-            "legacy": (production_legacy or {}).get(m, []),
-        }
+    prod_keys = sorted({(package_map or {m: m for m in SLIM2})[m] for m in SLIM2})
+    prod = {k: {"stmts": sum(v for m, v in (stmts or {}).items()
+                            if (package_map or {m: m for m in SLIM2})[m] == k)}
+            for k in prod_keys}  # production 按最终包名建桶(P1-4)
     data = {
-        "modules": SLIM2,
         "counts": counts,
         "package_map": package_map or {m: m for m in SLIM2},
         "production": prod,
@@ -205,17 +206,17 @@ def patched2(tmp_path, monkeypatch):
     repo = make_repo2(tmp_path)
     monkeypatch.setattr(cic, "REPO", repo)
     monkeypatch.setattr(cic, "BASELINE_PATH", repo / "scripts" / "import_contract_baseline.json")
-    monkeypatch.setattr(cic, "SLIM_MODULES", SLIM2)
     return repo
 
 
 def test_prod_over_baseline_red(patched2, capsys):
     """第二节生产语句棘轮:routers 直连超基线,退 1 点名模块。
-    q.py 与 _demo2.py 各一条直连,同落 _demo 桶 → 2 条。"""
+    生产语句只计 routers/q.py 一条(22 模块本体的 _demo2.py 只计边,P1-1)。
+    """
     _write_baseline2(patched2, stmts={"_demo": 0})
     assert cic.main([]) == 1
     out = capsys.readouterr().out
-    assert "红" in out and "_demo: 生产语句 2 条 > 基线 0 条" in out
+    assert "红" in out and "_demo: 生产语句 1 条 > 基线 0 条" in out
 
 
 def test_moved_member_still_counted(patched2, capsys):
@@ -242,12 +243,10 @@ def test_moved_member_still_counted(patched2, capsys):
 def test_no_double_count_same_pkg(patched2):
     """双计防线(波次实测②):from ipdb._demo import _demo2 一条语句同时
     命中 _demo(路径尾段)与 _demo2(裸名),两桶同属 _demo 包 → 只记一次。
-    基线 2 条(含 _demo2.py 自身一条)→ 绿;双计会 3 > 2 变红。"""
+    基线 2 条(含 _demo2.py 自身一条,现量 _demo2.py 只计边、生产只剩 q.py 一条)→ 绿。"""
     (patched2 / "backend" / "routers" / "q.py").write_text("from ipdb._demo import _demo2\n")
     _write_baseline2(patched2, stmts={"_demo": 2},
                      package_map={"_demo": "_demo", "_demo2": "_demo"},
-                     production_legacy={"_demo2": [{"target": "ipdb._demo._demo2",
-                                                    "file": "backend/routers/q.py"}]},
                      stock={"_pkg": [{"target": "ipdb._pkg._inner",
                                       "file": "backend/routers/p.py"}]})
     assert cic.main([]) == 0
@@ -312,7 +311,7 @@ def test_registered_reachin_green(patched2):
     assert cic.main([]) == 0
 
 
-def test_legacy_row_gone_green(patched2, capsys):
+def test_stock_row_gone_green(patched2, capsys):
     """登记行对应的语句没了:绿(不罚),但提示行可删。"""
     (patched2 / "backend" / "routers" / "p.py").unlink()
     row = {"target": "ipdb._pkg._inner", "file": "backend/routers/p.py"}
@@ -321,6 +320,46 @@ def test_legacy_row_gone_green(patched2, capsys):
     assert cic.main([]) == 0
     out = capsys.readouterr().out
     assert "红" not in out and "伸包旧账行可删: ipdb._pkg._inner <- backend/routers/p.py" in out
+
+
+def test_module_internal_stmt_not_production(patched2):
+    """P1-1(review-2399-r1,任务书 §2.1):22 模块本体的语句只计边、
+    不计生产语句——_demo2.py 里两条直连各记一条边,但不落 _demo 生产桶;
+    把 22 模块内部叶路径算进生产桶的变异会让 production["​_demo"] 变 3。"""
+    (patched2 / "backend" / "ipdb" / "_demo2.py").write_text(
+        "from ipdb._demo import X\nfrom ipdb._demo import Y\n")
+    scan = cic.scan_section2(patched2, SLIM2, {m: m for m in SLIM2})
+    assert scan["production"]["_demo"] == 1  # 只有 routers/q.py 一条
+    assert scan["edges"][("_demo2", "_demo")] == 2
+
+
+def test_init_py_edge_source_still_counted(patched2):
+    """P1-2(review-2399-r1):大文件挪成 <包>/__init__.py 后 stem 不再是
+    模块名,源按父目录归包,出边仍在——按文件名认源的变异会让这条边消失。"""
+    ipdb = patched2 / "backend" / "ipdb"
+    (ipdb / "_demo.py").unlink()
+    pkg = ipdb / "_demo"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("from ipdb._demo2 import X\n")
+    pmap = {"_demo": "_demo", "_demo2": "_demo2"}
+    scan = cic.scan_section2(patched2, SLIM2, pmap)
+    assert scan["edges"][("_demo", "_demo2")] == 1
+
+
+def test_l2_relative_reachin_red(patched2, capsys):
+    """P1-3(review-2399-r1):L2 深相对也查伸包——包内文件
+    from .._sources._inner import I 是跨包借用,基线没登记 → 红;
+    恢复 level >= 2 早退的变异会让这条变绿。"""
+    ipdb = patched2 / "backend" / "ipdb"
+    (ipdb / "_sources").mkdir()
+    (ipdb / "_sources" / "_inner.py").write_text("I = 1\n")
+    (ipdb / "_pkg" / "_deeper.py").write_text("from .._sources._inner import I\n")
+    _write_baseline2(patched2, stmts={"_demo": 2}, edges={"_demo2": {"_demo": 1}},
+                     stock={"_pkg": [{"target": "ipdb._pkg._inner",
+                                      "file": "backend/routers/p.py"}]})
+    assert cic.main([]) == 1
+    out = capsys.readouterr().out
+    assert "伸包未登记: ipdb._sources._inner <- backend/ipdb/_pkg/_deeper.py" in out
 
 
 def test_section2_baseline_missing_exit_2(patched):
@@ -344,4 +383,4 @@ def test_decrease_green_and_hint(patched2, capsys):
                                       "file": "backend/routers/p.py"}]})
     assert cic.main([]) == 0
     out = capsys.readouterr().out
-    assert "红" not in out and "_demo 生产语句可下调到 1" in out
+    assert "红" not in out and "_demo 生产语句可下调到 0" in out

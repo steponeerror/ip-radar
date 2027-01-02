@@ -21,8 +21,8 @@
 统计范围(scope,定义在基线 JSON 的 _meta.scopes):
 - tests  = backend/tests/**;
 - scripts = 仓根 scripts/** + backend/scripts/**。
-范围外的(backend/ipdb 内部互引、routers、main)不是本门对象——
-生产侧的合同是「组合根走公开名」,由评审纪律管(裁决 Q4)。
+生产侧(backend/ipdb 内部互引、routers、main)旧归评审纪律管(裁决 Q4),
+自第二节(#2388)起同归本门棘轮,旧说法作废。
 
 退出码:0 = 绿;1 = 某个已登记模块条数超基线;2 = 用法错/文件缺失/基线坏。
 自检:`--self-test` 在临时目录里造一个微型仓库全流程跑一遍。
@@ -31,15 +31,20 @@
 - 生产语句(§2.2):生产范围(backend/ipdb/** 含 22 个顶文件 + backend/*.py
   + backend/routers/**)里第一书口径的私名 import 语句,减去根绑定形态
   (from ipdb import _m / from backend.ipdb import _m,三待裁 ①);
-  按最终包映射(package_map,三待裁 ③)记进目标包桶,同一语句命中
-  同包多个成员名只记一次(防 from ipdb._strkeys import _strkeys_negidx
-  式双计,波次实测);旧名语句经映射落进目标包桶,搬家前后同一个桶。
+  22 模块本体的语句不算生产语句、只算边(任务书 §2.1 明令剔除,
+  review-2399-r1 P1-1);按最终包映射(package_map,三待裁 ③)记进
+  目标包桶,同一语句命中同包多个成员名只记一次(防
+  from ipdb._strkeys import _strkeys_negidx 式双计,波次实测);
+  旧名语句经映射落进目标包桶,搬家前后同一个桶。
 - 包间边(§2.3):语句源属于某包、目标解析后属于另一包,相对导入解析到底;
-  同包互引不算。
-- 伸包(§2.4):生产代码 import 某包的成员模块(跨过包根),只查 L0 绝对
-  与 L1 相对(L2+ 深相对是子包内部自己的事);存量三个子包
+  同包互引不算。源按文件认:文件名是 22 模块之一的按 package_map 归包;
+  大文件搬家后原样变 <包>/__init__.py(stem 不再是模块名),包内成员
+  一律按父目录归包(review-2399-r1 P1-2,判定见 _source_bucket)。
+- 伸包(§2.4):生产代码 import 某包的成员模块(跨过包根),相对导入
+  解析到底(L1、L2 及更深都查;review-2399-r1 P1-3:深度文件的
+  from .._otherpkg._m 是跨包,按 level 切会漏);存量三个子包
   (_eval / _hashretention / _sources,三待裁 ②)的旧账逐条登记进基线
-  「存量」节,未登记出现即红。
+  「存量」节(伸包登记的唯一落点,review-2399-r1 P2-4),未登记出现即红。
 """
 
 from __future__ import annotations
@@ -150,6 +155,21 @@ def load_baseline(path: Path) -> dict:
         print(f"基线格式不对:{path}(缺键: {', '.join(missing)};"
               f"第二节基线随 #2388 引入,重跑 --update-baseline 生成)", file=sys.stderr)
         raise SystemExit(2)
+    # package_map 值域校验(P2-1 / OCR-2399-1):键必须是 counts 键、
+    # production 桶名必须与 package_map 推导的最终包一致——错了 scan/compare
+    # 会裸 KeyError 退 1,与棘轮真红同码;退 2 带明白话
+    counts_keys = set(data["counts"])
+    stray = sorted(set(data["package_map"]) - counts_keys)
+    if stray:
+        print(f"基线 package_map 有 counts 里没有的键: {', '.join(stray)}"
+              f"(人工核过再改,重跑 --update-baseline 生成)", file=sys.stderr)
+        raise SystemExit(2)
+    buckets = {data["package_map"].get(m, m) for m in counts_keys}
+    if set(data["production"]) != buckets:
+        print(f"基线 production 桶名({', '.join(sorted(data['production']))})与 "
+              f"package_map 推导的最终包({', '.join(sorted(buckets))})不一致"
+              f"(production 按最终包名建桶;重跑 --update-baseline 生成)", file=sys.stderr)
+        raise SystemExit(2)
     return data
 
 
@@ -169,7 +189,7 @@ def compare(baseline: dict, counts: dict[str, dict[str, int]]) -> list[str]:
 
 
 def compare_section2(baseline: dict, scan: dict) -> list[str]:
-    """第二节红项(空 = 绿)。三个数全部只增不减:超基线才红;
+    """第二节红项(空 = 绿)。三个数全部只减不增:超基线才红;
     基线没有的边 / 未登记的伸包条目直接红(没有余地可言)。"""
     errors: list[str] = []
     base_prod = baseline["production"]
@@ -193,19 +213,20 @@ def compare_section2(baseline: dict, scan: dict) -> list[str]:
         elif now > base_n:
             errors.append(f"包间边 {src}→{dst}: {now} 条 > 基线 {base_n} 条(只减不增)")
     reach_pairs = {(t, f) for _, t, f in scan["reachins"]}
-    registered: set[tuple[str, str]] = set()
-    for rows in baseline.get("存量", {}).values():
-        for row in rows:
-            registered.add((row["target"], row["file"]))
-    for info in base_prod.values():
-        for row in info.get("legacy", []):
-            registered.add((row["target"], row["file"]))
+    registered = _registered_reachins(baseline)
     for target, file in sorted(reach_pairs - registered):
         errors.append(
             f"伸包未登记: {target} <- {file}"
             f"(伸包先经人裁登记进基线;不许拿 --update-baseline 洗红)"
         )
     return errors
+
+
+def _registered_reachins(baseline: dict) -> set[tuple[str, str]]:
+    """基线里已登记的伸包 (target, file) 集合。「存量」节是唯一登记处
+    (P2-4:production[*].legacy 第二登记处已删,compare 与 hints 共用)。"""
+    return {(row["target"], row["file"])
+            for rows in baseline.get("存量", {}).values() for row in rows}
 
 
 def hints_section2(baseline: dict, scan: dict) -> list[str]:
@@ -221,43 +242,33 @@ def hints_section2(baseline: dict, scan: dict) -> list[str]:
             if now < base_n:
                 hints.append(f"包间边 {src}→{dst} 可下调到 {now}")
     reach_pairs = {(t, f) for _, t, f in scan["reachins"]}
-    stale_rows = sorted({(row["target"], row["file"])
-                         for rows in baseline.get("存量", {}).values() for row in rows}
-                        | {(row["target"], row["file"])
-                           for info in baseline["production"].values()
-                           for row in info.get("legacy", [])})
-    for target, file in stale_rows:
-        if (target, file) not in reach_pairs:
-            hints.append(f"伸包旧账行可删: {target} <- {file}")
+    for target, file in sorted(_registered_reachins(baseline) - reach_pairs):
+        hints.append(f"伸包旧账行可删: {target} <- {file}")
     return hints
 
 
-def update_baseline(repo: Path, path: Path, modules: list[str], note: str) -> None:
+def update_baseline(repo: Path, path: Path, note: str, force: bool = False) -> None:
+    # 名单与映射一律从现有 JSON 读(P1-4:与检查路径同源，不许退回脚本内置名单;
+    # JSON 缺就退 2——首份基线由人备好 counts / package_map 再生成)
+    old = load_baseline(path)
+    modules = list(old["counts"])
+    package_map = dict(old["package_map"])
     counts = count_all(repo, modules)
-    # package_map(三待裁 ③):各波搬完只改 JSON——仓里已有就沿用,没有才落内置表;
-    # 重生成必须按 JSON 里的映射算全部键,不许退回脚本内置名单(波次实测)
-    package_map: dict[str, str] = dict(BUILTIN_PACKAGE_MAP)
-    if path.is_file():
-        try:
-            old = json.loads(path.read_text(encoding="utf-8"))
-            if isinstance(old.get("package_map"), dict) and old["package_map"]:
-                package_map = old["package_map"]
-        except json.JSONDecodeError:
-            pass
     scan = scan_section2(repo, modules, package_map)
-    production = {m: {"stmts": scan["production"][m], "legacy": []} for m in modules}
-    stock: dict[str, list[dict[str, str]]] = {pkg: [] for pkg in LEGACY_PACKAGES}
+    # P2-3:红着不许洗——先按现基线比对，有红项拒绝重生成；显式 --force 才放行
+    errors = compare(old, counts) + compare_section2(old, scan)
+    if errors and not force:
+        for e in errors:
+            print(f"红: {e}", file=sys.stderr)
+        print(f"当前门红({len(errors)} 处)，拒绝重生成基线(不许拿 --update-baseline 洗红);"
+              f"确要洗，加 --force 并在 --note 写明理由", file=sys.stderr)
+        raise SystemExit(2)
+    # production 按最终包名建桶(P1-4:按模块名建会留六个恒 0 旧名桶)
+    production = {pkg: {"stmts": n} for pkg, n in sorted(scan["production"].items())}
+    # 「存量」节是伸包登记的唯一落点(P2-4)
+    stock: dict[str, list[dict[str, str]]] = {}
     for pkg, target, file in scan["reachins"]:
-        row = {"target": target, "file": file}
-        if pkg in LEGACY_PACKAGES:
-            stock[pkg].append(row)
-            continue
-        member = target.rsplit(".", 1)[-1]
-        home = member if member in production else (pkg if pkg in production else None)
-        if home is None:
-            # 登记无处可放说明 package_map 没跟上实况,人工核过再写(不许静默丢行)
-            raise SystemExit(f"伸包登记无处可放:{pkg} {target} <- {file}(先补 package_map)")
-        production[home]["legacy"].append(row)
+        stock.setdefault(pkg, []).append({"target": target, "file": file})
     data = {
         "_meta": {
             "note": note,
@@ -277,32 +288,19 @@ def update_baseline(repo: Path, path: Path, modules: list[str], note: str) -> No
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
-SLIM_MODULES = [
-    "_declarations", "_segtable", "_registry", "_tasks", "_strkeys",
-    "_alerts", "_dns_obs", "_keytable", "_stix_model",
-    "_task_state", "_rebuild_child", "_rebuild_log", "_source_base",
-    "_source_categories", "_source_state", "_dns_resolve", "_dns_round",
-    "_stix_build", "_stix_export", "_strkeys_negidx", "_bloom", "_memberface",
-]
-
-# 存量子包(三待裁 ②):伸包旧账登记进基线「存量」节,不另开票。
-LEGACY_PACKAGES = ["_eval", "_hashretention", "_sources"]
-
-# 22 模块 → 最终目标包(三待裁 ③)。各波搬完只改基线 JSON 里的 package_map;
-# 这张内置表只在 JSON 还没有该键时落底。旧名桶按映射保留为 0。
-BUILTIN_PACKAGE_MAP = {
-    "_stix_build": "_stix_model", "_stix_export": "_stix_model",
-    "_stix_model": "_stix_model",
-    "_dns_round": "_dns_obs", "_dns_resolve": "_dns_obs", "_dns_obs": "_dns_obs",
-    "_strkeys_negidx": "_strkeys", "_strkeys": "_strkeys",
-    "_memberface": "_segtable", "_segtable": "_segtable",
-    "_alerts": "_alerts", "_keytable": "_keytable", "_tasks": "_tasks",
-    "_declarations": "_declarations", "_registry": "_registry",
-    "_task_state": "_task_state", "_source_base": "_source_base",
-    "_source_state": "_source_state", "_source_categories": "_source_categories",
-    "_bloom": "_bloom", "_rebuild_child": "_rebuild_child",
-    "_rebuild_log": "_rebuild_log",
-}
+def _source_bucket(path: Path, modules: list[str],
+                   package_map: dict[str, str]) -> str | None:
+    """语句源文件 → 所属最终包；不属 22 模块(含其包)返回 None。
+    P1-1 与 P1-2 共用这一段:源文件名是 22 模块之一的按 package_map 归包;
+    大文件搬家后原样变 <包>/__init__.py(stem 不再是模块名)，包内成员
+    (父目录名是 package_map 的一个值，即最终包名)一律按父目录归包，
+    否则搬家后包间边会整批消失(review-2399-r1 P1-2)。"""
+    if path.stem in modules:
+        return package_map.get(path.stem, path.stem)
+    parent = path.parent.name
+    if parent in package_map.values():
+        return parent
+    return None
 
 
 def _iter_production_files(repo: Path) -> list[Path]:
@@ -412,9 +410,10 @@ def _member_target(segs: list[str], ipdb_dir: Path) -> tuple[str, str] | None:
 def _reachin_hits(node: ast.stmt, path: Path, ipdb_dir: Path,
                   source_pkg: str | None) -> list[tuple[str, str]]:
     """伸包检测(§2.4):生产代码 import 某包的成员模块(跨过包根)。
-    只查 L0 绝对与 L1 相对(L2+ 深相对是子包内部自己的事,不进本门);
-    根绑定形态是合法入口(三待裁 ①)不查;包内互引(source_pkg 相同)不算。
-    返回 (包名, 成员完整目标) 列表。"""
+    相对导入解析到底——L1、L2 及更深都查(review-2399-r1 P1-3:深度文件的
+    from .._otherpkg._m 是跨包，按 level 切会漏，波次实测存量九行);
+    根绑定形态是合法入口(三待裁 ①)不查；包内互引(source_pkg 相同)不算。
+    返回 (包名， 成员完整目标) 列表。"""
     hits: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
     seg_forms: list[list[str]] = []  # 候选模块路径分段
@@ -424,8 +423,6 @@ def _reachin_hits(node: ast.stmt, path: Path, ipdb_dir: Path,
             if segs:
                 seg_forms.append(segs)
     elif isinstance(node, ast.ImportFrom):
-        if node.level >= 2:
-            return hits
         base = _resolve_base_segs(path, node, ipdb_dir)
         if base is None:
             return hits
@@ -454,7 +451,7 @@ def scan_section2(repo: Path, modules: list[str],
                   package_map: dict[str, str]) -> dict:
     """第二节的现数:生产语句按最终包映射记账(三待裁 ③),包间边按
     (源包, 目标包) 对计,伸包按 (包, 成员目标, 文件) 记。"""
-    production = {m: 0 for m in modules}
+    production = {pkg: 0 for pkg in sorted({package_map.get(m, m) for m in modules})}
     edges: dict[tuple[str, str], int] = {}
     reachins: set[tuple[str, str, str]] = set()
     ipdb_dir = repo / "backend" / "ipdb"
@@ -464,22 +461,25 @@ def scan_section2(repo: Path, modules: list[str],
         except ValueError:
             rel = None
         source_pkg = rel.parts[0] if rel is not None and len(rel.parts) >= 2 else None
+        src_bucket = _source_bucket(path, modules, package_map)
         rel_str = path.relative_to(repo).as_posix()
         for node in ast.walk(_parse(path)):
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
-            # 记账按最终包映射(三待裁 ③ + 波次实测):同一语句命中同包多个
-            # 成员名只记一次,防 from ipdb._strkeys import _strkeys_negidx
-            # 式双计;旧名语句经映射落进目标包桶,搬家前后同一个桶不漏计
-            for pkg in {package_map.get(m, m) for m in _production_hits(node, modules)}:
-                production[pkg] += 1
-            if path.stem in modules:
-                src_pkg = package_map.get(path.stem, path.stem)
+            if src_bucket is None:
+                # 生产语句按最终包映射记账(三待裁 ③ + 波次实测):同一语句命中
+                # 同包多个成员名只记一次，防 from ipdb._strkeys import
+                # _strkeys_negidx 式双计；旧名语句经映射落进目标包桶
+                for pkg in {package_map.get(m, m) for m in _production_hits(node, modules)}:
+                    production[pkg] += 1
+            else:
+                # 22 模块本体(搬家后含包内成员)的语句只计边、不计生产语句
+                # (P1-1，任务书 §2.1；源按父目录归包见 _source_bucket)
                 targets = {package_map.get(t, t)
                            for t in _slim_edge_targets(node, path, modules, ipdb_dir)}
                 for dst_pkg in targets:
-                    if dst_pkg != src_pkg:
-                        edges[(src_pkg, dst_pkg)] = edges.get((src_pkg, dst_pkg), 0) + 1
+                    if dst_pkg != src_bucket:
+                        edges[(src_bucket, dst_pkg)] = edges.get((src_bucket, dst_pkg), 0) + 1
             for pkg, target in _reachin_hits(node, path, ipdb_dir, source_pkg):
                 reachins.add((pkg, target, rel_str))
     return {"production": production, "edges": edges, "reachins": sorted(reachins)}
@@ -528,7 +528,14 @@ def self_test() -> int:
         check("over baseline red", len(errs) == 1 and "_demo: tests" in errs[0])
 
         out = repo / "scripts" / "import_contract_baseline.json"
-        update_baseline(repo, out, ["_demo"], "self-test")
+        # 名单与映射从现有 JSON 读(P1-4):先手写一份种子基线再重生成
+        out.write_text(json.dumps({
+            "counts": {"_demo": {"tests": 2, "scripts": 1}},
+            "package_map": {"_demo": "_demo"},
+            "production": {"_demo": {"stmts": 1}},
+            "edges": {}, "存量": {},
+        }, ensure_ascii=False), encoding="utf-8")
+        update_baseline(repo, out, "self-test")
         loaded = load_baseline(out)
         check("baseline roundtrip", loaded["counts"]["_demo"]["scripts"] == 1)
 
@@ -556,13 +563,13 @@ def self_test() -> int:
         check("section2 relative edge counted", scan["edges"].get(("_demo2", "_demo")) == 1)
         check("section2 reachin detected",
               ("_sources", "ipdb._sources._inner", "backend/routers/p.py") in set(scan["reachins"]))
-        empty = {"production": {m: {"stmts": 0, "legacy": []} for m in modules2},
+        empty = {"production": {m: {"stmts": 0} for m in modules2},
                  "edges": {}, "存量": {}}
         errs = compare_section2(empty, scan)
         check("section2 three red paths", len(errs) == 3
               and "生产语句" in errs[0] and "包间边" in errs[1] and "伸包未登记" in errs[2])
         registered = {
-            "production": {m: {"stmts": scan["production"][m], "legacy": []} for m in modules2},
+            "production": {m: {"stmts": scan["production"][m]} for m in modules2},
             "edges": {"_demo2": {"_demo": scan["edges"][("_demo2", "_demo")]}},
             "存量": {"_sources": [{"target": "ipdb._sources._inner",
                                   "file": "backend/routers/p.py"}]},
@@ -572,22 +579,53 @@ def self_test() -> int:
                                              "edges": {}, "reachins": []})
         check("section2 rows gone hint-only", gone == [])
         out2 = repo / "scripts" / "import_contract_baseline2.json"
-        update_baseline(repo, out2, modules2, "self-test §2")
+        # 现量先造红(routers/q.py 直连一条 > 种子 0)，红时拒绝重生成(P2-3)
+        out2.write_text(json.dumps({
+            "counts": count_all(repo, modules2),
+            "package_map": pmap,
+            "production": {m: {"stmts": 0} for m in modules2},
+            "edges": {}, "存量": {},
+        }, ensure_ascii=False), encoding="utf-8")
+        try:
+            update_baseline(repo, out2, "self-test §2")
+            check("red refuses update", False)
+        except SystemExit as e:
+            check("red refuses update exits 2", e.code == 2)
+        update_baseline(repo, out2, "self-test §2", force=True)
         loaded2 = load_baseline(out2)
         check("section2 baseline roundtrip",
               loaded2["production"]["_demo"]["stmts"] == 1
               and loaded2["edges"] == {"_demo2": {"_demo": 1}}
               and loaded2["存量"]["_sources"] == [{"target": "ipdb._sources._inner",
                                                   "file": "backend/routers/p.py"}])
+        # P1-2:大文件挪成 <包>/__init__.py,边按父目录归包仍在
+        d3 = repo / "backend" / "ipdb" / "_demo3"
+        d3.mkdir()
+        (d3 / "__init__.py").write_text("from ipdb._demo import X\n")
+        pmap3 = {**pmap, "_demo3": "_demo3"}
+        scan3 = scan_section2(repo, [*modules2, "_demo3"], pmap3)
+        check("P1-2 init edge by parent dir", scan3["edges"].get(("_demo3", "_demo")) == 1)
+        # P1-3:L2 深相对也查伸包(包内文件 from .._sources._inner import I)
+        (repo / "backend" / "ipdb" / "_pkg").mkdir()
+        (repo / "backend" / "ipdb" / "_pkg" / "_deeper.py").write_text(
+            "from .._sources._inner import I\n")
+        scan4 = scan_section2(repo, modules2, pmap)
+        check("P1-3 L2 reachin detected",
+              ("_sources", "ipdb._sources._inner", "backend/ipdb/_pkg/_deeper.py")
+              in set(scan4["reachins"]))
 
     print(f"self-test: {ok}/{total} ok")
     return 0 if ok == total else 1
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="import 合同棘轮(#2385):tests/scripts 私名 import 只减不增")
+    parser = argparse.ArgumentParser(
+        description="import 合同棘轮(#2385 tests/scripts 私名 import 只减不增;"
+                    "#2388 第二节:生产侧三数按包记账只减不增)")
     parser.add_argument("--update-baseline", action="store_true",
-                        help="按当前实况重写基线(人工操作,写明理由)")
+                        help="按当前实况重写基线(人工操作，写明理由;名单与映射从现有 JSON 读，当前红时拒绝)")
+    parser.add_argument("--force", action="store_true",
+                        help="--update-baseline 时:当前门红也强制重生成(洗红；默认拒绝)")
     parser.add_argument("--note", default="initial baseline #2385",
                         help="--update-baseline 时写进基线 _meta.note 的理由")
     parser.add_argument("--self-test", action="store_true", help="内置自检")
@@ -597,7 +635,7 @@ def main(argv: list[str]) -> int:
         return self_test()
 
     if args.update_baseline:
-        update_baseline(REPO, BASELINE_PATH, SLIM_MODULES, args.note)
+        update_baseline(REPO, BASELINE_PATH, args.note, force=args.force)
         print(f"基线已重写:{BASELINE_PATH}(note: {args.note})")
         return 0
 

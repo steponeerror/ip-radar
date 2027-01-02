@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "note": "基线含第二节(按包记账,#2388);生产语句/包间边/伸包登记只减不增",
+    "note": "review-2399-r1 一审修复重生成:P1-1 生产语句剔除 22 模块本体;P1-2 边源按父目录归包(含 __init__.py);P1-3 伸包 L2+ 也查;P1-4 删内置名单/映射、production 按最终包建桶、DNS 最终包 _dns(R2 裁 (b));--force 因 package_map 改名后旧边名红",
     "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红。第二节(#2388 按包记账):生产语句 / 包间边 / 伸包登记全部只减不增,根绑定不计生产语句(三待裁 ①),按 package_map 记账、同包互引不算(三待裁 ③)",
     "scopes": {
       "scripts": [
@@ -106,7 +106,7 @@
     "_declarations": {
       "_source_state": 1
     },
-    "_dns_obs": {
+    "_dns": {
       "_registry": 1,
       "_strkeys": 1
     },
@@ -154,9 +154,9 @@
     "_alerts": "_alerts",
     "_bloom": "_bloom",
     "_declarations": "_declarations",
-    "_dns_obs": "_dns_obs",
-    "_dns_resolve": "_dns_obs",
-    "_dns_round": "_dns_obs",
+    "_dns_obs": "_dns",
+    "_dns_resolve": "_dns",
+    "_dns_round": "_dns",
     "_keytable": "_keytable",
     "_memberface": "_segtable",
     "_rebuild_child": "_rebuild_child",
@@ -176,91 +176,51 @@
   },
   "production": {
     "_alerts": {
-      "legacy": [],
       "stmts": 0
     },
     "_bloom": {
-      "legacy": [],
-      "stmts": 1
-    },
-    "_declarations": {
-      "legacy": [],
-      "stmts": 1
-    },
-    "_dns_obs": {
-      "legacy": [],
-      "stmts": 1
-    },
-    "_dns_resolve": {
-      "legacy": [],
       "stmts": 0
     },
-    "_dns_round": {
-      "legacy": [],
+    "_declarations": {
+      "stmts": 1
+    },
+    "_dns": {
       "stmts": 0
     },
     "_keytable": {
-      "legacy": [],
-      "stmts": 0
-    },
-    "_memberface": {
-      "legacy": [],
       "stmts": 0
     },
     "_rebuild_child": {
-      "legacy": [],
-      "stmts": 2
+      "stmts": 0
     },
     "_rebuild_log": {
-      "legacy": [],
       "stmts": 0
     },
     "_registry": {
-      "legacy": [],
-      "stmts": 30
+      "stmts": 29
     },
     "_segtable": {
-      "legacy": [],
       "stmts": 0
     },
     "_source_base": {
-      "legacy": [],
       "stmts": 1
     },
     "_source_categories": {
-      "legacy": [],
       "stmts": 0
     },
     "_source_state": {
-      "legacy": [],
-      "stmts": 1
-    },
-    "_stix_build": {
-      "legacy": [],
-      "stmts": 0
-    },
-    "_stix_export": {
-      "legacy": [],
       "stmts": 0
     },
     "_stix_model": {
-      "legacy": [],
       "stmts": 5
     },
     "_strkeys": {
-      "legacy": [],
-      "stmts": 0
-    },
-    "_strkeys_negidx": {
-      "legacy": [],
       "stmts": 0
     },
     "_task_state": {
-      "legacy": [],
-      "stmts": 4
+      "stmts": 2
     },
     "_tasks": {
-      "legacy": [],
       "stmts": 0
     }
   },
@@ -292,6 +252,18 @@
     "_sources": [
       {
         "file": "backend/ipdb/_declarations.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/external_control.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources._base"
+      },
+      {
+        "file": "backend/ipdb/_eval/mutation_check.py",
         "target": "ipdb._sources._base"
       },
       {
@@ -348,6 +320,14 @@
       },
       {
         "file": "backend/ipdb/_disk_tier.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources._lmdb"
+      },
+      {
+        "file": "backend/ipdb/_eval/keyed_evidence.py",
         "target": "ipdb._sources._lmdb"
       },
       {
@@ -457,6 +437,18 @@
       {
         "file": "backend/ipdb/_eval/commands/exclusive.py",
         "target": "ipdb._sources.infra_services"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources.otx"
+      },
+      {
+        "file": "backend/ipdb/_eval/incident_replay.py",
+        "target": "ipdb._sources.reportedip"
+      },
+      {
+        "file": "backend/ipdb/_eval/key_verdict_worklist.py",
+        "target": "ipdb._sources.threatfox"
       }
     ]
   }
