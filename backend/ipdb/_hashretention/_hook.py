@@ -660,7 +660,8 @@ _seed_thread: threading.Thread | None = None
 def _seed_heartbeat_sink(msg: str, root: Path | str) -> None:
     """#2163:播种线程的 heartbeat_stage 日志出口——无出口时它整个是
     no-op(#1992 缺口:大源归档十几小时零日志零进度)。review-2168 P2-1:
-    只认本车道的心跳(archive / spill / sort-read 开头,#2195 原型 P1
+    只认本车道的心跳(archive / spill / sort-read / plan 开头;plan =
+    差量比对扫描,#2357),#2195 原型 P1
     把后两个加进放行名单——开关开时播种车道里第一遍整段不能零进度
     日志；P3 子进程车道的心跳另落一行 STAGE 到 stdout 喂父进程静默线,
     但放行名单仍只归本函数),别的车道(keys-spill / compact /
@@ -670,7 +671,7 @@ def _seed_heartbeat_sink(msg: str, root: Path | str) -> None:
     子进程车道(__main__._child_sink)包住本函数,心跳另落一行 STAGE 到
     stdout 喂父进程静默线(#2195 原型 P3 评审 R1-1);本函数自己只走
     stderr,日志面不变。"""
-    if not msg.startswith(("archive ", "spill ", "sort-read ")):
+    if not msg.startswith(("archive ", "spill ", "sort-read ", "plan ")):
         return
     try:
         rec = read_progress(Path(root))

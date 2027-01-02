@@ -13,13 +13,14 @@ design-hashret-delta-2027-01-02.md §3.1–§3.3;任务书 task-S1-list.md):
 全部 tmp_path,零网络;重命令过 memlock。
 """
 import hashlib
+import logging
 import os
 import random
 
 import pytest
 
 from ipdb._hashretention import _list
-from ipdb._hashretention._layout import hash_prefix
+from ipdb._hashretention._layout import canonical_json, hash_prefix
 
 S = "s1"
 
@@ -127,3 +128,108 @@ def test_prune_and_clear_orphan_tmp(tmp_path):
     assert alive.exists()                                # 活 pid 留
     assert not sibling.exists()                          # 同 pid 非 own 删
     assert not dead.exists()                             # 死 pid 删
+
+# ── S2a(票 #2357):`_delta.Plan` 归并器 ─────────────────────────────
+# 钉什么(任务书 task-S2a-merge.md;设计稿 §4.1/§4.2、§8.3 T-D1/D3/D7):
+# T-D1 空基线全放行且产清单;T-D3 指纹与 _store._decide 同字节串、只有
+# 内容变的组放行;T-D7 顺序守卫(摘要倒退 / 同摘要重复)全程放行、不产清单。
+
+from ipdb._hashretention import _delta
+
+
+def _canon(i: int) -> str:
+    return f"sha256:{hashlib.sha256(str(i).encode()).hexdigest()}"
+
+
+def _row(i: int, **ev_extra) -> dict:
+    e = {"src": "t", "id": i}
+    e.update(ev_extra)
+    return {"k": _canon(i), "e": e}
+
+
+def _digest(canon: str) -> bytes:
+    return hashlib.sha256(canon.encode()).digest()
+
+
+def _expect_fp(rows: list[dict]) -> bytes:
+    """与 `_store._decide` 同款字节串的指纹:组内按每行标准 JSON 排序,
+    整组的 canonical_json 再 sha256 截 16 字节。"""
+    ordered = sorted(rows, key=lambda r: canonical_json(r["e"]))
+    ev_bytes = canonical_json([r["e"] for r in ordered])
+    return hashlib.sha256(ev_bytes).digest()[:16]
+
+
+def _make_list(tmp_path, rows: list[dict], seq: int):
+    """空基线扫一遍并 publish 成第 seq 版清单,返回清单目录路径。"""
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    list(plan.scan(lambda: iter(rows)))
+    target = _list.list_dir(tmp_path, S, seq)
+    _list.publish(plan.tmp_dir, target)
+    plan.close()
+    return target
+
+
+def _list_value(path, canon: str) -> bytes:
+    renv = _list.open_list_read(path)
+    with renv.begin() as txn:
+        return txn.get(_digest(canon))
+
+
+def _no_tmp_left(tmp_path) -> bool:
+    return not any(".tmp." in p.name for p in (tmp_path / "lists").iterdir())
+
+
+def test_delta_empty_baseline_writes_list(tmp_path):
+    rows = [_row(1), _row(2), _row(3)]
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "empty"
+    actions = list(plan.scan(lambda: iter(rows)))
+    assert [a for a, _, _, _ in actions] == ["pass", "pass", "pass"]
+    assert (plan.untouched, plan.gone, plan.fell_back) == (0, 0, False)
+    assert plan.passed == 3
+    assert plan.tmp_dir is not None                     # 清单产在临时目录
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        for r in rows:                                  # 值 = 指纹 ‖ hash_prefix
+            assert txn.get(_digest(r["k"])) == _expect_fp([r]) + hash_prefix(r["k"])
+    plan.close()
+    assert _no_tmp_left(tmp_path)                       # close 清掉未发布目录
+
+
+def test_delta_changed_evidence_passes_one_group(tmp_path):
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    old_v3 = _list_value(target, _canon(3))
+    rows = [_row(1), _row(2), _row(3, extra="changed")]   # 只改键 3 的证据
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    actions = list(plan.scan(lambda: iter(rows)))
+    kinds = [a for a, _, _, _ in actions]
+    assert kinds.count("pass") == 1 and kinds.count("untouched") == 2
+    assert (plan.untouched, plan.gone, plan.fell_back) == (2, 0, False)
+    assert plan.passed == 1
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        v3 = txn.get(_digest(_canon(3)))
+        assert v3[:16] == _expect_fp([rows[2]])         # == _decide 同款字节串指纹
+        assert v3[:16] != old_v3[:16]                   # 变了
+        assert v3[16:] == hash_prefix(_canon(3))
+        assert txn.get(_digest(_canon(1))) == _list_value(target, _canon(1))
+    plan.close()
+
+
+@pytest.mark.parametrize("mode", ["reverse", "duplicate"])
+def test_delta_feed_out_of_order_falls_back(tmp_path, caplog, mode):
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(3), _row(2), _row(1)] if mode == "reverse" \
+        else [_row(1), _row(2), _row(1)]                # 倒退 / 摘要重复两发
+        # (相邻重复的键会被 _GroupFeed 合并成一组、不算乱序;重复要
+        # 隔着别的键才会在守卫处露出 d == prev_d。)
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR):
+        actions = list(plan.scan(lambda: iter(rows)))
+    assert plan.fell_back is True
+    assert plan.passed == 3                             # 全部组都放行(计数清零后)
+    assert plan.untouched == 0 and plan.gone == 0
+    assert [a for a, _, _, _ in actions[-3:]] == ["pass", "pass", "pass"]
+    assert plan.tmp_dir is None and _no_tmp_left(tmp_path)   # 半截临时目录已删
+    assert "feed order violated" in caplog.text
