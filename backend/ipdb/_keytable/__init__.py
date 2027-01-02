@@ -133,7 +133,7 @@ def ensure_sidecars(sources: list[KeySource],
     """每个键库取现役纪元边车(load 非 None 复用,None 就 build);边车
     目录经 ``_strkeys_negidx.DIR_VAR`` 指过去。第三返回值 = 各源边车耗时
     之和(meta 的 ``sidecar_seconds``)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     sidecar_dir = Path(sidecar_dir)
     sidecar_dir.mkdir(parents=True, exist_ok=True)
@@ -173,7 +173,7 @@ def _negidx_header_len() -> int:
     """键库边车头长(#2284 起为 40 字节 ``<qqqqq``)= 锚 + (scanned, n,
     entries),常量 _strkeys_negidx._HEADER_LEN2;#2284 合入前回落
     _HEADER_LEN(16,与键表其余部分同兑现顺序无关)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     return getattr(_strkeys_negidx, "_HEADER_LEN2",
                    _strkeys_negidx._HEADER_LEN)
 
@@ -187,7 +187,7 @@ def _probe_zero_sidecar(base: Path, epoch: int, side: Path) -> None:
     静默建出缺源表、needs_rebuild False。删前先弹 load 缓存
     (OCR-2280-r3-1):不弹的话同进程下一轮 load() 命中缓存、复用
     分支 stat 已删边车报 FileNotFoundError,而不是把本拒绝重报。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     try:
         env = _lmdb.open_env_read(_lmdb.env_dir(base, epoch))
@@ -210,7 +210,7 @@ def _ensure_sidecars_locked(sources: list[KeySource],
                            sidecar_dir: Path) -> tuple[list[Path],
                                                        list[int], float]:
     """ensure_sidecars 的实体(DIR_VAR 已由调用方设好;还原在外层)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     paths: list[Path] = []
     epochs: list[int] = []

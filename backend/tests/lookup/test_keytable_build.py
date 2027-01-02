@@ -171,7 +171,7 @@ def test_build_rejects_unreadable_key_store(tmp_path):
     否则下一轮 load() 复用分支绕过探针,BUILD OK n=0 且
     needs_rebuild False);每轮清 _strkeys_negidx._CACHE(同独立子
     进程的 fresh 口径)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     data = tmp_path / "data"
     root = tmp_path / "root"
     (data / "alpha.strkeys.lmdb.ptr").write_text("1")
@@ -347,7 +347,7 @@ def test_build_table_wires_sidecar_header_lens(tmp_path, monkeypatch):
     """build_table 把键库边车头长(_negidx_header_len,#2284 起 =
     _HEADER_LEN2 = 40)与留档边车头长 16 传进 merge_sidecars;漏传时
     40 字节头的头字段会被当 3 条摘要(n_by_source 变 8)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     data = tmp_path / "data"
     root = tmp_path / "root"
     (data / "alpha.strkeys.lmdb.ptr").write_text("1")
@@ -382,7 +382,7 @@ def test_negidx_header_len_follows_len2(tmp_path):
     """键库边车头长取 _strkeys_negidx._HEADER_LEN2(review-2284-r1:
     40 字节头常量,#2284 合入前回落 _HEADER_LEN):_sidecar_n 读出的 n
     与头里的 n 字段(即 #2284 load() 将暴露的条数)一致。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     p = tmp_path / "s.u64"
     p.write_bytes(struct.pack("<qqqqq", 1, 100, 7, 5, 9)
                   + b"".join(struct.pack("<Q", d)
@@ -408,7 +408,7 @@ def test_probe_rejection_pops_sidecar_cache(tmp_path):
     FileNotFoundError,而不是把「键库有货」的 RuntimeError 重报出来
     (仍拒绝,不算静默坏表,但错误面变了)。"""
     import lmdb as _lmdb_mod
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     data = tmp_path / "data"
     root = tmp_path / "root"
     (data / "alpha.strkeys.lmdb.ptr").write_text("1")

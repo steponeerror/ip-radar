@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "note": "initial baseline #2385",
+    "note": "#2388 波 5:_strkeys 桶 +5/+3 为 from ipdb._strkeys import _strkeys_negidx 双计(OCR-2391-3),调用方改路径所致,非新增耦合;门第二节修双计后只会往下掉",
     "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红",
     "scopes": {
       "scripts": [
@@ -86,8 +86,8 @@
       "tests": 13
     },
     "_strkeys": {
-      "scripts": 17,
-      "tests": 78
+      "scripts": 20,
+      "tests": 83
     },
     "_strkeys_negidx": {
       "scripts": 3,

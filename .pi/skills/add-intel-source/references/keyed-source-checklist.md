@@ -16,7 +16,7 @@
   哪个归一函数)、丢弃(写理由)。同一行只走一路;一行同时产 URL 和域名的(urlhaus
   那种)在表里写明。
 - [ ] 估域名 / URL / 文件哈希各多少行;超过百万行在 Phase 1 输出里点名——收集证据索引时
-  全部行先放在内存里(`backend/ipdb/_strkeys.py` 的 `stage_keys`)。
+  全部行先放在内存里(`backend/ipdb/_strkeys/__init__.py` 的 `stage_keys`)。
 - [ ] 写明这个源有没有 IP 行。没有的,提前告诉所有者:接入关今天评不了,PR 里写明并请
   所有者裁;地理类源两关书面免(`doc/SOURCE-ADMISSION.md` §1.9)。
 - [ ] 带密钥的源照普通源做:自己的环境变量 + 进 `backend/ipdb/_tokens.py` 的 `MANAGED`。

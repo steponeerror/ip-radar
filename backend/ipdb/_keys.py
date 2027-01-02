@@ -199,7 +199,7 @@ def recognize(raw: str) -> Optional[Key]:
     规则改动闸(2026-12-29 #2195 裁决第 9 条):改本函数的判定顺序,
     或 normalize_domain / normalize_url / normalize_hash 的收与不收、
     或规范键写法,都会改变「哪些串进哪个键库、键长什么样」——存量键库
-    是按旧规则写的,内容会和规则对不上。所以必须同时升 _strkeys.py 的
+    是按旧规则写的,内容会和规则对不上。所以必须同时升 _strkeys/__init__.py 的
     KEYS_FORMAT_REV 让证据索引重建(下次启动时 keys_rebuild_reason 判
     stale_rev,排后台重建),并更新 test_keys.py 里
     test_recognize_rules_fingerprint_paired_with_format_rev 的两个常量

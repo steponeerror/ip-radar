@@ -8,7 +8,8 @@ import time
 import lmdb
 import pytest
 
-from ipdb import _strkeys, _strkeys_negidx
+from ipdb import _strkeys
+from ipdb._strkeys import _strkeys_negidx
 
 # 三个域名键(一个两行)+ 200 个不存在的键候选种子源
 _KEYS = ["dup.example", "third.example", "ünïcode.example"]
@@ -206,7 +207,7 @@ def test_build_write_failure_keeps_old_sidecar(store, monkeypatch):
 
 def test_build_empty_scan_with_nonempty_store_raises(store, monkeypatch):
     """iter_canonical_keys 静默 yield 空(#2280 同病)而键库有条目
-    → build 拒建(同 #2279/_keytable.py 口径),不落空边车。"""
+    → build 拒建(同 #2279/_keytable/__init__.py 口径),不落空边车。"""
     monkeypatch.setattr(_strkeys, "iter_canonical_keys", lambda base: iter(()))
     with pytest.raises(RuntimeError, match="got 0 keys"):
         _strkeys_negidx.build(store)
@@ -231,7 +232,7 @@ def test_load_rejects_empty_sidecar_when_store_nonempty(store,
     _strkeys_negidx._CACHE.clear()
     _strkeys_negidx._WARNED.clear()
     with caplog.at_level(logging.WARNING,
-                         logger="ipdb._strkeys_negidx"):
+                         logger="ipdb._strkeys._strkeys_negidx"):
         assert _strkeys_negidx.load(store) is None
         assert _strkeys_negidx.contains(store, "dup.example") is None
         assert any("empty sidecar" in r.message for r in caplog.records)
@@ -263,7 +264,7 @@ def test_load_rejects_legacy_header_with_digests(store, monkeypatch, caplog):
     _strkeys_negidx._CACHE.clear()
     _strkeys_negidx._WARNED.clear()
     with caplog.at_level(logging.WARNING,
-                         logger="ipdb._strkeys_negidx"):
+                         logger="ipdb._strkeys._strkeys_negidx"):
         assert _strkeys_negidx.load(store) is None
         assert _strkeys_negidx.contains(store, "dup.example") is None
         assert sum("rebuild needed" in r.message
@@ -303,7 +304,7 @@ def test_load_rejects_short_header_without_struct_error(store, monkeypatch,
     _strkeys_negidx._CACHE.clear()
     _strkeys_negidx._WARNED.clear()
     with caplog.at_level(logging.WARNING,
-                         logger="ipdb._strkeys_negidx"):
+                         logger="ipdb._strkeys._strkeys_negidx"):
         assert _strkeys_negidx.load(store) is None
         assert any("short header" in r.message for r in caplog.records)
 
@@ -324,7 +325,7 @@ def test_load_rejects_old_header_sidecar_with_warning(store, monkeypatch,
     _strkeys_negidx._CACHE.clear()
     _strkeys_negidx._WARNED.clear()
     with caplog.at_level(logging.WARNING,
-                         logger="ipdb._strkeys_negidx"):
+                         logger="ipdb._strkeys._strkeys_negidx"):
         assert _strkeys_negidx.load(store) is None
         assert any("provenance" in r.message for r in caplog.records)
 
@@ -365,7 +366,7 @@ def test_bad_sidecar_rejected_and_deleted_every_round(store, monkeypatch,
     _strkeys_negidx._CACHE.clear()
     _strkeys_negidx._WARNED.clear()
     with caplog.at_level(logging.WARNING,
-                         logger="ipdb._strkeys_negidx"):
+                         logger="ipdb._strkeys._strkeys_negidx"):
         for i in range(3):
             assert _strkeys_negidx.load(store) is None
             assert _strkeys_negidx.contains(store, "dup.example") is None

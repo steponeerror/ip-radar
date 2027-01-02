@@ -1,4 +1,17 @@
-"""每源非 IP 键小 LMDB(伞票 #678 切法一,B2,工单 #981)。
+"""证据索引(标准键库)包 —— 原 ipdb/_strkeys.py 整体搬入(#2388 波5)。
+
+职责:每源一个小库的串行键库格式与读写层,`KEYS_FORMAT_REV` 的家。
+入口:组合根(生产代码)只用 `__all__` 里的名字;tests 与 scripts 照旧
+直连;CLI 走 `python -m ipdb._strkeys`(经 `__main__.py` 壳)。负索引边车
+细节归卫星 `_strkeys_negidx`(包外 `from ipdb._strkeys import
+_strkeys_negidx`);反查 `read_keys_rev` 在本模块,纪元指针存取归顶层
+`_revindex` 模块。
+改前先读:docs 仓 design-revised.md §2.1、`backend/tests/core/test_strkeys.py`。
+不要放:键表查询编排(归 `_keytable`)、LMDB 通用环境(归 `_sources/_lmdb`)。
+
+--- 以下为原模块 docstring ---
+
+每源非 IP 键小 LMDB(伞票 #678 切法一,B2,工单 #981)。
 
 三个威胁源(threatfox / urlhaus / tweetfeed)现在把域名 / URL / 哈希行
 直接丢掉;本模块搭「每个源多一个小库存这些行的证据」的存储、重建接线
@@ -47,8 +60,8 @@ from typing import NamedTuple
 import lmdb
 import orjson
 
-from . import _psl, _revindex
-from ._sources import _lmdb
+from .. import _psl, _revindex
+from .._sources import _lmdb
 
 logger = logging.getLogger(__name__)
 
@@ -1650,7 +1663,7 @@ def iter_rows(base: Path):
 # 查询侧 env 强引用表(#981 修批 P2-2):_lmdb.open_env_read 的进程内复用
 # 表是弱值表(_OPEN_ENVS),没人持强引用时 env 随时被回收关闭,下一次同
 # 路径重开会撞 py-lmdb「already open in this process」的注册表竞态
-# (tests/source_infra/test_reader_pair.py:146-149 载)。表键是纪元目录
+# (tests/source_infra/test_reader_pair.py 的 test_load_swap_never_tears_query 载)。表键是纪元目录
 # 路径(<base>.<epoch>):每个带键库的源只留现役纪元一把;旧纪元被
 # 逐出后随引用计数关闭,磁盘才能回收——否则 StagedKeys.commit() 删了
 # 旧纪元目录,句柄仍指着已删的 data.mdb,每个被查过的纪元留 24–102 MB
@@ -1983,7 +1996,7 @@ def rebuild_with_keys(source, **kwargs) -> int:
     # 归档,旧语义逐字不变。失败不挡源重建的契约照旧(archive_source_keys
     # 内部接住,三痕迹)。盘忙让路(重建在写时归档等)在播种车道
     # _hook.wait_disk_quiet,不在这里。
-    from . import _hashretention
+    from .. import _hashretention
     if not _hashretention.catchup_enabled():
         _hashretention.archive_source_keys(source)
     return n
@@ -2194,3 +2207,12 @@ def keys_status(source) -> dict:
             str(exc)[-200:])
         return {"status": "unknown", "epoch": None, "built_at": None,
                 "total": None, "counts": None}
+
+
+# 卫星 _strkeys_negidx 搬进本包后(#2388 波5)在包 import 期挂到本名下:
+# 包外一律 `from ipdb._strkeys import _strkeys_negidx`(裸名
+# ipdb._strkeys_negidx 已不存在)。惰性点 read_rows 里的同款 import
+# 不再需要改,同包解析。
+from . import _strkeys_negidx
+
+__all__ = ["read_keys_rev", "keys_base", "KEYS_FORMAT_REV", "_strkeys_negidx"]

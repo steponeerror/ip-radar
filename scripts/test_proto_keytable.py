@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """proto_keytable 的行为钉子测试(#2221)。边车自己写(键库边车 40
 字节出处头 / 留档边车 16 字节锚 + ``array('Q')`` 裸字节,与
-``ipdb._strkeys_negidx.build`` 的落盘形态一致),不碰 ``backend/data``、
+``ipdb._strkeys._strkeys_negidx.build`` 的落盘形态一致),不碰 ``backend/data``、
 不开 LMDB。"""
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ import proto_keytable as pk
 def _write_sidecar(path: Path, digests: list[int]) -> Path:
     """按现行落盘形态写边车(#2309 起对齐):键库边车名 → 40 字节头
     ``<qqqqq``(锚 + scanned, n, entries,#2284);留档边车名 → 16 字
-    节 ``<qq`` 锚。头 + 本机序 array('Q'),与 ``ipdb._strkeys_negidx.build``
+    节 ``<qq`` 锚。头 + 本机序 array('Q'),与 ``ipdb._strkeys._strkeys_negidx.build``
     的落盘形态一致。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     ret = pk._sidecar_source_name(path) == pk.RETENTION_SOURCE
@@ -186,7 +186,7 @@ def test_build_table_meta_has_bloom_params_and_source_counts(
 
 def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
                                                    monkeypatch):
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     src = pk.KeySource(name="x", base=tmp_path / "x.strkeys.lmdb")
     calls = {"build": 0}

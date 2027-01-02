@@ -2,7 +2,7 @@
 """键表原型(只量不改,#2221,父票 #2195「提速 100 倍」;设计稿 §3.2 / §5.2 / §5.3)。
 
 build:对本地每个键库(``*.strkeys.lmdb``)先做(或复用)摘要边车
-(``ipdb._strkeys_negidx``,只调用不修改),多路归并去重(§5.2),写:
+(``ipdb._strkeys._strkeys_negidx``,只调用不修改),多路归并去重(§5.2),写:
 - ``keys.bin``,10 字节定宽记录 ``>QH`` = (键摘要 u64 大端, 首源号 u16 大端),
   按摘要升序、严格无重复;首源号 = 同摘要出现过的源中编号最小者(§5.2,
   其余来源进例外表);
@@ -283,7 +283,7 @@ def ensure_sidecars(sources: list[KeySource],
     """每个键库取现役纪元边车(任务书 §4.2:load 非 None 复用,None 就
     build);边车目录由 ``_strkeys_negidx.DIR_VAR`` 指到表目录下。
     第三返回值 = 各源边车耗时之和(meta 的 ``sidecar_seconds``)。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     sidecar_dir.mkdir(parents=True, exist_ok=True)
     os.environ[_strkeys_negidx.DIR_VAR] = str(sidecar_dir)
@@ -336,7 +336,7 @@ def _negidx_header_len() -> int:
     n, entries),常量 ``_strkeys_negidx._HEADER_LEN2``(同
     ``ipdb._keytable._negidx_header_len``);旧版本无该常量时回落
     16 字节 ``_HEADER_LEN``。"""
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     return getattr(_strkeys_negidx, "_HEADER_LEN2",
                    _strkeys_negidx._HEADER_LEN)
 

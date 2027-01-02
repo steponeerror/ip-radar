@@ -619,7 +619,7 @@ def cmd_run(data, samples_path, *, tiers: str, families=None, limit=None,
                             base6.parent / f"{base6.name}.{e6}"),
                         disjoint6)
         # 键库槽同律(OCR-2245-r1 P2-2):close_read_envs 只关 _OPEN_ENVS,
-        # _KEY_ENVS(_strkeys.py 的强引用表)里留的是已关旧 env;不窗外
+        # _KEY_ENVS(_strkeys/__init__.py 的强引用表)里留的是已关旧 env;不窗外
         # 复活的话键族冷档每样本在计时窗内走 _key_env 的 env.info() 抛错
         # 复活路径 + _payloads_db 预热。_key_env 按路径幂等,窗外调一次
         # 复活就做完了,与 _reader4/_reader6 同口径。
