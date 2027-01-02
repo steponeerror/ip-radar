@@ -8,8 +8,11 @@
 既有面参数);快照导出不点名面——假源自带 member_networks 与原始件
 同键集,两面导出一致(PR-C 翻缺省前后行为不变)。
 """
+import gc
 import gzip
 import json
+import tracemalloc
+from datetime import date
 from pathlib import Path
 
 from ipdb._eval.keysets import export_source_keysets, long_memory_ips
@@ -107,6 +110,125 @@ def test_presence_union_across_sources(tmp_path):
         export_source_keysets([src_a, src_b], root, f"r{i}",
                               now=BASE + i * 30 * DAY)
     assert long_memory_ips(root) == {"1.2.3.4"}
+
+
+def _reference_long_memory_ips(keyset_dir, min_days=90,
+                               max_gap_days=45) -> set[str]:
+    # design-2339 §7 C1(i):旧实现(long_memory_ips 改流式前)原函数体
+    # 逐字留存,只当对拍参照,不进生产代码(#2366;评审要点 3)。
+    kd = Path(keyset_dir)
+    if not kd.is_dir():
+        return set()
+    runs = []
+    for run_dir in sorted(kd.iterdir()):
+        meta_p = run_dir / "meta.json"
+        if not run_dir.is_dir() or not meta_p.is_file():
+            continue
+        meta = json.loads(meta_p.read_text())
+        ips = set()
+        for gz_p in run_dir.glob("*.txt.gz"):
+            with gzip.open(gz_p, "rt") as gz:
+                ips.update(line for line in gz.read().splitlines() if line)
+        runs.append((date.fromisoformat(meta["date"]).toordinal(), ips))
+    if not runs:
+        return set()
+    runs.sort(key=lambda r: r[0])
+    latest = runs[-1][0]
+    presence = {}
+    for d, ips in runs:
+        for ip in ips:
+            presence.setdefault(ip, []).append(d)
+    out = set()
+    for ip, days in presence.items():
+        if days[-1] != latest:
+            continue
+        first = days[-1]
+        for later, earlier in zip(reversed(days[1:]), reversed(days[:-1])):
+            if later - earlier > max_gap_days:
+                break
+            first = earlier
+        if latest - first >= min_days:
+            out.add(ip)
+    return out
+
+
+def _tracemalloc_peak_mb(fn, *args):
+    gc.collect()
+    tracemalloc.start()
+    try:
+        fn(*args)
+    finally:
+        _, peak = tracemalloc.get_traced_memory()
+        tracemalloc.stop()
+    return peak / (1024 * 1024)
+
+
+def test_streaming_matches_reference_across_rule_boundaries(tmp_path):
+    # C1(i) 等价对拍:6 轮跨 210 天,第 1↔2 轮间一个 90 天断档(>45),
+    # 其余间隔全 ≤45;一轮夹具同时钉保守三连的边界(#2366 评审要点 4):
+    #   A 全程在场 → 断档截断到第 120 天,span 恰 90 → 入(截断后恰 90);
+    #   B 缺最新一轮 → 末次 ≠ 最新 → 不入;
+    #   D 缺第 2 轮 → 截断到 150,span 60 → 不入(截断后不足 90);
+    #   E 第 2 轮起在场无断档,span 恰 90 → 入(无截断恰 90);
+    #   F 第 3 轮起在场,span 60 → 不入(不足 90)。
+    root = tmp_path / "keysets"
+    days = [0, 30, 120, 150, 180, 210]
+    a, b, d, e, f = ("203.0.113.10", "203.0.113.11", "203.0.113.12",
+                     "203.0.113.13", "203.0.113.14")
+    plan = {a: [0, 1, 2, 3, 4, 5], b: [0, 1, 2, 3, 4],
+            d: [0, 1, 3, 4, 5], e: [2, 3, 4, 5], f: [3, 4, 5]}
+    # 轮目录名序 ≠ 日期序(run 名反向:目录序里最新日期排最前)——
+    # 流式实现依赖 runs.sort(key=日期) 后归并,此夹具钉住该前提
+    # (#2366 review-2373-r1 P2-2;不排序的变异在此红)。
+    for i, day in enumerate(days):
+        _snapshot(root, f"r{len(days) - 1 - i}",
+                  [ip for ip, idxs in plan.items() if i in idxs], day)
+    got = long_memory_ips(root)
+    ref = _reference_long_memory_ips(root)
+    assert got == ref == {a, e}
+
+
+def test_streaming_tracemalloc_peak_below_40pct_of_reference(tmp_path):
+    # C1(ii) 内存门(design-2339 §7):合成 3 轮 × 30 万 IP(日期 0/45/90
+    # 跨度恰 90,三轮交集 10 万个 IP 全部入集——夹具非空集,恒返空集
+    # 的实现过不了,#2366 review-2373-r1 P2-1),流式实现 tracemalloc
+    # 峰值 ≤ 旧实现参照的 40%。阈值出处:真数据对拍 5,799 MB →
+    # 1,462,984 kB(≈1,429 MB)≈ 24.6%(worklog-2339-T1.md),40% 留余量;
+    # 旧参照峰值先量后定(work-log 记录 3×30 万合成读数)。
+    root = tmp_path / "keysets"
+    n = 300_000
+    for r in range(3):
+        base = r * 100_000 + 1
+        ips = [f"{(v >> 24) & 255}.{(v >> 16) & 255}.{(v >> 8) & 255}."
+               f"{v & 255}" for v in range(base, base + n)]
+        _snapshot(root, f"r{r}", ips, r * 45)
+    ref_peak = _tracemalloc_peak_mb(_reference_long_memory_ips, root)
+    new_peak = _tracemalloc_peak_mb(long_memory_ips, root)
+    assert new_peak <= ref_peak * 0.4, (
+        f"tracemalloc peak new={new_peak:.1f} MB ref={ref_peak:.1f} MB")
+    # 顺带钉返回值等价,内存门不许靠缩水结果过
+    res = long_memory_ips(root)
+    assert res == _reference_long_memory_ips(root) and len(res) == 100_000
+
+
+def test_non_ipv4_lines_keep_string_path(tmp_path, monkeypatch):
+    # 钉子(#2366 评审要点 2):非点分四段行(IPv6、前导零异常串)必须
+    # 走原字符串路径、逐字保留,不许被 int 重建吞掉或折叠。export 的
+    # member_probe_ips 缺省只取 v4 探测地址,今天造不出 v6 键集——在
+    # keysets 命名空间这层注入,meta.json 仍由真实导出落盘。
+    import ipdb._eval.keysets as ks_mod
+    orig = ks_mod.member_probe_ips
+
+    def _with_non_v4(source, family="4"):
+        return ["2001:db8::1", "1.2.3.04"] + orig(source, family)
+
+    monkeypatch.setattr(ks_mod, "member_probe_ips", _with_non_v4)
+    root = tmp_path / "keysets"
+    for i in range(4):
+        _snapshot(root, f"r{i}", ["1.2.3.4", "9.9.9.9"], i * 30)
+    got = long_memory_ips(root)
+    assert got == _reference_long_memory_ips(root)
+    assert {"1.2.3.4", "9.9.9.9", "2001:db8::1", "1.2.3.04"} <= got  # 两行不折叠成一条(P2-5:原蕴含式冗余断言已删)
 
 
 def test_export_meta_records_and_sorted_dedup_gzip(tmp_path):

@@ -16,9 +16,13 @@ P2-c:与旧面同口径,T6 对照同口径比较)。
 from __future__ import annotations
 
 import gzip
+import heapq
 import json
 import logging
+from array import array
 from datetime import date, datetime, timezone
+from itertools import groupby, repeat
+from operator import itemgetter
 from pathlib import Path
 
 from .corpus import (
@@ -154,6 +158,29 @@ def export_source_keysets(sources, out_dir: Path, run_id: str,
     return run_dir
 
 
+def _ipv4_int(line: str) -> int | None:
+    """点分四段 → 32 位整数;否则 None(该行走字符串路径)。
+
+    严格式(纯 ASCII 数字、无前导零、≤255)保证 int→点分重建与原行
+    逐字相同;前导零/超界/带空白等异常串留在字符串路径,与旧实现
+    (原行当 token)逐字一致(#2366 评审要点 2)。
+    """
+    parts = line.split(".")
+    if len(parts) != 4:
+        return None
+    v = 0
+    for p in parts:
+        if not (p.isascii() and p.isdigit()):
+            return None
+        if len(p) > 1 and p[0] == "0":
+            return None
+        n = int(p)
+        if n > 255:
+            return None
+        v = (v << 8) | n
+    return v
+
+
 def long_memory_ips(keyset_dir: Path, min_days: int = 90,
                     max_gap_days: int = 45) -> set[str]:
     """扫 <keyset_dir> 下全部 run(按各自 meta.json 日期排序)推导长记忆列表。
@@ -161,38 +188,66 @@ def long_memory_ips(keyset_dir: Path, min_days: int = 90,
     保守三连: 段终止于最新快照日期 ∧ 末−首 ≥ min_days ∧ 段内相邻在场日
     间隔全 ≤ max_gap_days(缺席造成的缺口超限即断段)。在场 = 该轮任一源
     键集含此 IP(逐轮并集)。日历用天级差值, 不用自然月。
+
+    实现注(#2366,design-2339 §7 C1):逐轮流式归并。每轮 IPv4 行打包
+    进 array('I') 排序去重(4 字节/址),非点分四段行(IPv6、异常串)
+    照旧走字符串路径;多轮 heapq.merge 按 (值, 日期) 归并、值内日期
+    升序,边归并边套保守三连,不建全网 presence 表——月度轮真数据
+    (3 轮 49,898,368 行)峰值 RSS 5,799 MB → 1,429 MB(1,462,984 kB),返回集合
+    与旧实现相同(worklog-2339-T1.md 对拍读数)。
     """
     kd = Path(keyset_dir)
     if not kd.is_dir():
         return set()
-    runs: list[tuple[int, set[str]]] = []
+    runs: list[tuple[int, Path]] = []
     for run_dir in sorted(kd.iterdir()):
         meta_p = run_dir / "meta.json"
         if not run_dir.is_dir() or not meta_p.is_file():
             continue
         meta = json.loads(meta_p.read_text())  # 坏 json → 直接炸, 不静默缩水
-        ips: set[str] = set()
-        for gz_p in run_dir.glob("*.txt.gz"):
-            with gzip.open(gz_p, "rt") as gz:
-                ips.update(line for line in gz.read().splitlines() if line)
-        runs.append((date.fromisoformat(meta["date"]).toordinal(), ips))
+        runs.append((date.fromisoformat(meta["date"]).toordinal(), run_dir))
     if not runs:
         return set()
     runs.sort(key=lambda r: r[0])
     latest = runs[-1][0]
-    presence: dict[str, list[int]] = {}
-    for d, ips in runs:                 # runs 已按日期升序 → 逐 IP 日期升序
-        for ip in ips:
-            presence.setdefault(ip, []).append(d)
-    out: set[str] = set()
-    for ip, days in presence.items():
-        if days[-1] != latest:          # 末见 ≠ 最新快照 → 出局(宁少算)
-            continue
+
+    # 每轮一次读盘(design-2339 §7 附录 B):IPv4 打包 array('I') 排序
+    # 去重,其余行原样进字符串集——不建全网 presence 表
+    packed: list[tuple[int, array, list[str]]] = []
+    for d, run_dir in runs:
+        arr = array("I")
+        others: set[str] = set()
+        for gz_p in run_dir.glob("*.txt.gz"):
+            with gzip.open(gz_p, "rt") as gz:
+                for line in gz.read().splitlines():
+                    if not line:
+                        continue
+                    v = _ipv4_int(line)
+                    if v is None:
+                        others.add(line)
+                    else:
+                        arr.append(v)
+        packed.append((d, array("I", sorted(set(arr))), sorted(others)))
+
+    def _span_ok(days: list[int]) -> bool:
+        # 保守三连(与旧实现逐 IP 判定一致):末见 ≠ 最新快照 → 出局;
+        # 相邻间隔超限 → 段截断(宁少算);末−首 ≥ min_days → 入
+        if days[-1] != latest:
+            return False
         first = days[-1]
         for later, earlier in zip(reversed(days[1:]), reversed(days[:-1])):
-            if later - earlier > max_gap_days:   # 断月缺口超限 → 段在此截断
+            if later - earlier > max_gap_days:
                 break
             first = earlier
-        if latest - first >= min_days:
-            out.add(ip)
+        return latest - first >= min_days
+
+    out: set[str] = set()
+    v4_streams = [zip(arr, repeat(d)) for d, arr, _ in packed]
+    for v, grp in groupby(heapq.merge(*v4_streams), key=itemgetter(0)):
+        if _span_ok([day for _, day in grp]):
+            out.add(f"{v >> 24}.{(v >> 16) & 255}.{(v >> 8) & 255}.{v & 255}")
+    s_streams = [zip(others, repeat(d)) for d, _, others in packed if others]
+    for s, grp in groupby(heapq.merge(*s_streams), key=itemgetter(0)):
+        if _span_ok([day for _, day in grp]):
+            out.add(s)
     return out

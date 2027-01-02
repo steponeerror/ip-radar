@@ -363,6 +363,25 @@ curl -X PUT http://127.0.0.1:8000/api/ops/agent-config \
   回滚后 `IP_RADAR_EVAL_PARSER_FACE=0` 仍然等于旧面(不认识的值走缺省)。
 - **键集目录不要混**:对照期两面各有一个键集目录(主面 `keysets/`,旧面
   `compare/keysets-regex-face/`);长记忆列表按目录推,回滚后接着用旧面那个,不合并。
+- **单元内存帽与超时(#2368,父票 #2339,2027-01-02 裁)**:源件
+  `ops/agent-v2/bench/evolution/ipradar-monthly-eval.service` 的 `[Service]`
+  带 `MemoryAccounting=yes` / `MemoryHigh=9G` / `MemoryMax=12G` /
+  `MemorySwapMax=4G` 与 `TimeoutStartSec=12h`(1 月轮峰值 10.36 GiB,T1+T2
+  修法后预期 ≈8 GB;超时盖慢日子 ≈8h46m)。装机时(装机步骤见
+  `docs/agents/working-rules.md`)要把这几行同步进
+  `~/.config/systemd/user/ipradar-monthly-eval.service` 装机副本再
+  `daemon-reload`;核对四值:
+  `systemctl --user show ipradar-monthly-eval.service -p MemoryHigh -p MemoryMax -p MemorySwapMax -p TimeoutStartUSec`。
+  #2339 OOM 后手工加的内存帽 drop-in 已全清(2027-01-02):一处是运行时
+  `/run/user/1000/systemd/user.control/ipradar-monthly-eval.service.d/50-MemoryMax.conf`
+  (原 11 GiB,重启即失;删除时内容已被空值 set-property 改写成
+  `MemoryMax=infinity`);另一处是持久的
+  `~/.config/systemd/user.control/ipradar-monthly-eval.service.d/50-MemoryMax.conf`
+  (10 GiB,重启不丢,#2339 当时的发现)——清法是删掉这两个文件再
+  `daemon-reload`;用 `systemctl --user set-property … MemoryMax=`(空值)清不掉,
+  它只会把 conf 写成 `MemoryMax=infinity`,照样盖单元文件——而 infinity 的
+  drop-in 等于把源件里的 12G 帽整个摘掉。若再现按同法清,
+  清完用上面 show 核对四值(drop-in 属性会盖单元文件)。
 
 ## 不在本仓里的节拍(#550,2026-11-28)
 

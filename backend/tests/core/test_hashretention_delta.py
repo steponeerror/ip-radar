@@ -1,14 +1,16 @@
-"""哈希留档两版清单比对(票 #2356,S1):清单环境帮手 `_list`。
+"""哈希留档两版清单比对(S1 票 #2356:清单环境帮手 `_list`;S2a 票 #2357:`_delta.Plan` 归并器)。
 
 钉什么(设计稿 docs/reports/2026-12-29-hash-retention-scale/
-design-hashret-delta-2027-01-02.md §3.1–§3.3;任务书 task-S1-list.md):
+design-hashret-delta-2027-01-02.md;任务书 task-S1-list.md / task-S2a-merge.md):
 - L1 写读回环:临时目录开写 → bulk_put 乱序喂 → seal → publish →
   open_list_read 重开,条数 / 键序 / 逐条值 / data.mdb 全对;
 - L2 publish 原子换名:旧 tmp 路径消失、新路径能开;fsync_dir 对目录
   不抛、对不存在的路径抛 OSError;
 - L3 open_list_read 共享句柄:同路径同对象(is)、异路径异对象;
 - L4 prune 留两版(删 ≤ keep_latest−2)与 clear_orphan_tmp 属主判定
-  (own 留、同 pid 非 own 删、别的活 pid 留、死 pid 删)。
+  (own 留、同 pid 非 own 删、别的活 pid 留、死 pid 删);
+- T-D1 空基线全放行且产清单;T-D3 指纹与 _store._decide 同字节串、只有
+  内容变的组放行;T-D7 顺序守卫(摘要倒退 / 同摘要重复)全程放行、不产清单。
 
 全部 tmp_path,零网络;重命令过 memlock。
 """
@@ -16,11 +18,13 @@ import hashlib
 import logging
 import os
 import random
+from pathlib import Path
 
+import lmdb
 import pytest
 
-from ipdb._hashretention import _list
-from ipdb._hashretention._layout import canonical_json, hash_prefix
+from ipdb._hashretention import _delta, _list
+from ipdb._hashretention._layout import RetentionError, canonical_json, hash_prefix
 
 S = "s1"
 
@@ -129,12 +133,118 @@ def test_prune_and_clear_orphan_tmp(tmp_path):
     assert not sibling.exists()                          # 同 pid 非 own 删
     assert not dead.exists()                             # 死 pid 删
 
+
+def test_max_seq_and_prune_skip_unparseable_seq(tmp_path):
+    """序号解不出的目录名:跳过不炸,与 clear_orphan_tmp 口径一致。"""
+    for seq in (1, 3):
+        _list.list_dir(tmp_path, S, seq).mkdir(parents=True)
+    junk = _list.lists_dir(tmp_path) / f"{S}.lmdb.notanum"
+    junk.mkdir()
+    assert _list.max_seq(tmp_path, S) == 3
+    removed = _list.prune(tmp_path, S, keep_latest=3)
+    assert [p.name for p in removed] == [f"{S}.lmdb.1"]
+    assert junk.exists()                                 # 坏名字不动
+
+
+def test_tmp_dir_fsyncs_root_on_first_lists_creation(tmp_path, monkeypatch):
+    """首次建 lists/ 时 fsync 留档根;已在时不重复。"""
+    calls = []
+    monkeypatch.setattr(_list, "fsync_dir", lambda p: calls.append(Path(p)))
+    _list.tmp_dir(tmp_path, S)
+    assert calls == [tmp_path]
+    calls.clear()
+    _list.tmp_dir(tmp_path, S)                           # lists/ 已在
+    assert calls == []
+
+
+def test_clear_orphan_tmp_own_matched_by_name(tmp_path):
+    """own 按目录名比对:root 含符号链接 / 相对段时本轮自己的目录不被误删。"""
+    own = _list.tmp_dir(tmp_path, S)
+    link = tmp_path / "root-link"
+    link.symlink_to(tmp_path, target_is_directory=True)
+    assert _list.clear_orphan_tmp(link, S, own=own) == 0
+    assert own.exists()                                  # 拼写不同、名字相同 → 留
+    assert _list.clear_orphan_tmp(tmp_path, S, own=own.relative_to(tmp_path)) == 0
+    assert own.exists()                                  # 相对段同理
+
+
+def test_seal_closes_env_when_sync_raises():
+    """sync 抛异常也要关环境(try/finally)。"""
+    class _Boom:
+        closed = False
+
+        def sync(self, force):
+            raise RuntimeError("sync boom")
+
+        def close(self):
+            self.closed = True
+
+    env = _Boom()
+    with pytest.raises(RuntimeError):
+        _list.seal(env)
+    assert env.closed
+
+
+def test_bulk_put_nondefault_batch_and_abort(tmp_path):
+    """非缺省 batch 逐批 commit;异常路径 abort 已提交的批保留、句柄仍可用。"""
+    tmp = _list.tmp_dir(tmp_path, S)
+    env = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+    pairs9 = _pairs(9)                                   # 同表内键互异;取尾两条做新键
+    assert _list.bulk_put(env, pairs9[:7], batch=3) == 7
+    with env.begin() as txn:
+        assert txn.stat()["entries"] == 7
+    extra = pairs9[7:]
+
+    def _boom():
+        yield extra[0]
+        yield (b"", b"x")                                # 空键:中途 lmdb.BadValsizeError
+
+    with pytest.raises(lmdb.Error):
+        _list.bulk_put(env, _boom(), batch=1)
+    with env.begin() as txn:                             # 提交过的批在,炸掉的批没进
+        assert txn.stat()["entries"] == 8
+    assert _list.bulk_put(env, extra[1:], batch=1) == 1
+    with env.begin() as txn:
+        assert txn.stat()["entries"] == 9
+
+
+def test_clear_orphan_tmp_skips_unparseable(tmp_path):
+    """名字解不出 pid 的 tmp 目录:不动(宁留不删)。"""
+    keep1 = _list.lists_dir(tmp_path) / f"{S}.tmp.onlyone"       # 段数不够
+    keep2 = _list.lists_dir(tmp_path) / f"{S}.tmp.notanint.x"    # pid 非数字
+    keep1.mkdir(parents=True)
+    keep2.mkdir()
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+    assert keep1.exists() and keep2.exists()
+
+
+def test_tmp_dir_rejects_bad_source_name(tmp_path):
+    # 校验器(check_source_name)拦:空名、"."、".."、含 / 、含 NUL;点号不拦。
+    for bad in ("a/b", "..", ".", "", "a\x00b"):
+        with pytest.raises(RetentionError):
+            _list.tmp_dir(tmp_path, bad)
+
+
+def test_empty_states(tmp_path):
+    """空态:lists/ 不存在或为空时 max_seq None、prune []、clear_orphan 0。"""
+    assert _list.max_seq(tmp_path, S) is None
+    assert _list.prune(tmp_path, S, keep_latest=1) == []
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+    _list.lists_dir(tmp_path).mkdir()                    # lists/ 存在但为空
+    assert _list.max_seq(tmp_path, S) is None
+    assert _list.prune(tmp_path, S, keep_latest=1) == []
+    assert _list.clear_orphan_tmp(tmp_path, S) == 0
+
+
+def test_default_batch_pinned():
+    """DEFAULT_BATCH 一变,M1(batch 边界相关)就测不出,钉住。"""
+    assert _list.DEFAULT_BATCH == 2000
+
+
 # ── S2a(票 #2357):`_delta.Plan` 归并器 ─────────────────────────────
 # 钉什么(任务书 task-S2a-merge.md;设计稿 §4.1/§4.2、§8.3 T-D1/D3/D7):
 # T-D1 空基线全放行且产清单;T-D3 指纹与 _store._decide 同字节串、只有
 # 内容变的组放行;T-D7 顺序守卫(摘要倒退 / 同摘要重复)全程放行、不产清单。
-
-from ipdb._hashretention import _delta
 
 
 def _canon(i: int) -> str:
