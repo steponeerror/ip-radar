@@ -10,8 +10,8 @@ observed-data、graylog 顶层置信度写成「最差组选角」。本文件�
    同段解释文字里的 `informational` 提及不算数)。
 2. 分类词表:两份 MANUAL 的「IntelMQ 词表/vocabulary」行反引号词集
    == ipdb._classification.CLASSIFICATION_TYPES(全集等值,多漏都红)。
-3. STIX 对象清单:backend/ipdb/_stix_export.py(老端点,10 类)与
-   backend/ipdb/_stix_build.py(新端点 #1025 A2,全集 14 类)实际构造的
+3. STIX 对象清单:backend/ipdb/_stix_model/_stix_export.py(老端点,10 类)与
+   backend/ipdb/_stix_model/_stix_build.py(新端点 #1025 A2,全集 14 类)实际构造的
    stix2 对象类型 ↔ 本文件固定清单——以后新增对象类型而手册没跟,先在
    构造侧红,清单更新后手册提及腿接着钉文档侧;两份 MANUAL 的 STIX 段
    按新老端点分段(#1027 刀 A3)逐类提到(按手册自己的叫法):老端点段
@@ -38,11 +38,11 @@ REPO = Path(__file__).resolve().parents[3]  # 仓库根(先例 test_vocab_contra
 MANUAL_EN = REPO / "doc/MANUAL.md"
 MANUAL_ZH = REPO / "doc/MANUAL.zh-CN.md"
 GRAYLOG_README = REPO / "integrations/graylog/README.md"
-STIX_EXPORT_PY = REPO / "backend/ipdb/_stix_export.py"
-STIX_BUILD_PY = REPO / "backend/ipdb/_stix_build.py"
+STIX_EXPORT_PY = REPO / "backend/ipdb/_stix_model/_stix_export.py"
+STIX_BUILD_PY = REPO / "backend/ipdb/_stix_model/_stix_build.py"
 MERGE_PY = REPO / "backend/ipdb/_merge.py"
 
-# _stix_export.py 实际构造的 stix2 对象类型(2026-11-27 #510 逐类核对;
+# _stix_model/_stix_export.py 实际构造的 stix2 对象类型(2026-11-27 #510 逐类核对;
 # 2026-12-08 #678 B4 +DomainName/URL/File,键导出函数 to_stix_bundle_for_key):
 # Bundle 是容器不算对象类型;UUID/ValueError 是 stdlib 调用(后者 = 键型
 # 不支持时的 raise ValueError,非 stix2 构造)。
@@ -246,11 +246,11 @@ def test_stix_export_constructs_exactly_documented_object_types():
             # 内建小写调用不入榜
             called.add(node.func.id)
     assert "Bundle" in called, (
-        "backend/ipdb/_stix_export.py 里扫不到 Bundle( 构造——扫描空转,"
+        "backend/ipdb/_stix_model/_stix_export.py 里扫不到 Bundle( 构造——扫描空转,"
         "文件换结构了要改选择器")
     objects = called - _STIX_SANCTIONED_NON_OBJECT_CALLS
     assert objects == _STIX_LEGACY_OBJECT_TYPES, (
-        f"_stix_export.py 实际构造的对象类型 {sorted(objects)} ≠ 老端点固定清单 "
+        f"_stix_model/_stix_export.py 实际构造的对象类型 {sorted(objects)} ≠ 老端点固定清单 "
         f"{sorted(_STIX_LEGACY_OBJECT_TYPES)}(多出的类型 = 新增了手册没跟的对象;"
         "少了 = 有对象类型被删)。两边一起改:先更本清单,手册 STIX 段"
         "跟着提及,test_manual_stix_sections_* 会钉文档侧;新模型 4 类只在 "
@@ -264,9 +264,9 @@ def test_stix_export_imports_match_object_types():
     for node in ast.walk(ast.parse(STIX_EXPORT_PY.read_text(encoding="utf-8"))):
         if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("stix2"):
             imported.update(alias.name for alias in node.names)
-    assert imported, "backend/ipdb/_stix_export.py 扫不到 from stix2 import …(文件换写法了)"
+    assert imported, "backend/ipdb/_stix_model/_stix_export.py 扫不到 from stix2 import …(文件换写法了)"
     assert imported == _STIX_LEGACY_OBJECT_TYPES | {"Bundle"}, (
-        f"_stix_export.py 从 stix2 导入的名字 {sorted(imported)} ≠ 老端点对象类型清单"
+        f"_stix_model/_stix_export.py 从 stix2 导入的名字 {sorted(imported)} ≠ 老端点对象类型清单"
         f"加 Bundle {sorted(_STIX_LEGACY_OBJECT_TYPES | {'Bundle'})}(导入了没构造,或构造的没在这里导入)")
 
 
@@ -276,10 +276,10 @@ def test_stix_build_constructs_exactly_documented_object_types():
     对象类型非空断言防扫描空转(文件换结构时立刻红)。"""
     found = _extract_stix_build_object_types(STIX_BUILD_PY)
     assert found, (
-        "backend/ipdb/_stix_build.py 扫不到任何 _make( 构造——扫描空转,"
+        "backend/ipdb/_stix_model/_stix_build.py 扫不到任何 _make( 构造——扫描空转,"
         "文件换结构了要改选择器")
     assert found == _STIX_OBJECT_TYPES, (
-        f"_stix_build.py 实际构造的对象类型 {sorted(found)} ≠ 全集清单 "
+        f"_stix_model/_stix_build.py 实际构造的对象类型 {sorted(found)} ≠ 全集清单 "
         f"{sorted(_STIX_OBJECT_TYPES)}(多出 {sorted(found - _STIX_OBJECT_TYPES)} / "
         f"缺 {sorted(_STIX_OBJECT_TYPES - found)};多出的类型 = 新增了手册没跟的对象,"
         "少了 = 有对象类型被删。先更本清单,手册新端点段跟着提及)")
