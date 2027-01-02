@@ -791,6 +791,7 @@ def test_delta_guard_samples_large_list(tmp_path, caplog):
 # 来源是轮末回写(冻结在上一轮 round_at)。
 
 T_R3 = datetime(2026, 12, 13, 4, 10, 0, tzinfo=timezone.utc)
+T_R4 = datetime(2026, 12, 14, 4, 10, 0, tzinfo=timezone.utc)
 
 
 def _round_plan(root):
@@ -858,43 +859,55 @@ def test_round_end_publishes_list_and_freezes_untouched(tmp_path):
 
 
 def test_round_end_gone_key_frozen_at_prev_round(tmp_path, caplog):
-    """T-D4 消失键回写:删一键的轮——gone == 1、无 missing WARNING、该键
-    统计行逐字节不动(锚时间冻在上一轮 round_at、rounds 不加)、证据行
-    仍在、meta 记 last_delta.gone == 1;第三轮键回来了 gone == 0。"""
+    """T-D4 消失键回写(评审件 PR #2396 P1-2:冻回要有真实改写才钉得住):
+    R1 归档(v1,锚时间 T_R1)→ R2 带 plan 同喂入全 untouched(统计行
+    仍停在 T_R1)→ R3 删一键——gone == 1、无 missing WARNING、该键统计
+    行被真改写:锚时间冻回上一轮 T_R2(不是本轮 T_R3,也不是更早的
+    T_R1)、rounds 不动、证据行仍在,meta 记 last_delta.gone == 1;
+    R4 键回来了 gone == 0。变异(只数 gone.bin 不回写)红在锚时间断言。"""
     rows = [_row(1), _row(2), _row(3)]
     root = tmp_path / "hr"
     store = RetentionStore(root)
     store.apply_round(S, T_R1, rows, epoch=5)
     _publish_list(root, lambda: iter(rows))
+
+    plan0 = _round_plan(root)                          # R2:全 untouched,
+    store.apply_round(                                 # 统计行仍停在 T_R1
+        S, T_R2,
+        plan0.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=6, plan=plan0)
     skey3 = hash_key(_canon(3), _sid(root))
-    stats_before = _stats_snapshot(root)
+    stats_frozen = _stats_snapshot(root)
+    assert decode_stats(stats_frozen[skey3]).last_listed_ts == ts_number(T_R1)
     ev_before = _evidence_get(root, skey3)
 
     plan = _round_plan(root)
     with caplog.at_level(logging.WARNING):
         report = store.apply_round(
-            S, T_R2,
+            S, T_R3,
             plan.filter(lambda: iter([_row(1), _row(2)]),
                         stop_requested=lambda: False),
-            epoch=6, plan=plan)
+            epoch=7, plan=plan)
     assert (report.gone, report.untouched) == (1, 2)
     assert "gone key has no stats row" not in caplog.text
     stats_after = _stats_snapshot(root)
-    assert stats_after[skey3] == stats_before[skey3]   # 逐字节:锚时间、rounds 都不动
-    assert decode_stats(stats_after[skey3]).last_listed_ts == ts_number(T_R1)
+    assert stats_after[skey3] != stats_frozen[skey3]   # 回写真改写了这一行
+    assert decode_stats(stats_after[skey3]).last_listed_ts == ts_number(T_R2)
+    assert decode_stats(stats_after[skey3]).rounds \
+        == decode_stats(stats_frozen[skey3]).rounds    # rounds 不动
     assert _evidence_get(root, skey3) == ev_before     # 证据行仍在
     meta = read_meta(root)
-    assert meta["sources"][S]["list"] == 2
+    assert meta["sources"][S]["list"] == 3
     assert meta["sources"][S]["last_delta"] == {"baseline": "list",
                                                 "untouched": 2, "gone": 1}
 
     plan2 = _round_plan(root)
-    report3 = store.apply_round(
-        S, T_R3,
+    report4 = store.apply_round(
+        S, T_R4,
         plan2.filter(lambda: iter(rows), stop_requested=lambda: False),
-        epoch=7, plan=plan2)
-    assert report3.gone == 0                           # 清单已更新,不再报消失
-    assert report3.untouched == 2                      # 键 3 回来了:走 pass 进索引
+        epoch=8, plan=plan2)
+    assert report4.gone == 0                           # 清单已更新,不再报消失
+    assert report4.untouched == 2                      # 键 3 回来了:走 pass 进索引
 
 
 def test_round_end_no_plan_round_leaves_no_list(tmp_path, monkeypatch):
@@ -1036,3 +1049,73 @@ def test_round_end_crash_windows_converge(when, tmp_path, monkeypatch):
     if when == "after":
         assert not (_list.list_dir(root, S, 2)
                     / "stale.marker").exists()         # 先删整目录再 rename
+    # 轮末 prune 钉住(评审件 PR #2396 P2-1:删掉 prune 调用的变异要红):
+    # 收敛轮发第 3 版后删 ≤ N−2(第 1 版消失),另两窗只发第 2 版、保两版。
+    if when == "meta":
+        assert report.list_seq == 3
+        assert not _list.list_dir(root, S, 1).exists()  # prune 删 ≤ N−2
+        assert _list.list_dir(root, S, 2).exists()      # 保上一版
+    else:
+        assert _list.list_dir(root, S, 1).exists()      # 保两版(所有者 R6)
+
+
+def test_round_end_publish_deletes_referenced_broken_target(tmp_path):
+    """OCR-2396-1(评审件 PR #2396 P1-1):meta 引用着的清单 N 坏了,
+    Plan.open 退 N−1、落位 seq 回到 N——target 正是那份坏目录(非空)。
+    修前只认引用不认打得开:不删,os.rename 对非空目录抛 ENOTEMPTY,
+    meta 仍指 N,每轮在 publish 撞同一堵墙。修后「被引用且打得开的
+    才留」:坏目录整目录删掉再 rename,一轮自愈(§5.4 当版打不开退
+    一版的路不再被 S3 堵死)。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))            # 第 1 版(meta list=1)
+    plan = _round_plan(root)
+    store.apply_round(
+        S, T_R2,
+        plan.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=6, plan=plan)                            # 第 2 版(meta list=2)
+    d2 = _list.list_dir(root, S, 2)
+    (d2 / "data.mdb").write_bytes(b"junk")             # 第 2 版库坏(非空目录)
+    assert read_meta(root)["sources"][S]["list"] == 2
+
+    plan2 = _round_plan(root)
+    assert plan2.old_list == _list.list_dir(root, S, 1)  # 退 N−1
+    assert plan2.baseline == "list"
+    report = store.apply_round(
+        S, T_R3,
+        plan2.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=7, plan=plan2)
+    assert (report.list_seq, report.baseline) == (2, "list")
+    assert read_meta(root)["sources"][S]["list"] == 2  # meta 跟着落位推进
+    with _list.open_list_read(d2).begin() as txn:      # 坏目录被整目录换新
+        assert txn.stat()["entries"] == 3
+    assert _list.list_dir(root, S, 1).exists()         # 上一版保留
+    assert _no_tmp_left(root)
+
+
+def test_round_end_plan_tmp_cleaned_when_round_raises(tmp_path):
+    """评审件 PR #2396 P2-2:带 plan 的轮主循环异常——喂入中途抛错传进
+    filter 生成器,except BaseException 当场收摊(删 tmp、关环境),
+    异常一路抛出;lists/ 下无 .tmp. 残留(不等 GC 终结生成器,也不欠
+    下一轮 Plan.open 的 clear_orphan_tmp)。先放一个新键把临时清单
+    真写起来,再抛。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    def boom_feed():
+        yield _row(9)                                  # 新键:先把临时清单写起来
+        raise RuntimeError("boom")
+
+    plan = _round_plan(root)
+    with pytest.raises(RuntimeError, match="boom"):
+        store.apply_round(
+            S, T_R2,
+            plan.filter(boom_feed, stop_requested=lambda: False),
+            epoch=6, plan=plan)
+    assert plan.tmp_dir is None
+    assert _no_tmp_left(root)

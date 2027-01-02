@@ -595,11 +595,14 @@ class Plan:
         (空基线轮没拉过 filter / fell_back 回退轮清单已删——这两种轮
         不发布,meta 不记 list)。序号:有旧清单 = 旧序号 + 1;空基线
         = 现存最大序号 + 1(没目录 = 1;守卫②注释:#2376 序号 N 留
-        在 meta 给落位算 N+1)。目标已存在:meta 不引用 → 先删整目录
-        再 rename(②窗残留的收敛,#2359 T-D8);还引用着 → 非空目标
-        让 rename 自己抛 OSError(§3.2 崩溃表:序号只在 rename 之后
-        才进 meta,引用着同名目录的 meta 不可能指向没 rename 过的
-        路径)。"""
+        在 meta 给落位算 N+1)。目标已存在:被引用且打得开的才留
+        (S4 读侧可能正在读);否则先删整目录再 rename——meta 不引用
+        的(②窗残留的收敛,#2359 T-D8)与引用着但打不开的(OCR-2396-1:
+        N 坏退 N−1 后 seq 回到 N,target 就是那份坏目录,只认引用不认
+        打开会留在原地,os.rename 对非空目录抛 ENOTEMPTY,meta 仍指 N,
+        每轮都撞同一堵墙)都删。引用着且打得开的非空目标让 rename 自己
+        抛 OSError(§3.2 崩溃表:序号只在 rename 之后才进 meta,这条
+        经 Plan.open 到不了,只对绕开 open 的直接构造兜底)。"""
         if self.fell_back or self.tmp_dir is None:
             return None
         if self.old_list is not None:
@@ -610,7 +613,9 @@ class Plan:
         target = _list.list_dir(self.root, self.source, seq)
         if target.exists():
             rec = (self._meta or {}).get("sources", {}).get(self.source)
-            if not (isinstance(rec, dict) and rec.get("list") == seq):
+            referenced = isinstance(rec, dict) and rec.get("list") == seq
+            if not referenced or self._probe_list(
+                    self.root, self.source, seq) is None:
                 shutil.rmtree(target)
         _list.publish(self.tmp_dir, target)
         self.tmp_dir = None

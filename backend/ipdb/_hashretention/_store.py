@@ -37,7 +37,9 @@ from typing import NamedTuple
 import lmdb
 
 from ipdb import _keys
-from ipdb._hashretention import _delta, _list
+# 同包私名走相对 import(Slim gates import-contract 棘轮:绝对私名
+# import 顶破基线;#2396 一审 P1 红检查处置)。
+from . import _delta, _list
 from ipdb._hashretention._index import (
     COMPACT_READ_FACTOR,
     COMPACTION_FACTOR,
