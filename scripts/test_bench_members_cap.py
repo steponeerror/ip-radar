@@ -222,6 +222,84 @@ def test_run_all_shrinks_window_over_budget(tmp_path, monkeypatch):
     assert ("all-f3-c1500", "window_s->120") in shrunk
     assert ("all-f2-c1500", "window_s->120") in shrunk
     assert doc["stop_reason"] is None  # 缩不是停,硬线才是停
+    # 评审 r2 F2:idle-f2 的 wall 是 10 秒(≤ FMT2_IDLE_WALL_S),格式 2 臂
+    # 不许自动减半(缩的只许是预算线那几条窗口 / 样本收缩)
+    assert all(not s["what"].startswith("auto fmt2") for s in doc["shrunk"])
+
+
+# ── 6e. run-all:格式 2 自动减半只在 wall_s > 90 时发生(评审 r2 F2)──
+
+
+def test_run_all_fmt2_auto_halve_only_over_wall_threshold(tmp_path, monkeypatch):
+    """评审 r2 F2:格式 2 空载臂 wall_s > 90 才把余下格式 2 臂样本减半
+    (任务书 §3.6 原文带条件);wall ≤ 90 不缩。"""
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(bcm, "verify_sample",
+                        lambda *a, **k: ([1, 2, 3], 0))
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.0,
+                                         "fadvise_files": 6})
+
+    def _runner(argv):
+        unit = next(a for a in argv if a.startswith("--unit="))
+        name = unit[len("--unit=t43-"):].rsplit("-", 1)[0]
+        # idle-f2-c1500 跑 91 秒(> 90):跨过阈值,余下格式 2 臂要减半
+        wall = (bcm.FMT2_IDLE_WALL_S + 1.0 if name == "idle-f2-c1500"
+                else 1.0)
+        (out / f"{name}.json").write_text(json.dumps({"empty_members": 0}))
+        return 0, wall
+
+    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                         runner=_runner)
+    assert rc == 0
+    doc = json.loads((out / "run-all.json").read_text())
+    autos = [(s["spec"], s["what"]) for s in doc["shrunk"]
+             if s["what"].startswith("auto fmt2")]
+    assert autos, "wall 91 跨过阈值,格式 2 臂要记自动减半"
+    assert all("-f2-" in spec for spec, _ in autos)  # 只减格式 2,不动格式 3
+    warm2 = next(r for r in doc["arms"] if r["spec"] == "warm-f2-c1500")
+    assert warm2["n"] == 1000  # 2000 → 1000
+
+
+# ── 6f. run-all:重跑成功后行顶层 empty_members 同步成新值(评审 r2 F7)─
+
+
+def test_run_all_rerun_success_syncs_top_level_empty_members(tmp_path, monkeypatch):
+    fixture = tmp_path / "table"
+    data = tmp_path / "data"
+    out = tmp_path / "out"
+    _mk_fixture(fixture, data)
+    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
+    monkeypatch.setattr(bcm, "verify_sample",
+                        lambda *a, **k: ([1, 2, 3], 0))
+    monkeypatch.setattr(bcm, "evict_and_check",
+                        lambda *a, **k: {"resident_ratio": 0.0,
+                                         "fadvise_files": 6})
+    empties = [1, 0]  # 首跑哨兵响 1 次,重跑干净
+
+    def _runner(argv):
+        unit = next(a for a in argv if a.startswith("--unit="))
+        base = unit[len("--unit=t43-"):]
+        # 重跑 unit 带 -r- 序号(如 t43-idle-f3-c8192-r-2),先拆掉
+        name = (base.rsplit("-r-", 1)[0] if "-r-" in base
+                else base.rsplit("-", 1)[0])
+        value = empties.pop(0) if empties else 0  # 余下臂都干净
+        (out / f"{name}.json").write_text(
+            json.dumps({"empty_members": value}))
+        return 0, 1.0
+
+    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
+                         runner=_runner)
+    assert rc == 0
+    doc = json.loads((out / "run-all.json").read_text())
+    row = doc["arms"][0]
+    assert row["empty_members"] == 0  # 顶层同步成重跑的新值
+    assert row["rerun"]["empty_members"] == 0
+    assert doc["stop_reason"] is None
 
 
 # ── 6b. _shrink_specs 目标值幂等:二次调用不再减半(评审 r1 P2-1)─────
@@ -391,6 +469,10 @@ def _arm_doc(arm, fmt, cap):
         ],
         "resident_ratio_after_cold": 0.97,
         "resident_end": {"resident_ratio": 0.98},
+        # 评审 r2 F3:有效性前提三键(作废臂判据要看)
+        "empty_members": 0,
+        "resident_ratio_before": 0.0,
+        "memory_max_bytes": cap * 1024 * 1024,
         "rss_peak_mb": 900.0,
         "cgroup": {"memory_peak_bytes": 1_000_000_000,
                    "memory_events": {"max": 1, "oom_kill": 0}},
@@ -436,7 +518,8 @@ def test_summarize_verdict_missing_warm_arm(tmp_path):
     assert bcm.cmd_summarize(tmp_path) == 0
     v = json.loads((tmp_path / "verdict.json").read_text())
     assert v["a_line_all_pass"] is None
-    assert v["missing_arms"] == ["warm"]
+    assert v["missing_arms"] == [{"arm": "warm-f3-c1500",
+                                  "reason": "臂 JSON 不在盘上"}]
     # 臂级布尔照算,只是合判不许报
     assert v["arms"]["idle-f3-c1500"]["pass_a"] is True
 
@@ -481,6 +564,62 @@ def test_resident_before_measured_before_opening_table(tmp_path, monkeypatch):
     assert calls["n"] >= 3  # 开表前 + 冷轮后(extra)+ 结束,至少三次独立读数
     assert doc["resident_ratio_before"] == 0.0  # 开表前那次
     assert doc["resident_ratio_after_cold"] == 0.9  # 冷轮后那次,不是抄 before
+
+
+# ── 8c. verdict 跳过作废臂(评审 r2 F3)──────────────────────────
+
+
+@pytest.mark.parametrize("field,value", [
+    ("empty_members", 5),
+    ("resident_ratio_before", 0.4),
+    ("memory_max_bytes", 1),
+])
+def test_summarize_verdict_skips_invalid_arm(tmp_path, field, value):
+    """评审 r2 F3:作废臂(哨兵响 / 开跑前常驻比非 0 / 帽不符)在盘上时
+    不进 a 线判定:a_line_all_pass 为 None,missing_arms 记臂名与原因,
+    verdict.arms 不收它。"""
+    bad = _arm_doc("idle", 3, 1500)
+    bad[field] = value
+    (tmp_path / "idle-f3-c1500.json").write_text(json.dumps(bad))
+    (tmp_path / "warm-f3-c1500.json").write_text(
+        json.dumps(_arm_doc("warm", 3, 1500)))
+    assert bcm.cmd_summarize(tmp_path) == 0
+    v = json.loads((tmp_path / "verdict.json").read_text())
+    assert v["a_line_all_pass"] is None
+    assert v["arms"].get("idle-f3-c1500") is None  # 作废臂不进 arms
+    assert any(m["arm"] == "idle-f3-c1500" and field in m["reason"]
+               for m in v["missing_arms"])
+    # 好臂照常算臂级布尔,只是合判不给(同缺臂口径)
+    assert v["arms"]["warm-f3-c1500"]["pass_a"] is True
+
+
+# ── 8d. 常驻比 before 写进各臂 b 记录(评审 r2 F3 顺手项)──────────
+
+
+def test_verdict_arm_record_carries_resident_ratio_before(tmp_path):
+    (tmp_path / "idle-f3-c1500.json").write_text(
+        json.dumps(_arm_doc("idle", 3, 1500)))
+    assert bcm.cmd_summarize(tmp_path) == 0
+    v = json.loads((tmp_path / "verdict.json").read_text())
+    assert v["arms"]["idle-f3-c1500"]["resident_ratio_before"] == 0.0
+
+
+# ── 4b. 每查撞帽读数:events max 读不到记 None,不记 0(评审 r2 F6)─
+
+
+def test_round_extra_events_max_missing_is_none(monkeypatch):
+    monkeypatch.setattr(bcm, "read_cgroup",
+                        lambda cg: {"memory_current_bytes": None,
+                                    "memory_events": {}})
+    monkeypatch.setattr(bcm.bqs, "_resident_stats",
+                        lambda files: {"resident_ratio": 0.0})
+    tb = _SizeTable({1: 1})
+    probe = bcm.TableProbe(tb, {"10.0.0.1": 1})
+    probe.lookup("10.0.0.1")  # 计时段内至少一次查询,q ≥ 1
+    extra = bcm._round_extra(probe, "/sys/fs/cgroup/fake", [],
+                             mem=lambda: 8000)
+    entry = extra()
+    assert entry["cgroup_events_max"] is None
 
 
 def test_cap_preflight_probe_strips_cgroup_line():

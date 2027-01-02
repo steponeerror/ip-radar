@@ -33,8 +33,9 @@ cProfile 够用),psutil 不用(/proc 自给)。
   # 汇总(任意处):结果目录 → summary.md + verdict.json
   $PY ../scripts/bench_members_cap.py summarize --out <同上>
 退出码:run = 0 正常 / 2 不在帽下(或 empty_members 哨兵响);run-all =
-0 全部臂落盘且无跳臂 / 1 有臂被跳(清页核对不过)或中途停(哨兵两响 /
-超硬线)/ 2 预检不过(preflight、夹具、采样);summarize = 0。
+0 全部臂落盘且无跳臂 / 1 有臂被跳(清页核对不过)、中途停(哨兵两响 /
+超硬线)或臂 JSON 没写出(看 arms 里 json_written: False)/ 2 预检不过
+(preflight、夹具、采样);summarize = 0。
 量具不替读数找理由,读数报告由 summarize 之后的分析写。
 """
 from __future__ import annotations
@@ -81,6 +82,8 @@ SEED = 2221
 SHRINK_WINDOW_S = 120.0  # 窗口臂的目标窗口
 SHRINK_N_FMT3 = 50_000   # 格式 3 样本的目标(100,000 → 50,000,只一步)
 SHRINK_N_FMT2 = 1_000    # 格式 2 样本的目标(下限 1,000)
+FMT2_IDLE_WALL_S = 90.0  # 格式 2 空载臂 wall_s 阈值:超过才自动减半余下
+# 格式 2 臂(任务书 §3.6「若它的 wall_s > 90 秒」;评审 r2 F2:≤ 90 不缩)
 
 SAMPLE_FILE = "sample.u32"
 
@@ -332,7 +335,9 @@ def _round_extra(probe: TableProbe, cg, face_files, mem=None):
             "mem_avail_mb": mem(),
             "cgroup_current_mb": round(cgd["memory_current_bytes"] / (1024 * 1024), 1)
             if cgd["memory_current_bytes"] is not None else None,
-            "cgroup_events_max": cgd["memory_events"].get("max", 0),
+            # 读不到 max 记 None,不记 0(评审 r2 F6:0 = 撞帽 0 次 =
+            # 「帽没起作用」,把「读不到」说成「没撞」是假清白)
+            "cgroup_events_max": cgd["memory_events"].get("max"),
         }
         if not state["cold_done"]:
             entry["resident_after_cold"] = bqs._resident_stats(face_files)
@@ -627,8 +632,9 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
                 preflight=True) -> int:
     """驱动:采样 + 预核 → 逐臂「清页 → 核对常驻为 0 → systemd-run 起
     run」→ 收尾 cleanup_stale → 写 run-all.json。预算线内按固定顺序缩,
-    硬线外跳过;缩与跳全部记档。退码:0 全部臂落盘且无跳臂;1 有臂被跳
-    或中途停(run-all.json 照写,看 skipped / stop_reason);2 预检不过。
+    硬线外跳过;缩与跳全部记档。退码:0 全部臂落盘且无跳臂;1 有臂被跳、
+    中途停或臂 JSON 没写出(run-all.json 照写;跳与停看 skipped /
+    stop_reason,没写出看 arms 里 json_written: False);2 预检不过。
     runner / evict 是测试缝。"""
     fixture, data, out = Path(fixture), Path(data), Path(out)
     if only:
@@ -763,15 +769,14 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
             break
         if elapsed >= budget_s:
             shrunk_plan = _shrink_specs(rest, shrunk)
-            rest_names = {_spec_name(s) for s in rest}
             plan = plan[:idx] + shrunk_plan
             spec = plan[idx]
-            if _spec_name(spec) != name:
-                name = _spec_name(spec)
         spec = dict(spec)
-        # 自动规则:格式 2 @ 1.5 GB 空载臂 wall_s > 90 → 余下格式 2 臂样本减半
-        if (fmt2_idle_wall is not None and spec["fmt"] == 2
-                and spec["cap_mb"] == CAP_MAIN):
+        # 自动规则:格式 2 @ 1.5 GB 空载臂 wall_s > 90 才把余下格式 2 臂
+        # 样本减半(评审 r2 F2:wall ≤ 90 不缩,条件照任务书 §3.6 原文)
+        if (fmt2_idle_wall is not None
+                and fmt2_idle_wall > FMT2_IDLE_WALL_S
+                and spec["fmt"] == 2 and spec["cap_mb"] == CAP_MAIN):
             half = max(1000, spec["n"] // 2)
             if half < spec["n"]:
                 spec["n"] = half
@@ -800,7 +805,6 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
         argv = _systemd_argv(unit, spec["cap_mb"], run_args)
         row = {"spec": name, "unit": unit, "n": spec["n"],
                "window_s": spec.get("window_s")}
-        t0 = time.monotonic()
         rc, wall = runner_fn(argv)
         row["rc"] = rc
         row["wall_s"] = round(wall, 3)
@@ -854,6 +858,9 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
                 if doc2 is None or doc2.get("empty_members"):
                     stop_reason = "empty_members 哨兵两响,停(任务书 §0)"
                     break
+                # 重跑成功:顶层 empty_members 同步成新值(评审 r2 F7:
+                # 旧值只该活在首跑读数里,新值不许只藏在 rerun 子键)
+                row["empty_members"] = doc2.get("empty_members")
             if name == f"idle-f2-c{CAP_MAIN}":
                 fmt2_idle_wall = wall
     if not only_set:
@@ -868,7 +875,7 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
             cleanup_error = None
     else:
         stale_removed = None
-        cleanup_error = "only 模式跳过收尾清扫"
+        cleanup_error = None  # only 模式没跑收尾清扫,无错可记
     run_doc = {
         "schema": SCHEMA, "kind": "members-cap-run-all",
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -882,7 +889,7 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
         "arms": arm_rows, "skipped": skipped, "shrunk": shrunk,
         "stop_reason": stop_reason,
         "cleanup_stale_removed": stale_removed,
-        "cleanup_error": cleanup_error if not only_set else None,
+        "cleanup_error": cleanup_error,
     }
     (out / "run-all.json").write_text(
         json.dumps(run_doc, indent=1, ensure_ascii=False) + "\n")
@@ -1000,11 +1007,28 @@ def cmd_summarize(out) -> int:
                "note": "判据出处 rulings-2027-01-02-0455 Q1:(a) 常驻比 ≥ 95%、"
                        "每查缺页 ≤ 0.05、p95 ≤ 500 µs 三条一起判;(b) p95 ≤ 150 µs "
                        "备查。只对格式 3 的空载 / 保温臂热轮中位算。缺任一臂 "
-                       "a_line_all_pass 记 null 并列 missing_arms(评审 r1 P1:无证据 ≠ 清白)。",
+                       "a_line_all_pass 记 null 并列 missing_arms(评审 r1 P1:无证据 ≠ 清白);在盘上 "
+                       "但作废的臂(哨兵响 / 开跑前常驻比非 0 / 帽不符)同记 missing_arms 带原因,"
+                       "不进 a 线(评审 r2 F3)。",
                "arms": {}, "a_line_all_pass": None, "missing_arms": []}
     a_arms = {}
+    invalid_arms = []  # 在盘上但有效性前提不过的臂(评审 r2 F3:作废臂
+    # 不许进 a 线判定 —— 哨兵两响停掉后的旧 JSON、--only 冒烟覆盖后残留
+    # 的旧臂,都算「无证据 ≠ 清白」的反面:有证据但证据作废)
     for d in docs:
         if d["fmt"] != 3 or d["arm"] not in ("idle", "warm"):
+            continue
+        name = f"{d['arm']}-f{d['fmt']}-c{d['cap_mb']}"
+        cap_bytes = int(d["cap_mb"]) * 1024 * 1024
+        bad = []
+        if d.get("empty_members"):
+            bad.append(f"empty_members={d.get('empty_members')}(哨兵响,任务书 §0 作废)")
+        if d.get("resident_ratio_before") != 0.0:
+            bad.append(f"resident_ratio_before={d.get('resident_ratio_before')} ≠ 0.0(开跑前成员面已在页缓存)")
+        if d.get("memory_max_bytes") != cap_bytes:
+            bad.append(f"memory_max_bytes={d.get('memory_max_bytes')} ≠ cap_mb×1024²={cap_bytes}(帽不符)")
+        if bad:
+            invalid_arms.append({"arm": name, "reason": "; ".join(bad)})
             continue
         hot = d["rounds"][1:]
         p95s = [r["p95_us"] for r in hot if r.get("p95_us") is not None]
@@ -1014,6 +1038,7 @@ def cmd_summarize(out) -> int:
         fq_med = round(statistics.median(fqs), 4) if fqs else None
         ratio = d.get("resident_ratio_after_cold")
         b = {
+            "resident_ratio_before": d.get("resident_ratio_before"),
             "resident_ratio_after_cold": ratio, "resident_ge_95":
             ratio is not None and ratio >= 0.95,
             "faults_per_query_median": fq_med, "faults_le_0_05":
@@ -1029,10 +1054,11 @@ def cmd_summarize(out) -> int:
             a_arms[d["arm"]] = b
     # 评审 r1 P1:两臂(空载 + 保温)都在才判 all;缺一臂 = 证据不全,
     # 不许把「只有一臂」当全过(保温臂被跳 / 探针被 OOM 杀 / 哨兵两响停
-    # 都会只剩空载臂)
-    missing = [a for a in ("idle", "warm") if a not in a_arms]
-    verdict["missing_arms"] = missing
-    if missing:
+    # 都会只剩空载臂)。评审 r2 F3:作废臂同记进 missing_arms,带原因。
+    missing = [{"arm": f"{a}-f3-c{CAP_MAIN}", "reason": "臂 JSON 不在盘上"}
+               for a in ("idle", "warm") if a not in a_arms]
+    verdict["missing_arms"] = missing + invalid_arms
+    if missing or invalid_arms:
         verdict["a_line_all_pass"] = None
     else:
         verdict["a_line_all_pass"] = all(a_arms[a]["pass_a"]
