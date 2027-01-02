@@ -1,4 +1,4 @@
-"""声明文件与数据目录源的唯一主人(原 ``ipdb/_declarations.py``,#1797 起)。
+"""声明文件与数据目录源的唯一主人(原 ``ipdb/_declarations.py``,#1795 T1 起)。
 
 - 职责:读 YAML 声明文件(一源一文件),校验后编译成与 Python 源类同构的
   IpListSource / CsvSource 动态类实例,并入发现期;只读,不下载、不重建、不写文件。
@@ -3310,10 +3310,6 @@ def main(argv: list[str] | None = None) -> int:
     return 1 if errors else 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 # 包外出口(种子 = 生产调用方今天实际用的名字,#2388 波7,design-revised §2.3):
 # 门 --suggest _declarations 进 master 后可复核。main 不进 __all__
 #(-m 走 __main__.py 壳,不经属性)。
@@ -3325,6 +3321,7 @@ __all__ = [
     "record_data_error",           # ipdb/_registry.py(#2388 波7)
     "scan_data_sources",           # ipdb/_registry.py(#2388 波7)
     "_data_source_classes",        # ipdb/_registry.py(#2388 波7)
+    "_OUR_DATA_MODULES",           # ipdb/_registry.py(#2388 波7)
     # validate_source / metadata_problems 不在种子:生产调用方(_registry)是
     # 从 ipdb._validate import 的,不是从本包(任务书 §4 清单笔误,现量改正)。
     "repo_decl_dir",               # ipdb/_source_categories.py 经 import_module 取属性(#2388 波7)

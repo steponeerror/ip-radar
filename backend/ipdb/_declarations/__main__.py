@@ -4,4 +4,5 @@ import sys
 
 from ipdb._declarations import main
 
-sys.exit(main())
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2213,3 +2213,19 @@ def test_validate_skip_records_without_rewarn(tmp_path, caplog):
                                  skipped_out=rec)
     assert scanned == [] and caplog.records == []
     assert len(rec) == 1 and "已跳过" in rec[0]["reason"]
+
+
+# ── #2388 波7(裁决 round2 Q5):算出的数据目录 == $IP_RADAR_DATA_DIR 或
+# 文档缺省值 <backend>/data;数据目录声明的源 = 私源(rulings Q4,
+# docs/research/2026-12-21-config-driven-sources/rulings.md)。真路径不指
+# tmp:本波 __file__ 改 parents[1],repo 声明目录必须回指 backend/ipdb/sources.d。
+def test_data_dir_is_env_or_doc_default(tmp_path, monkeypatch):
+    from ipdb import _paths
+
+    monkeypatch.setenv("IP_RADAR_DATA_DIR", str(tmp_path))
+    assert _paths.data_dir() == tmp_path
+    assert decl.data_decl_dir(_paths.data_dir()) == tmp_path / "sources.d"
+    monkeypatch.delenv("IP_RADAR_DATA_DIR")
+    assert _paths.data_dir() == Path(_paths.__file__).resolve().parent.parent / "data"
+    assert decl.repo_decl_dir() == (
+        Path(decl.__file__).resolve().parent.parent / "sources.d")

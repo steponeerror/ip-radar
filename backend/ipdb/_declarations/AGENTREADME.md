@@ -6,4 +6,6 @@
 
 **与数据目录 `sources.d/` 的关系**:仓内声明目录 `ipdb/sources.d/`(公开源,走 PR)任一文件校验失败 → 启动即炸;数据目录 `$DATA_DIR/sources.d/`(部署者自己的源)单文件失败 → 记错、跳过、继续启动,错误清单在 `declaration_errors`。逐行解析规则与字段词汇表的用户文档在 [../sources.d/README.md](../sources.d/README.md)。
 
+**私源规则**:数据目录声明的源 = 私源(出处:`docs/research/2026-12-21-config-driven-sources/rulings.md` Q4)——不进匿名缺省集、导出、评估基准、公开源数,按 key 显式勾选才可用。
+
 **改它先读**:`tests/source_infra/test_declarations.py`(行为契约与对拍);进源流程与许可闭集见 `doc/SOURCE-ADMISSION.md`。许可闭集 `ALLOWED_LICENSES` 由 `scripts/check_data_license.py` 按 AST 读取,消费方别处不放。
