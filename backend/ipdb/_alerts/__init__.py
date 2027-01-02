@@ -1,4 +1,11 @@
-# backend/ipdb/_alerts.py — 源活性告警:存储层 + 节奏计算 + 判定状态机 + 推送出口(Task 1-4)
+# backend/ipdb/_alerts/__init__.py — 源活性告警:存储层 + 节奏计算 + 判定状态机 + 推送出口(Task 1-4)
+"""告警包(单文件包,波 3 由 _alerts.py 原样搬入,工单 #2388)。
+
+职责:告警推送与故障摘要(lark 事件去重、磁盘检查、周期调度入口)。
+入口:包外只用 __all__ 里的名字;包内互调不在此列。
+改它先读:backend/tests/alerts/ 与文档仓 design-revised.md §2.1。
+不要放:推送渠道实现细节之外的解析逻辑。
+"""
 """update_events 事件表、节奏推导与 evaluate 状态机(stdlib sqlite3 同步,每次操作新连接)。
 
 事件历史恒开,与通知无关(约束 2):scheduler 每轮扫描按数据文件 mtime 对
@@ -67,11 +74,11 @@ from contextlib import closing
 from pathlib import Path
 from typing import Callable, Sequence
 
-from . import _paths
+from .. import _paths
 
 logger = logging.getLogger(__name__)
 
-# 固定参数不设旋钮(约束 8):90d 滚动窗口/清理、min events=5、K=4、
+# 固定参数不设旋钮(约束 8)——90d 滚动窗口/清理、min events=5、K=4、
 # fail≥2(#371 阈值 3→2:两连败即告,失败原因随文案,人看一眼能定位)、24h 重发
 _WINDOW_S = 90 * 86400
 _MIN_EVENTS = 5
@@ -656,7 +663,7 @@ def content_stall_threshold_h(stale_days: int,
     """
     if declared_days is not None:
         return float(declared_days * 24)
-    from ._scheduler import _period_of
+    from .._scheduler import _period_of
     period_h = _period_of(
         stale_days if stale_days is not None else 7,
         refresh_period_h) / 3600.0
@@ -721,7 +728,7 @@ def failure_summary_stale(now: float | None = None) -> bool:
     anchor = _failure_summary_flushed_at
     if anchor is None:
         try:
-            from ._ops_store import ops_root
+            from .._ops_store import ops_root
             f = ops_root() / "failure-summary.json"
             anchor = f.stat().st_mtime if f.exists() else None
         except Exception:
@@ -748,8 +755,8 @@ def record_failure(source: str, stage: str, *, at: float,
     error_tail 入库前过 redact_url_in_text(URL query 整体打码,历史上
     OTX 与 IP2PROXY token 各泄过一次)再把连续空白折成单空格、截 200 字。
     """
-    from ._fail_classify import classify_failure
-    from ._sources._download import redact_url_in_text
+    from .._fail_classify import classify_failure
+    from .._sources._download import redact_url_in_text
     category, family = classify_failure(stage, exc_type, error_code, error_text)
     tail = " ".join(redact_url_in_text(error_text or "").split())[:200]
     global _failure_summary_dirty
@@ -963,7 +970,7 @@ def evaluate(snapshots: list[dict], now: float,
     给路径才查:>35d 或文件缺 → 伪源 "monthly-eval" 计入 _EVAL_ROUND
     行,重发抑制循同一 24h 机制;年龄只认文件 mtime,不信管线自报。
     """
-    from ._sources import _freshness
+    from .._sources import _freshness
 
     inserts: list[tuple[str, str]] = []
     refires: list[tuple[str, str]] = []
@@ -1800,3 +1807,13 @@ def lark_event_record(event_id: str, response: dict) -> None:
         conn.execute("INSERT OR REPLACE INTO lark_events VALUES (?,?,?)",
                      (event_id, _time.time(),
                       json.dumps(response, ensure_ascii=False)))
+
+
+# ── 包出口(#2388 波 3:单文件包,包外只用 __all__ 里的名字)──
+__all__ = [
+    "push",               # 告警推送出口(startup.py 推送装配门,#2388 波 3)
+    "failure_summary",    # 故障摘要(main.py 组合根,#2388 波 3)
+    "lark_event_record",  # lark 事件去重记账(routers/ops.py 回调写面,#2388 波 3)
+    "lark_event_seen",    # lark 事件去重查询(routers/ops.py 回调读面,#2388 波 3)
+    "_fmt_hours",         # 时长文案(startup.py 分档转写,#2388 波 3)
+]

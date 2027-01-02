@@ -64,9 +64,9 @@ const EVOLVE_CAP_CNY = Number(process.env.EVOLVE_SPEND_CAP_CNY || 200);
 const MAX_LINES = 30; // 票面:markdown ≤30 行
 
 // —— #550 节拍读数阈(日报是人的通道,阈值独立于机器告警)——
-// 月轮心跳:生产机器告警阈 35 天(backend/ipdb/_alerts.py _EVAL_ROUND_THRESHOLD_H);
+// 月轮心跳:生产机器告警阈 35 天(backend/ipdb/_alerts/__init__.py _EVAL_ROUND_THRESHOLD_H);
 // 日报 30 天提前喊人。质量契约(变异自检+事故回放,--quality-contract 报告
-// quality-report-*.json 的 mtime):没有机器告警(_alerts.py 只有月轮心跳告警),
+// quality-report-*.json 的 mtime):没有机器告警(_alerts/__init__.py 只有月轮心跳告警),
 // 日报是唯一通道;阈值取同一个数 35 天(#550 评审建议改6 措辞订正)。
 export const HEARTBEAT_RED_H = 30 * 24;
 export const QUALITY_RED_H = 35 * 24;
