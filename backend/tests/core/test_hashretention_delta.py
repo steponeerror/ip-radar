@@ -389,23 +389,40 @@ def test_delta_fallback_does_not_reemit_passed_rows(tmp_path, caplog):
     ids = [r["e"]["id"] for r in out]
     assert ids.count(1) == 1                            # 违规前已放行的键 1 不重复
     assert sorted(ids) == [1, 2, 3]                     # 全量轮其余键各一遍
+    assert plan.passed == 3                             # passed 全程计数 = 组数(P2-A)
     plan.close()
 
 
 def test_delta_build_list_empty_baseline(tmp_path):
-    """OCR-2376-2:空基线 3 组 → 返回 3、tmp_dir 里 3 条、值 = 指纹 ‖
-    hash_prefix(写环境初始化由 scan 路径带上)。"""
-    rows = [_row(1), _row(2), _row(3)]
+    """OCR-2376-2:空基线 3 组(键 2 是两行同键组)→ 返回 3、tmp_dir 里
+    3 条、值 = 指纹 ‖ hash_prefix(写环境初始化由 scan 路径带上);
+    条数按组数、不按行数(评审件 P2-D)。"""
+    g1, g2, g3 = [_row(1)], [_row(2, side="a"), _row(2, side="b")], [_row(3)]
+    rows = g1 + g2 + g3
     plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
     assert plan.build_list(lambda: iter(rows),
                            stop_requested=lambda: False) == 3
     assert plan.tmp_dir is not None
     with _list.open_list_read(plan.tmp_dir).begin() as txn:
         assert txn.stat()["entries"] == 3
-        for r in rows:
-            assert txn.get(_digest(r["k"])) == _expect_fp([r]) + hash_prefix(r["k"])
+        for g in (g1, g2, g3):                          # 组值 = 整组指纹 ‖ hash_prefix
+            assert txn.get(_digest(g[0]["k"])) == _expect_fp(g) + hash_prefix(g[0]["k"])
     plan.close()
     assert _no_tmp_left(tmp_path)
+
+
+def test_delta_build_list_out_of_order_raises(tmp_path, caplog):
+    """M1(OCR-2376-1r2):空基线喂入失序 → build_list 抛 RetentionError
+    (没有清单可发布,不能静默返回正数条数)、fell_back 置位、半截
+    临时目录已删、日志有 feed order violated。"""
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR), pytest.raises(RetentionError):
+        plan.build_list(lambda: iter([_row(2), _row(1)]),
+                        stop_requested=lambda: False)
+    assert plan.fell_back is True
+    assert plan.tmp_dir is None and _no_tmp_left(tmp_path)
+    assert "feed order violated" in caplog.text
+    plan.close()
 
 
 def test_delta_stop_requested_cleans_up(tmp_path):
@@ -438,6 +455,8 @@ def test_delta_stop_requested_cleans_up(tmp_path):
                          stop_requested=stop_after_first2)
     assert plan2.tmp_dir is None
     assert _no_tmp_left(tmp_path)
+
+
 
 
 # ── S2b(票 #2358):基线判定(Plan.open)+ 两道守卫(bind / 抽样 / 条数)──

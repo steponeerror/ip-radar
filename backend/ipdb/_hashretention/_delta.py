@@ -4,7 +4,9 @@ docs/reports/2026-12-29-hash-retention-scale/design-hashret-delta-2027-01-02.md
 内容指纹,和旧清单两游标归并成四类——只在喂入(pass)/ 只在旧清单(gone)/
 指纹同(untouched)/ 指纹异(pass)——pass 与 untouched 同时把 (摘要, 指纹
 ‖ 前缀) 写进新清单。空基线 = 全部放行;喂入摘要倒退或重复时这一轮改成
-全程放行、不发布清单(顺序守卫,错误只打日志)。
+全程放行、不发布清单(顺序守卫,错误只打日志;`build_list` 在这条
+路上抛 `RetentionError`——没有清单可发布,静默返回条数会让调用方
+拿正数去发布空轮)。
 
 S2b(票 #2358)补三件:基线判定(`Plan.open`,meta 里该源的清单序号
 目录打得开才给旧清单;N 打不开试 N−1)、两道守卫(`Plan.bind` 注入
@@ -249,10 +251,9 @@ class Plan:
         rows = 该组原始行 dict 列表(gone 时为空);digest = 32 字节摘要;
         value = 16 字节指纹 ‖ hash_prefix。pass / untouched 同时把
         (digest, value) 写进新清单;gone 不写。扫完把写环境 seal 好等
-        调用方发布。
-
-        经 `open()` 建的 plan、基线是 list 时,第一次拉行先过两道守卫
-        (没有 bind 过 → RetentionError,不许静默跳过守卫)。"""
+        调用方发布。经 `open()` 建的 plan、基线是 list 时,第一次拉行
+        先过两道守卫(没有 bind 过 → RetentionError,不许静默跳过
+        守卫)。"""
         if self._managed and self.old_list is not None:
             if self._probes is None:
                 raise RetentionError(
@@ -268,7 +269,7 @@ class Plan:
     def filter(self, feed: Callable[[], Iterator[dict]], *,
                stop_requested: Callable[[], bool]) -> Iterator[dict]:
         """钩子用(设计稿 §4.2 第 1 步):yield 放行行;untouched 不
-        yield;gone 交给 S2b 写 gone.bin(本票只计数)。每 10,000 组
+        yield;gone 流式追加写 `gone.bin`(S2b)。每 10,000 组
         `heartbeat_stage("plan", n)`(在 scan 里发);每组头
         stop_requested() 为真 → raise SystemExit(1)(与 apply_round
         主循环的安全点同一个异常,#2344 口径)。"""
@@ -294,23 +295,27 @@ class Plan:
                    stop_requested: Callable[[], bool]) -> int:
         """S6 的 build-list 用:空基线扫一遍只产清单,返回条数;发布与
         写 meta 由调用方做(任务书接口面)。收敛到 `scan` 的空基线路径
-        (自带写环境初始化、顺序守卫与异常收摊),不另写循环。"""
+        (自带写环境初始化、顺序守卫与异常收摊),不另写循环。喂入失序
+        触发回退时抛 `RetentionError`:半截清单已删,没有东西可发布
+        (OCR-2376-1r2、评审件 M1)。"""
         n = 0
         try:
-            for action, *_ in self.scan(feed):    # old_list=None → 全 pass、写清单
+            for _ in self.scan(feed):             # old_list=None → 全 pass、写清单
                 if stop_requested():
                     raise SystemExit(1)
-                if action != "gone":
-                    n += 1
+                n += 1
+            if self.fell_back:
+                raise RetentionError(
+                    f"hash-retention delta {self.source}: build-list feed out "
+                    "of order; list discarded, nothing to publish")
             return n
         except BaseException:
             self.close()
             raise
 
     def close(self) -> None:
-        """关写环境与 gone.bin 句柄;没发布的临时目录删掉(设计稿 §3.2:
-        半截清单不是任何版本的候选)。已发布的目录已被 rename 走,这里
-        自然找不着。"""
+        """关写环境;没发布的临时目录删掉(设计稿 §3.2:半截清单不是
+        任何版本的候选)。已发布的目录已被 rename 走,这里自然找不着。"""
         self._close_gone_file()
         if self._txn is not None:
             self._txn.abort()
@@ -326,7 +331,6 @@ class Plan:
 
     def _merge(self, feed, old) -> Iterator[tuple[str, list, bytes, bytes]]:
         """两游标归并(设计稿 §4.2 第 2 步的四行表)+ 顺序守卫。"""
-        self._start_list()
         n = 0
         prev_d: bytes | None = None
         # 违规前以 pass 放出过的摘要集合(只记 pass;untouched 组经
@@ -334,23 +338,30 @@ class Plan:
         # 回退重扫时 `_full_pass` 跳过这些摘要,否则违规前已交给下游的
         # 组会被再放一遍——同一证据进库两遍,违反哲学 3「宁少算,勿多
         # 算」与设计稿 §8.1「全量轮与今天逐字节相同」,verify 抓不到
-        # (评审件 PR #2376 P1 第三条;主会话 2027-01-02 裁:接受内存代
-        # 价,空基线最坏 450 万条 ≈ 150–400 MB,只在失序回退这条罕见路
-        # 径上发生,3 GB prlimit 内)。
+        # (评审件 PR #2376 P1 第三条)。内存代价按对象布局推算约
+        # 0.4–0.65 GB(450 万条),tracemalloc 实测 100 万个
+        # os.urandom(32) 建 set ≈ 94 MiB、折合每条约 99 B,×4.53 ≈
+        # 0.42 GiB,在推算区间内(未对 450 万条实测;主会话 2027-01-02
+        # 裁:接受)。实际暴露面只在失序回退这条罕见路径上,3 GB
+        # prlimit 内。
         emitted: set[bytes] = set()
         try:
+            self._start_list()
             for rows, d, value in _GroupFeed(feed()).groups():
+                # 顺序守卫:摘要倒退或同摘要第二次出现 → 改全程放行、
+                # 不发布清单(一旦开始丢组就不能回头,宁可这一轮全量)。
                 if prev_d is not None and d <= prev_d:
                     _log.error("hash-retention delta %s: feed order violated "
                                "at group %d; falling back to full pass",
                                self.source, n + 1)
                     self._abort_list()
                     self.fell_back = True
-                    self.untouched = self.passed = self.gone = 0
+                    # passed 不清零:违规前已放行的组下游确实收到过,
+                    # 回退轮 `_full_pass` 恰好跳过它们,全程计数 = 组数
+                    # (接口面「passed(组数)」,评审件 P2-A)。
+                    self.untouched = self.gone = 0
                     yield from self._full_pass(feed, start=n, skip=emitted)
                     return
-                # 顺序守卫:摘要倒退或同摘要第二次出现 → 改全程放行、
-                # 不发布清单(一旦开始丢组就不能回头,宁可这一轮全量)。
                 n += 1
                 if n % HEARTBEAT_EVERY == 0:
                     _lmdb.heartbeat_stage("plan", n)
@@ -367,8 +378,6 @@ class Plan:
                     action = "pass"           # 内容变了
                 if old is not None and old[1][0] and old[1][1] == d:
                     self._advance_old(old)    # 配对消费,旧游标前移
-                # 这里 action 只可能是 pass / untouched:摘要比 d 小的
-                # 旧键在上面 while 里已当 gone 放完;gone 计数不进此分支。
                 if action == "pass":
                     self.passed += 1
                     emitted.add(d)
@@ -472,7 +481,7 @@ class Plan:
     def _guard_count(self) -> tuple[bool, str]:
         """守卫②:meta 记的 stats_count == 索引旁证 .count 的整数
         (#2358 任务书;索引被整体换过时对不上)。任一缺席 / 读不出 →
-        不过(旁证缺席是另一类故障,verify / 重建兜底,这里不猜)。"""
+        不过(旁证缺席是另一类故障,verify / 重建兑底,这里不猜)。"""
         n_meta = (self._meta.get("stats_count")
                   if isinstance(self._meta, dict) else None)
         if not isinstance(n_meta, int) or isinstance(n_meta, bool):
@@ -534,7 +543,10 @@ class Plan:
     # ── 旧清单只读游标 ──────────────────────────────────────────
 
     def _open_old(self):
-        """旧清单的只读句柄(共享句柄,不关)→ (读事务, 状态盒);状态盒
+        """旧清单的只读句柄(`open_list_read` 是进程级同路径共享 env,
+        收尾只 abort 读事务、不 close,强引用随 Plan 交 refcount 回收;
+        OCR-2376-1r3:显式 close 会抽掉同进程其他持有者脚下的句柄)
+        → (读事务, 状态盒);状态盒
         = [是否还有, 当前摘要, 当前值, 游标]。打不开(lmdb.Error)→
         RetentionError 让轮失败(设计稿 §4.2:清单中途读坏抛
         RetentionError,摘 list 的事在 S3);此时什么都没落盘。"""
