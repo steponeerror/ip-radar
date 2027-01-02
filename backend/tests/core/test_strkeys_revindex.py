@@ -561,7 +561,9 @@ def test_backup_rehearsal_check_envs_passes_on_real_indexed_keystore(
     src = _FakeSrc(tmp_path, rows)
     staged = _build(src)
     assert staged.reverse_index is not None
-    script_dir = Path(_strkeys.__file__).resolve().parents[2] / "scripts"
+    # 包搬深一层(#2388 波5):_strkeys 从 ipdb/_strkeys.py 变 ipdb/_strkeys/__init__.py,
+    # parents 多跳一级才回仓根
+    script_dir = Path(_strkeys.__file__).resolve().parents[3] / "scripts"
     sys_path = list(sys.path)
     sys.path.insert(0, str(script_dir))
     try:

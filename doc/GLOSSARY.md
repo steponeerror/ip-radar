@@ -85,9 +85,9 @@
 
 ## 查询(#1013,2026-12-09)
 
-- **查询对象**:一次查询要认的东西——IP、域名、URL、文件哈希都算;批量里每行先按 IP 认,认不出再按域名 / URL / 文件哈希认。分型规则(`_keys.recognize` 及它用的「标准写法」规则)的任何改动等于证据索引格式改动,必须同时升 `KEYS_FORMAT_REV` 让存量证据索引重建(#2195 裁决第 9 条,2026-12-29)。出处:backend/ipdb/_keys.py(recognize)、backend/ipdb/_strkeys.py(KEYS_FORMAT_REV)
+- **查询对象**:一次查询要认的东西——IP、域名、URL、文件哈希都算;批量里每行先按 IP 认,认不出再按域名 / URL / 文件哈希认。分型规则(`_keys.recognize` 及它用的「标准写法」规则)的任何改动等于证据索引格式改动,必须同时升 `KEYS_FORMAT_REV` 让存量证据索引重建(#2195 裁决第 9 条,2026-12-29)。出处:backend/ipdb/_keys.py(recognize)、backend/ipdb/_strkeys/__init__.py(KEYS_FORMAT_REV)
 - **标准写法**:一个查询对象整理成统一写法后的样子——域名小写去尾点(非 ASCII 标签转 xn--)、URL 只收 http/https 并去掉缺省端口与用户名密码、文件哈希去掉算法前缀、按长度定算法(带前缀时前缀要与长度对得上,对不上不收),写成「算法:小写十六进制」;证据索引与查询都用这份形态。出处:backend/ipdb/_keys.py(normalize_domain / normalize_url / normalize_hash)
-- **证据索引**:每个源一个小库,存「域名 / URL / 文件哈希 → 证据行」;源声明 `has_keys` 后在重建时顺带写入,查询靠它给非 IP 的输入找证据。出处:backend/ipdb/_strkeys.py
+- **证据索引**:每个源一个小库,存「域名 / URL / 文件哈希 → 证据行」;源声明 `has_keys` 后在重建时顺带写入,查询靠它给非 IP 的输入找证据。出处:backend/ipdb/_strkeys/__init__.py
 - **主域名**:一个子域名所归属的、个人或单位可以自己注册的那一级域名(`a.b.example.com` 的主域名是 `example.com`),按公共后缀列表划界;正式译名见上方「改名对照」该行的括注。出处:backend/ipdb/_psl.py(registrable_domain)
 - **公共后缀列表**:Public Suffix List——Mozilla 维护的公共后缀清单(`com.cn`、`co.uk` 这类——可以在它下面直接注册名字的后缀),判主域名时用它划界;随仓快照落盘。出处:backend/ipdb/_data/public_suffix_list.dat、backend/ipdb/_psl.py(registrable_domain)
 - **关联项**:结果里与查询对象相关、可点过去接着查的条目(详情面板现称「关系」段,#1103 起关联项段并进关系段);出处:frontend/src/api.ts(RelationRef)与 frontend/src/components/RelationsSection.tsx(RelationsSection)
@@ -105,7 +105,7 @@
 
 - **epoch**:一次 rebuild 产出的不可变数据目录(`<base>.<n>`),建后永不原地写。出处:backend/ipdb/_sources/_lmdb.py(epoch helpers)
 - **重建判定规则**:判断一份数据要不要整族重建的固定规则。族是否必须重物化的判定 `needs_convert(raw, base)`,三腿(三个条件,任一成立即触发):ptr 缺失 ∨ harvest 版本戳不匹配 ∨ ptr mtime < raw mtime;数据未变+代码未变 = False(增量跳写),任一腿触发 = True(真重建)。出处:_lmdb.py:372(needs_convert,ADR 0009)
-- **harvest 版本戳**:`.rev` sidecar 里存的 harvest 代码代号(rebuild 原子盖章),对照 `HARVEST_REV` 常量;任何 harvest 语义改动必须 bump 常量,否则代码演进静默休眠(2026-10-10/2026-10-25 两起事故判例;存量族缺 .rev = 不匹配 → 首跑自愈重建)。带证据索引的源的小库(`<原始文件名>.strkeys.lmdb`)自 ADR 0031 起走同一套:重建提交时在 `.count` 之后、`.ptr` 之前盖自己的代号 `KEYS_FORMAT_REV`;代号缺失或不等的小库,下次启动时排一次后台重建。出处:_lmdb.py:337(HARVEST_REV)、:325(rev_path,ADR 0009)、_strkeys.py(KEYS_FORMAT_REV)、_registry.py(keys_rebuild_reason,ADR 0031)
+- **harvest 版本戳**:`.rev` sidecar 里存的 harvest 代码代号(rebuild 原子盖章),对照 `HARVEST_REV` 常量;任何 harvest 语义改动必须 bump 常量,否则代码演进静默休眠(2026-10-10/2026-10-25 两起事故判例;存量族缺 .rev = 不匹配 → 首跑自愈重建)。带证据索引的源的小库(`<原始文件名>.strkeys.lmdb`)自 ADR 0031 起走同一套:重建提交时在 `.count` 之后、`.ptr` 之前盖自己的代号 `KEYS_FORMAT_REV`;代号缺失或不等的小库,下次启动时排一次后台重建。出处:_lmdb.py:337(HARVEST_REV)、:325(rev_path,ADR 0009)、_strkeys/__init__.py(KEYS_FORMAT_REV)、_registry.py(keys_rebuild_reason,ADR 0031)
 - **ptr**:指向当前 live epoch 的指针文件,唯一事实源;写侧换 ptr 即原子切换,读侧跟随,读者永不见半状态。出处:_lmdb.py(read_ptr)
 - **族**:v4/v6 双套平行 LMDB 存储(base/ptr/reader/disjoint 全套独立);族必须显式声明——小 v6 整数数值上落在 v4 范围,按数值分派会错编 key。出处:_lmdb.py(lookup)、_source_base.py
 - **行字典**:格式 3 成员面的行字典文件 `rows.bin`:每行一条升序来源号列表(LEB128 差分),成员列表相同的段共享同一行号。出处:#2322(backend/ipdb/_memberface.py,write_member_face)

@@ -1025,7 +1025,7 @@ class RetentionReader:
     哈希没有任何源的记录」。
 
     修批 P2-2,跟纪元:索引压实/重建会切 .ptr、删旧纪元目录。照
-    backend/ipdb/_strkeys.py:244-275(read_rows)的写法——每次公开方法
+    ipdb._strkeys 的 read_rows 的写法——每次公开方法
     调用先读指针,变了就重开环境,上限 2 次;sources.json 与 meta 两个
     小文件每次调用重读(不缓存),新源首次归档后的行不再被跳掉。"""
 

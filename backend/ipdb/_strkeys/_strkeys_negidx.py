@@ -21,8 +21,8 @@ import struct
 import time
 from pathlib import Path
 
-from . import _strkeys
-from ._sources import _lmdb
+from .. import _strkeys
+from .._sources import _lmdb
 
 ENV_VAR = "IP_RADAR_KEY_NEGIDX"          # 原型开关,值恰好 "1" 才开
 DIR_VAR = "IP_RADAR_KEY_NEGIDX_DIR"      # 边车文件放哪;缺省放键库旁边
@@ -50,7 +50,7 @@ _HEADER_LEN = struct.calcsize(_HEADER_FMT)   # 16
 # 「无出处」拒用并告警一次):<qqqqq = 锚(st_mtime_ns, st_size) +
 # (scanned, n, entries)——扫描了几条、命中几条(= 数组长度,load 核
 # 对)、键库真身条目数(env.stat()["entries"],与 #2279/#2280 在
-# _keytable.py 的空边车探键库同一口径,两处写法互相指路)。数组为空
+# _keytable/__init__.py 的空边车探键库同一口径,两处写法互相指路)。数组为空
 # 而 entries > 0 的边车在 load() 拒用:扫描失败静默落「可信空边车」
 # 曾让 contains() 全 False 丢证据(哲学 2「无证据即无话」)。
 _HEADER_FMT2 = "<qqqqq"                      # 锚 + (scanned, n, entries)
@@ -90,7 +90,7 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
         st = (_lmdb.env_dir(base, epoch) / "data.mdb").stat()
     except OSError:
         return {"skipped": "no data.mdb"}
-    # 键库真身条目数(#2213,与 #2279/_keytable.py 同口径):空扫描结果
+    # 键库真身条目数(#2213,与 #2279/_keytable/__init__.py 同口径):空扫描结果
     # 要拿它对质——键库有条目而边车 0 条 = 扫描失败,拒建不落盘。
     entries = _lib_entries(base, epoch)
     arr = array("Q")
@@ -145,7 +145,7 @@ def build(base: Path, out_dir: Path | None = None) -> dict:
 
 def _lib_entries(base: Path, epoch: int) -> int | None:
     """键库真身条目数(env.stat()["entries"]);打不开 → None。与
-    #2279/#2280 在 _keytable.py 的空边车探键库同一口径,两处写法互相
+    #2279/#2280 在 _keytable/__init__.py 的空边车探键库同一口径,两处写法互相
     指路。只读 open_env_read 幂等缓存,不 close(close 后同路径不能
     重开,会挡住后续 load/回放)。"""
     try:
@@ -264,12 +264,15 @@ def contains(base: Path, key: str) -> bool | None:
 def main(argv=None) -> None:
     import argparse
     ap = argparse.ArgumentParser(
+        # prog 钉死:入口搬到 __main__.py 壳后(#2388 波5)缺省 prog 会从
+        # _strkeys_negidx.py 变成 __main__.py,help/报错文案要原样。
+        prog="_strkeys_negidx.py",
         description="为键库建负查找边车文件(P3 原型)")
     ap.add_argument("--data", required=True, help="数据目录(设 IP_RADAR_DATA_DIR)")
     ap.add_argument("--out", default=None, help="边车文件目录(缺省放键库旁边)")
     args = ap.parse_args(argv)
     os.environ["IP_RADAR_DATA_DIR"] = args.data
-    from . import _paths, _registry
+    from .. import _paths, _registry
     # 不用 _registry.default:它是包 import 期按当时的 data_dir 建的
     # (python -m 先 import ipdb 再进 main,env 已晚),这里按 --data
     # 现发现一次;CLI 建边车不区分禁用态(库在就建,无副作用)。

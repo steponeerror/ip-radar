@@ -186,7 +186,7 @@ def test_build_table_meta_has_bloom_params_and_source_counts(
 
 def test_ensure_sidecars_reuses_when_anchor_matches(tmp_path: Path,
                                                    monkeypatch):
-    from ipdb import _strkeys_negidx
+    from ipdb._strkeys import _strkeys_negidx
     from ipdb._sources import _lmdb
     src = pk.KeySource(name="x", base=tmp_path / "x.strkeys.lmdb")
     calls = {"build": 0}
