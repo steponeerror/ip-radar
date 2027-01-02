@@ -25,7 +25,7 @@
 - 伸包登记:越过包根 import 包成员模块、基线没有该条目 → 红;
   登记后绿;语句没了、登记行还在 → 绿 + 可删提示。
 - 第二节键缺失也退 2(与 counts 缺失同口径)。
-- 一审修复(review-2399-r1):22 模块本体的语句只计边不计生产语句(P1-1);
+- 一审修复(review-2399-r1,P1-1):待搬 22 模块本体的语句只计边不计生产语句;
   大文件挪成 <包>/__init__.py 后源按父目录归包、边不丢(P1-2);
   L2 深相对伸包也查(P1-3);基线红时 --update-baseline 拒绝重生成、
   --force 才洗(P2-3)。
@@ -323,7 +323,7 @@ def test_stock_row_gone_green(patched2, capsys):
 
 
 def test_module_internal_stmt_not_production(patched2):
-    """P1-1(review-2399-r1,任务书 §2.1):22 模块本体的语句只计边、
+    """P1-1(review-2399-r1,任务书 §2.1):待搬 22 模块本体的语句只计边、
     不计生产语句——_demo2.py 里两条直连各记一条边,但不落 _demo 生产桶;
     把 22 模块内部叶路径算进生产桶的变异会让 production["​_demo"] 变 3。"""
     (patched2 / "backend" / "ipdb" / "_demo2.py").write_text(
