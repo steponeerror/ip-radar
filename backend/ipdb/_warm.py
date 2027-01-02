@@ -19,7 +19,6 @@
   结构保证,触发方只投请求、不等结果。
 """
 
-import json
 import logging
 import mmap
 import os
@@ -171,7 +170,8 @@ def retention_index_files() -> list:
 # ── 读文件(任务书 §2.2)────────────────────────────────────────
 
 def segtable_files() -> list:
-    """段表数据文件(#2175 a1b):两族已提交纪元的 starts + bitmap。
+    """段表数据文件(#2175 a1b):两族已提交纪元的登记处清单(T41:格
+    式 3 四件 + 段轴;旧格式分版清单已随读路径删)。
 
     查询接线(a2 票)后表的页是查询热路径,机械盘上不保温首查就慢;
     还没建过(ptr 缺失)返回空列表不打日志,stat 失败 warning 跳过
@@ -191,21 +191,10 @@ def segtable_files() -> list:
         # 每 2 小时保温轮仍整读数百 MB(IP_RADAR_DISK_CACHE_TIER=1 时)。
         return []
     out: list = []
-    # 文件名按族 × 格式(#2221):格式号读 ptr 指到纪元的 meta(缺键 /
-    # 读不出按格式 1)。格式 2 目录里没有 bitmap.u8;保温清单只列热路径
-    # 四件(段轴页 + 稀疏索引 + 富化位图 + 段号布隆),成员面三件由 T22
-    # 的读盘 fadvise 口径接。v6 格式 2(T17):段轴两列 starts.hi/lo.u64,
-    # 无 bitmap.u8,清单同四件式
-    _FILE_NAMES_FMT1 = {"v4": ("starts.u32", "bitmap.u8"),
-                        "v6": ("starts.hi.u64", "starts.lo.u64", "bitmap.u8")}
-    _FILE_NAMES_FMT2 = {"v4": ("starts.u32", "sparse.idx", "enrich.u8",
-                               "sbloom.bin"),
-                        "v6": ("starts.hi.u64", "starts.lo.u64", "sparse.idx",
-                               "enrich.u8", "sbloom.bin")}
-    # 格式 3(T38):清单直接从 T39 登记处常量取(一审 P1-A:别各写
-    # 一份),登记处清单变(如去 sbloom)保温跟着变。格式 3 目录里暂留
-    # 的成员四件不在登记处清单,不保温。
-    _FILE_NAMES_FMT3 = {
+    # 清单直接从 T39 登记处常量取(一审 P1-A:别各写一份),登记处清单
+    # 变保温跟着变(T41:读侧只剩格式 3,格式 1 / 2 旧表的分版清单删,
+    # 旧表按登记处名单 stat 缺件即 warn skip,反正拒载)。
+    _FILE_NAMES = {
         "v4": _segtable._FORMAT3_FILES,
         "v6": _segtable._FORMAT3_FILES_V6,
     }
@@ -215,20 +204,7 @@ def segtable_files() -> list:
         if epoch is None:
             continue
         d = _lmdb.env_dir(base, epoch)
-        try:
-            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
-            # meta 是 JSON 但不是对象(如 [])时 .get 会抛 AttributeError,
-            # 先 isinstance 拦下按格式 1(内容性异常一并接,别让一个坏 meta
-            # 拖垮整轮保温的所有文件)
-            fmt = int(meta.get("format", 1)) if isinstance(meta, dict) else 1
-        except (OSError, ValueError, TypeError):
-            fmt = 1
-        if fmt >= 3:
-            names = _FILE_NAMES_FMT3.get(fam, ())
-        elif fmt == 2:
-            names = _FILE_NAMES_FMT2.get(fam, ())
-        else:
-            names = _FILE_NAMES_FMT1.get(fam, ())
+        names = _FILE_NAMES.get(fam, ())
         for n in names:
             p = d / n
             try:

@@ -18,7 +18,7 @@ from ipdb import _segtable as st
 from ipdb._sources import _lmdb
 from ipdb import _registry
 
-# 与 test_segtable_format2.py 写侧夹具同口径:5 源,2 个用封闭名单里的名字
+# 与 test_segtable_v4.py 写侧夹具同口径:5 源,2 个用封闭名单里的名字
 _NAMES = ("dbip_city", "firehol", "rir_org", "spamhaus_drop", "thespeedx")
 _DENSE = ("dbip_city", "rir_org")
 _BLOCKS = {

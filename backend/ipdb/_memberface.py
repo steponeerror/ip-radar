@@ -1,4 +1,4 @@
-"""成员面格式 3「成员面」写入器 + 转码 + 自检(#2221 T37,设计票 #2322)。
+"""成员面「成员面」写入器 + 自检(#2221 T37,设计票 #2322;T41 删转码子命令)。
 
 格式 F(设计出处:docs/reports/2026-12-29-scale-1000/design-members-compress.md §3;
 原型读数同文附录 A.3):
@@ -9,12 +9,12 @@
 - ``blk.off``:u32 × (页数 + 1),每页块起点,末项 = 文件长度。
 
 页号口径 = ``segno >> 10``,与 _segtable.py 的 ``_SPARSE_EVERY_DEFAULT = 1024`` 轴页一致。
-写侧页宽写死 PAGE_SEGS 不收参数,读侧 _init_format3 核 meta.sparse_every == 1024。
+写侧页宽写死 PAGE_SEGS 不收参数,读侧 ``_init_member_face``(_segtable.py)核
+meta.sparse_every == 1024(T41 起格式 3 是唯一读格式,读侧入參更名,转码子命令删)。
 
-生产现状(review-T38-r1 P2-D):生产读侧 ``_member_ids_at3``(_segtable.py,格式 3)
-调本模块 ``_decode_row`` 解行字典;建表写侧(v4/v6 ``face_format=3``)经
-``_segtable._write_face3_and_fsync`` 调 ``write_member_face``;transcode / verify
-仍是转码与自检入口(开发子命令,见 ``__main__``)。
+生产现状(review-T38-r1 P2-D):生产读侧 ``_member_ids_at``(_segtable.py)调本模块
+``_decode_row`` 解行字典;建表写侧(_segtable._build_v4/_build_v6)直接调
+``write_member_face``;``verify`` 是自检入口(开发子命令,见 ``__main__``)。
 
 内存预算(实测 base67 7,609,473 段 / 13,798,987 成员,dev/2221-T38-bench/
 bench_write_face.py → bench_face_write.json,每相独立子进程取 VmHWM):
@@ -355,23 +355,6 @@ def verify(face_dir: Path, tseg, toff, members) -> dict:
     }
 
 
-def transcode(src_dir: Path, out_dir: Path) -> dict:
-    """格式 2 表目录 → 格式 3 的 4 个新文件,写完自动跑一遍 verify。
-
-    内存预算:分项实测见模块 docstring(写入器 ≈ 1.21 GB,verify 另计);
-    当前上限 ≈ 2.5 GB(ulimit -v 2500000)。真千源 2 亿成员约 16 GB 量级,
-    超限——分组相随全表线性是剩余大头(T41/后续票再拆)。
-    """
-    src_dir, out_dir = Path(src_dir), Path(out_dir)
-    tseg = np.fromfile(src_dir / "tseg.u32", dtype="<u4")
-    toff = np.fromfile(src_dir / "toff.u32", dtype="<u4")
-    members = np.fromfile(src_dir / "members.u16", dtype="<u2")
-    nseg = int(json.loads((src_dir / "meta.json").read_text())["nseg"])
-    out = write_member_face(tseg, toff, members, nseg, out_dir)
-    out["verify"] = verify(out_dir, tseg, toff, members)
-    return out
-
-
 if __name__ == "__main__":
     try:  # 子命令读整表,自加与门同口径的地址空间帽(评审 P3-F)
         import resource
@@ -380,15 +363,12 @@ if __name__ == "__main__":
         resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     except (ImportError, OSError):
         pass
-    if len(sys.argv) >= 4 and sys.argv[1] == "transcode":
-        print(json.dumps(transcode(Path(sys.argv[2]), Path(sys.argv[3])), ensure_ascii=False))
-    elif len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
+    if len(sys.argv) >= 5 and sys.argv[1] == "verify" and sys.argv[3] == "--against":
         tseg = np.fromfile(Path(sys.argv[4]) / "tseg.u32", dtype="<u4")
         toff = np.fromfile(Path(sys.argv[4]) / "toff.u32", dtype="<u4")
         members = np.fromfile(Path(sys.argv[4]) / "members.u16", dtype="<u2")
         print(json.dumps(verify(Path(sys.argv[2]), tseg, toff, members), ensure_ascii=False))
     else:
-        print("usage: python -m ipdb._memberface transcode <src> <dst>\n"
-              "       python -m ipdb._memberface verify <face_dir> --against <format2 dir>",
+        print("usage: python -m ipdb._memberface verify <face_dir> --against <members_dir>",
               file=sys.stderr)
         sys.exit(2)

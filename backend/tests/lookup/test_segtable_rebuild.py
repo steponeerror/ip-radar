@@ -558,21 +558,20 @@ def test_batch_pool_fingerprint_includes_segtable_ptr(monkeypatch):
 
 
 def test_segtable_files_respects_switch(monkeypatch, tmp_path):
-    """开关关:segtable_files() 返回 [] 不 stat;开关开:两文件齐(评审 F7)。"""
+    """开关关:segtable_files() 返回 [] 不 stat;开关开:登记处名单里存在的文件照列(评审 F7;T41 起名单 = _FORMAT3_FILES)。"""
     from ipdb import _paths, _warm
 
     base = st.table_base("v4", tmp_path)
     d = tmp_path / "segtable.v4.1"
     d.mkdir()
     (d / "starts.u32").write_bytes(b"\0\0\0\0")
-    (d / "bitmap.u8").write_bytes(b"\x01")
     _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     monkeypatch.setattr(_paths, "data_dir", lambda: tmp_path)
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "0")
     assert _warm.segtable_files() == []
     monkeypatch.setenv("IP_RADAR_SEGTABLE", "1")
     files = _warm.segtable_files()
-    assert sorted(p.name for p in files) == ["bitmap.u8", "starts.u32"]
+    assert sorted(p.name for p in files) == ["starts.u32"]
 
 
 # ---------------------------------------------------------------- startup 装配 ----
@@ -612,7 +611,6 @@ def test_upgrade_rebuild_scheduled_for_format1(monkeypatch, tmp_path):
     d = tmp_path / "segtable.v4.1"
     d.mkdir()
     (d / "starts.u32").write_bytes(b"\0\0\0\0")
-    (d / "bitmap.u8").write_bytes(b"\x01")
     (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
     _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     assert st.needs_rebuild("v4", tmp_path) is True
@@ -643,7 +641,6 @@ def test_upgrade_rebuild_build_switch_off(monkeypatch, tmp_path):
     d = tmp_path / "segtable.v4.1"
     d.mkdir()
     (d / "starts.u32").write_bytes(b"\0\0\0\0")
-    (d / "bitmap.u8").write_bytes(b"\x01")
     (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
     _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     assert st.needs_rebuild("v4", tmp_path) is True
@@ -673,7 +670,6 @@ def test_upgrade_rebuild_second_call_false(monkeypatch, tmp_path):
     d = tmp_path / "segtable.v4.1"
     d.mkdir()
     (d / "starts.u32").write_bytes(b"\0\0\0\0")
-    (d / "bitmap.u8").write_bytes(b"\x01")
     (d / "meta.json").write_text(json.dumps({"format": 1, "family": "v4"}))
     _lmdb._write_staged(_lmdb.ptr_path(base), "1")
     assert st.schedule_upgrade_rebuild("v4", tmp_path) is True

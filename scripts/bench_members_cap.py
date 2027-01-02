@@ -3,14 +3,13 @@
 
 在 cgroup 内存帽下量段表 members() 读侧:五臂(空载 idle / 保温 warm /
 扫描 scan / 重建 rebuild / 三件同跑 all,沿用 bench_query_yield 的活动类)
-× 两格式(3 / 2,同一夹具目录的两份 meta)× 两档帽(1.5 GB 主档 /
-8 GB 对照)。每臂一个新 systemd-run --user --scope(页缓存也计入帽,
+× 两档帽(1.5 GB 主档 / 8 GB 对照;T41 起只跑格式 3)。每臂一个新 systemd-run --user --scope(页缓存也计入帽,
 MemorySwapMax=0 对页缓存最不利);开跑前由帽外驱动进程 sync -f +
 posix_fadvise 清页并 mincore 核对成员面常驻页为 0,常驻比不是 0 就不起
 这一臂(不清就是裸跑:cgroup 删掉以后页留在页缓存里,2027-01-02 探针
 实测,任务书 §3.2)。探针直开 SegTable 调 members()(不经过
 Registry.collect:夹具只有段表没有源库),逐轮记 µs 分位、缺页
-(ru_majflt 差)、页数(axis / member / row 计数差)、三格计数与 cgroup
+(ru_majflt 差)、页数(axis / row 计数差)、三格计数与 cgroup
 读数;重建 / 三件同跑臂到窗口(缺省 180 秒)截断活动,记「窗口」不算
 失败(T33 的截断 = 退码 1,两件事)。量测行为与判据出处:任务书
 docs/reports/2026-12-29-scale-1000/tasks/task-T43.md §3,判据线 =
@@ -71,7 +70,6 @@ WINDOW_ARMS = ("rebuild", "all")  # 到窗口截断活动不算失败(裁决 Q4(
 CAP_MAIN = 1500  # 主档 MB(比生产 available 1037 MB 还宽,任务书 §2 Q3)
 CAP_C8 = 8192  # 对照档 MB:整表装得下,复现无帽读数
 N_FMT3 = 100_000
-N_FMT2 = 2_000  # 取格式 3 那份样本的前 N 个(裁决 Q5(a))
 REBUILD_WINDOW_S = 180.0  # 重建 / 三件同跑臂的窗口(裁决 Q4(a))
 IDLE_ROUNDS = 6  # 冷 + 5 热轮(空载臂判据数到 idle_rounds 即停)
 BUDGET_S = 1620.0  # 预算线:任一臂开跑前累计已超 → 按固定顺序缩
@@ -81,20 +79,14 @@ SEED = 2221
 # 每过一臂重调一次不许连着减半)
 SHRINK_WINDOW_S = 120.0  # 窗口臂的目标窗口
 SHRINK_N_FMT3 = 50_000   # 格式 3 样本的目标(100,000 → 50,000,只一步)
-SHRINK_N_FMT2 = 1_000    # 格式 2 样本的目标(下限 1,000)
-FMT2_IDLE_WALL_S = 90.0  # 格式 2 空载臂 wall_s 阈值:超过才自动减半余下
-# 格式 2 臂(任务书 §3.6「若它的 wall_s > 90 秒」;评审 r2 F2:≤ 90 不缩)
 
 SAMPLE_FILE = "sample.u32"
 
-# 成员面 + 段轴:常驻比核对与清页的文件清单(按格式;meta 不算,常驻它
-# 只影响加载不影响查询热路径)
-MEMBER_FACE_FILES = {
-    3: ("strec.bin", "rows.bin", "rows.off", "blk.off"),
-    2: ("members.u16", "tseg.u32", "toff.u32", "sbloom.bin"),
-}
+# 成员面 + 段轴:常驻比核对与清页的文件清单(meta 不算,常驻它只影响
+# 加载不影响查询热路径)
+MEMBER_FACE_FILES = {3: ("strec.bin", "rows.bin", "rows.off", "blk.off")}
 AXIS_FILES = ("sparse.idx", "starts.u32")
-META_FILES = {3: "meta.json", 2: "meta.format2.json"}
+META_FILES = {3: "meta.json"}
 
 
 def _fixture_files(table_dir, fmt: int) -> list[Path]:
@@ -300,7 +292,6 @@ class TableProbe:
             "empty_members": self.empty_members,
             "cells": dict(self.cells),
             "axis_pages": self._tb.axis_pages_read(),
-            "member_pages": self._tb.member_pages_read(),
             "row_pages": self._tb.row_pages_read(),
         }
 
@@ -324,8 +315,6 @@ def _round_extra(probe: TableProbe, cg, face_files, mem=None):
             "faults_per_query": round((majflt - state["majflt"]) / q, 4),
             "pages_axis_per_query": round(
                 (snap["axis_pages"] - state["snap"]["axis_pages"]) / q, 4),
-            "pages_member_per_query": round(
-                (snap["member_pages"] - state["snap"]["member_pages"]) / q, 4),
             "pages_row_per_query": round(
                 (snap["row_pages"] - state["snap"]["row_pages"]) / q, 4),
             "cells": {k: snap["cells"][k] - state["snap"]["cells"][k]
@@ -574,24 +563,17 @@ def _cap_preflight() -> bool:
         return False
 
 
-def _plan(n_fmt3: int, n_fmt2: int, window_s: float) -> list[dict]:
-    """跑数计划(任务书 §3.6):先 8 GB 对照档,再 1.5 GB 主档逐臂交错。"""
+def _plan(n_fmt3: int, window_s: float) -> list[dict]:
+    """跑数计划(任务书 §3.6):先 8 GB 对照档,再 1.5 GB 主档逐臂交错
+    (T41 起只跑格式 3,格式 2 表读不了)。"""
     plan = [
         {"arm": "idle", "fmt": 3, "cap_mb": CAP_C8, "n": n_fmt3},
-        {"arm": "idle", "fmt": 2, "cap_mb": CAP_C8, "n": n_fmt3},
         {"arm": "idle", "fmt": 3, "cap_mb": CAP_MAIN, "n": n_fmt3},
-        {"arm": "idle", "fmt": 2, "cap_mb": CAP_MAIN, "n": n_fmt2},
         {"arm": "warm", "fmt": 3, "cap_mb": CAP_MAIN, "n": n_fmt3},
-        {"arm": "warm", "fmt": 2, "cap_mb": CAP_MAIN, "n": n_fmt2},
         {"arm": "scan", "fmt": 3, "cap_mb": CAP_MAIN, "n": n_fmt3},
-        {"arm": "scan", "fmt": 2, "cap_mb": CAP_MAIN, "n": n_fmt2},
         {"arm": "rebuild", "fmt": 3, "cap_mb": CAP_MAIN, "n": n_fmt3,
          "window_s": window_s},
-        {"arm": "rebuild", "fmt": 2, "cap_mb": CAP_MAIN, "n": n_fmt2,
-         "window_s": window_s},
         {"arm": "all", "fmt": 3, "cap_mb": CAP_MAIN, "n": n_fmt3,
-         "window_s": window_s},
-        {"arm": "all", "fmt": 2, "cap_mb": CAP_MAIN, "n": n_fmt2,
          "window_s": window_s},
     ]
     return plan
@@ -599,7 +581,7 @@ def _plan(n_fmt3: int, n_fmt2: int, window_s: float) -> list[dict]:
 
 def _shrink_specs(specs: list[dict], shrunk: list[dict]) -> list[dict]:
     """超预算线的收缩(任务书 §3.6,顺序固定;8 GB 对照档不缩):窗口
-    180 → 120、格式 3 样本 → 50,000、格式 2 样本 → 1,000。目标值幂等
+    180 → 120、格式 3 样本 → 50,000。目标值幂等
     (评审 r1 P2-1:每过一臂拿剩余臂重调一次,不许连着减半)。"""
     out = []
     for s in specs:
@@ -610,7 +592,7 @@ def _shrink_specs(specs: list[dict], shrunk: list[dict]) -> list[dict]:
         if s["arm"] in WINDOW_ARMS and s.get("window_s", 0) > SHRINK_WINDOW_S:
             s["window_s"] = SHRINK_WINDOW_S
             shrunk.append({"spec": _spec_name(s), "what": "window_s->120"})
-        target = {3: SHRINK_N_FMT3, 2: SHRINK_N_FMT2}.get(s["fmt"])
+        target = {3: SHRINK_N_FMT3}.get(s["fmt"])
         if target is not None and s["n"] > target:
             shrunk.append({"spec": _spec_name(s), "what": f"n->{target}"})
             s["n"] = target
@@ -623,7 +605,7 @@ def _spec_name(s: dict) -> str:
 
 
 def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
-                n_fmt3: int = N_FMT3, n_fmt2: int = N_FMT2, seed: int = SEED,
+                n_fmt3: int = N_FMT3, seed: int = SEED,
                 budget_s: float = BUDGET_S, hard_s: float = HARD_S,
                 window_s: float = REBUILD_WINDOW_S, scan_pace: float = 2.0,
                 scan_limit: "int | None" = None, rebuild_family: str = "v4",
@@ -646,13 +628,12 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
               "memory.max 读数不符),停,不裸跑", file=sys.stderr)
         return 2
     meta3 = _load_meta(fixture, 3)
-    meta2 = _load_meta(fixture, 2)
-    if int(meta3.get("format", 0)) != 3 or int(meta2.get("format", 0)) != 2:
-        print("bench-members-cap: 夹具 meta 格式不对(要 meta.json=3 / "
-              "meta.format2.json=2)", file=sys.stderr)
+    if int(meta3.get("format", 0)) != 3:
+        print("bench-members-cap: 夹具 meta 格式不对(要 meta.json=3)",
+              file=sys.stderr)
         return 2
     n_membered = int(meta3["n_tseg"])
-    for p in _fixture_files(fixture, 3) + _fixture_files(fixture, 2):
+    for p in _fixture_files(fixture, 3):
         if not p.is_file():
             print(f"bench-members-cap: 夹具缺文件 {p}", file=sys.stderr)
             return 2
@@ -746,14 +727,13 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
     evict_fn = evict or evict_and_check
     runner_fn = runner or _systemd_runner
 
-    plan = _plan(n_fmt3, n_fmt2, window_s)
+    plan = _plan(n_fmt3, window_s)
     seq = {"n": 0}
     arm_rows: list[dict] = []
     shrunk: list[dict] = []
     skipped: list[dict] = []
     stop_reason = None
     elapsed = 0.0
-    fmt2_idle_wall = None
 
     for idx, spec in enumerate(plan):
         name = _spec_name(spec)
@@ -772,15 +752,6 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
             plan = plan[:idx] + shrunk_plan
             spec = plan[idx]
         spec = dict(spec)
-        # 自动规则:格式 2 @ 1.5 GB 空载臂 wall_s > 90 才把余下格式 2 臂
-        # 样本减半(评审 r2 F2:wall ≤ 90 不缩,条件照任务书 §3.6 原文)
-        if (fmt2_idle_wall is not None
-                and fmt2_idle_wall > FMT2_IDLE_WALL_S
-                and spec["fmt"] == 2 and spec["cap_mb"] == CAP_MAIN):
-            half = max(1000, spec["n"] // 2)
-            if half < spec["n"]:
-                spec["n"] = half
-                shrunk.append({"spec": name, "what": f"auto fmt2 n->{half}"})
         files = _fixture_files(fixture, spec["fmt"])
         stats = evict_fn(files, [fixture, data], extra_files=_data_dir_files(data))
         ratio = stats.get("resident_ratio")
@@ -861,8 +832,6 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
                 # 重跑成功:顶层 empty_members 同步成新值(评审 r2 F7:
                 # 旧值只该活在首跑读数里,新值不许只藏在 rerun 子键)
                 row["empty_members"] = doc2.get("empty_members")
-            if name == f"idle-f2-c{CAP_MAIN}":
-                fmt2_idle_wall = wall
     if not only_set:
         try:
             from ipdb._segtable import cleanup_stale
@@ -881,7 +850,7 @@ def cmd_run_all(fixture, data, out, *, only: "str | None" = None,
         "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "git_head": be._git_head(),
         "fixture": str(fixture), "data_dir": str(data),
-        "n_fmt3": n_fmt3, "n_fmt2": n_fmt2, "seed": seed,
+        "n_fmt3": n_fmt3, "seed": seed,
         "budget_s": budget_s, "hard_s": hard_s, "window_s": window_s,
         "sample_n": len(kept), "sample_dropped": dropped,
         "sample_sha256": sample_sha,
@@ -937,9 +906,9 @@ def cmd_summarize(out) -> int:
         lines += ["### 表 A 延迟(热轮 = 第 2 轮起;延迟中位取热轮,最差 p95 同取热轮)",
                   ""]
         lines.append("| 臂 | 轮数 | 热轮数 | p50 中位 µs | p95 中位 µs "
-                     "| 最差轮 p95 µs | 每查缺页 | 每查页数 轴/成员/行 "
+                     "| 最差轮 p95 µs | 每查缺页 | 每查页数 轴/行 "
                      "| 活动耗时 s | 活动结果 |")
-        lines.append("|" + "---|" * 10)
+        lines.append("|" + "---|" * 10)   # 表头 10 列不变(OCR-2346-r3-1:格内值减为轴/行,不是减列)
         for d in rows:
             hot = [r for r in d["rounds"][1:]]
             p50s = [r["p50_us"] for r in hot if r.get("p50_us") is not None]
@@ -947,16 +916,14 @@ def cmd_summarize(out) -> int:
             fqs = [r["faults_per_query"] for r in hot
                    if r.get("faults_per_query") is not None]
             pax = [r.get("pages_axis_per_query") for r in hot]
-            pme = [r.get("pages_member_per_query") for r in hot]
             pro = [r.get("pages_row_per_query") for r in hot]
             med = lambda xs: round(statistics.median(xs), 2) if xs else "—"
             lines.append(
-                "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} |".format(
+                "| {} | {} | {} | {} | {} | {} | {} | {}/{} | {} | {} |".format(
                     d["arm"], len(d["rounds"]), len(hot),
                     med(p50s), med(p95s),
                     max(p95s) if p95s else "—", med(fqs),
                     med([x for x in pax if x is not None]),
-                    med([x for x in pme if x is not None]),
                     med([x for x in pro if x is not None]),
                     round(d.get("activity_wall_s", 0.0), 1),
                     _cap_activity_cell(d)))
@@ -1078,7 +1045,7 @@ def main(argv=None) -> int:
     r.add_argument("--fixture", required=True, help="千源前缀表目录(只读)")
     r.add_argument("--data", required=True, help="base 数据目录(活动用)")
     r.add_argument("--out", required=True, help="结果目录(含 sample.u32)")
-    r.add_argument("--fmt", type=int, required=True, choices=(2, 3))
+    r.add_argument("--fmt", type=int, required=True, choices=(3,))
     r.add_argument("--cap-mb", type=int, required=True)
     r.add_argument("--n", type=int, required=True, help="本轮样本数")
     r.add_argument("--idle-rounds", type=int, default=IDLE_ROUNDS)
@@ -1094,7 +1061,6 @@ def main(argv=None) -> int:
     ra.add_argument("--out", required=True)
     ra.add_argument("--only", default=None, help="只跑这些臂(逗号分隔,自检用)")
     ra.add_argument("--n-fmt3", type=int, default=N_FMT3)
-    ra.add_argument("--n-fmt2", type=int, default=N_FMT2)
     ra.add_argument("--seed", type=int, default=SEED)
     ra.add_argument("--budget-s", type=float, default=BUDGET_S)
     ra.add_argument("--hard-s", type=float, default=HARD_S)
@@ -1119,7 +1085,7 @@ def main(argv=None) -> int:
                        round_gap_s=a.round_gap_s)
     if a.cmd == "run-all":
         return cmd_run_all(a.fixture, a.data, a.out, only=a.only,
-                           n_fmt3=a.n_fmt3, n_fmt2=a.n_fmt2, seed=a.seed,
+                           n_fmt3=a.n_fmt3, seed=a.seed,
                            budget_s=a.budget_s, hard_s=a.hard_s,
                            window_s=a.window_s, scan_pace=a.scan_pace,
                            scan_limit=a.scan_limit,

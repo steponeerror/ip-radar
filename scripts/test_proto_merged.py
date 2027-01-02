@@ -1722,10 +1722,13 @@ def test_v6_verify_ok_and_red_on_corruption(tmp_path):
 
 
 def _make_face_table(tmp_path, family, dense=None):
-    """格式 2 小表 → transcode 出成员面 → 删成员三件 → meta format=3 +
-    按登记处重算 digest(过渡期目录里 sbloom.bin 暂留但不在 digest 名单)。
-    返回 (表目录, 桶目录)。两个源:段上成员集合有 {a} / {b} / {a,b} 三种,
-    行字典 ≥ 2 行且存在单源行(seg_mismatch 变异用)。"""
+    """原型 format-2 三件(小表)→ write_member_face 出成员面 → 删成员
+    三件 → meta format=3 + 按登记处重算 digest(过渡期目录里 sbloom.bin
+    暂留但不在 digest 名单)。返回 (表目录, 桶目录)。两个源:段上成员
+    集合有 {a} / {b} / {a,b} 三种,行字典 ≥ 2 行且存在单源行
+    (seg_mismatch 变异用)。"""
+    import numpy as np
+
     from ipdb import _memberface
     from ipdb._segtable import _FORMAT3_FILES, _FORMAT3_FILES_V6
     b = 1 << 56
@@ -1743,7 +1746,13 @@ def _make_face_table(tmp_path, family, dense=None):
         extra += ["--dense-names", dense]
     assert proto_merged.main(["build", "--buckets", str(bdir),
                               "--out", str(out)] + extra) == 0
-    _memberface.transcode(out, out)
+    # T41 删了 transcode 子命令(Q2 裁):夹具直接调 write_member_face
+    # 从原型 format-2 三件产成员面,再删三件
+    tseg = np.fromfile(out / "tseg.u32", dtype="<u4")
+    toff = np.fromfile(out / "toff.u32", dtype="<u4")
+    members = np.fromfile(out / "members.u16", dtype="<u2")
+    nseg = int(json.loads((out / "meta.json").read_text(encoding="utf-8"))["nseg"])
+    _memberface.write_member_face(tseg, toff, members, nseg, out)
     for f in ("members.u16", "tseg.u32", "toff.u32"):
         (out / f).unlink()
     meta = json.loads((out / "meta.json").read_text(encoding="utf-8"))

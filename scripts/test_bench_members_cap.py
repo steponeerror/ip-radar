@@ -36,15 +36,12 @@ def _write_starts(table_dir: Path, nseg: int = 100, step: int = 100) -> None:
 
 
 def _mk_fixture(table_dir: Path, data: Path) -> None:
-    """run-all 要的文件都在:两份 meta + 两格式的成员面与段轴文件;
-    base 数据目录放两份 ptr。"""
+    """run-all 要的文件都在:meta + 成员面与段轴文件;base 数据目录放
+    两份 ptr(T41 起只跑格式 3)。"""
     table_dir.mkdir(parents=True, exist_ok=True)
     (table_dir / "meta.json").write_text(
         json.dumps({"format": 3, "nseg": 100, "n_tseg": 60}))
-    (table_dir / "meta.format2.json").write_text(
-        json.dumps({"format": 2, "nseg": 100, "n_tseg": 60}))
-    for name in bcm.MEMBER_FACE_FILES[3] + bcm.MEMBER_FACE_FILES[2] \
-            + bcm.AXIS_FILES:
+    for name in bcm.MEMBER_FACE_FILES[3] + bcm.AXIS_FILES:
         (table_dir / name).write_bytes(b"")
     data.mkdir(parents=True, exist_ok=True)
     for fam in ("v4", "v6"):
@@ -114,9 +111,6 @@ class _SizeTable:
     def axis_pages_read(self):
         return self.pages
 
-    def member_pages_read(self):
-        return self.pages
-
     def row_pages_read(self):
         return self.pages
 
@@ -183,7 +177,7 @@ def test_run_all_skips_arm_when_not_evicted(tmp_path, monkeypatch):
     doc = json.loads((out / "run-all.json").read_text())
     assert calls["n"] == 0  # 一臂都没起
     assert doc["arms"] == []
-    assert doc["skipped"], "12 个臂都要记 skipped"
+    assert doc["skipped"], "6 个臂都要记 skipped"
     assert all("常驻比" in s["reason"] for s in doc["skipped"])
     assert any(s["spec"] == "idle-f3-c8192" for s in doc["skipped"])
 
@@ -218,51 +212,8 @@ def test_run_all_shrinks_window_over_budget(tmp_path, monkeypatch):
     doc = json.loads((out / "run-all.json").read_text())
     shrunk = {(s["spec"], s["what"]) for s in doc["shrunk"]}
     # rebuild-f3 跑到 900 秒跨过预算线 → 余下的重建 / 三件臂窗口全缩 120
-    assert ("rebuild-f2-c1500", "window_s->120") in shrunk
     assert ("all-f3-c1500", "window_s->120") in shrunk
-    assert ("all-f2-c1500", "window_s->120") in shrunk
     assert doc["stop_reason"] is None  # 缩不是停,硬线才是停
-    # 评审 r2 F2:idle-f2 的 wall 是 10 秒(≤ FMT2_IDLE_WALL_S),格式 2 臂
-    # 不许自动减半(缩的只许是预算线那几条窗口 / 样本收缩)
-    assert all(not s["what"].startswith("auto fmt2") for s in doc["shrunk"])
-
-
-# ── 6e. run-all:格式 2 自动减半只在 wall_s > 90 时发生(评审 r2 F2)──
-
-
-def test_run_all_fmt2_auto_halve_only_over_wall_threshold(tmp_path, monkeypatch):
-    """评审 r2 F2:格式 2 空载臂 wall_s > 90 才把余下格式 2 臂样本减半
-    (任务书 §3.6 原文带条件);wall ≤ 90 不缩。"""
-    fixture = tmp_path / "table"
-    data = tmp_path / "data"
-    out = tmp_path / "out"
-    _mk_fixture(fixture, data)
-    monkeypatch.setattr(bcm, "sample_addrs", lambda *a, **k: [1, 2, 3])
-    monkeypatch.setattr(bcm, "verify_sample",
-                        lambda *a, **k: ([1, 2, 3], 0))
-    monkeypatch.setattr(bcm, "evict_and_check",
-                        lambda *a, **k: {"resident_ratio": 0.0,
-                                         "fadvise_files": 6})
-
-    def _runner(argv):
-        unit = next(a for a in argv if a.startswith("--unit="))
-        name = unit[len("--unit=t43-"):].rsplit("-", 1)[0]
-        # idle-f2-c1500 跑 91 秒(> 90):跨过阈值,余下格式 2 臂要减半
-        wall = (bcm.FMT2_IDLE_WALL_S + 1.0 if name == "idle-f2-c1500"
-                else 1.0)
-        (out / f"{name}.json").write_text(json.dumps({"empty_members": 0}))
-        return 0, wall
-
-    rc = bcm.cmd_run_all(fixture, data, out, n_fmt3=3, preflight=False,
-                         runner=_runner)
-    assert rc == 0
-    doc = json.loads((out / "run-all.json").read_text())
-    autos = [(s["spec"], s["what"]) for s in doc["shrunk"]
-             if s["what"].startswith("auto fmt2")]
-    assert autos, "wall 91 跨过阈值,格式 2 臂要记自动减半"
-    assert all("-f2-" in spec for spec, _ in autos)  # 只减格式 2,不动格式 3
-    warm2 = next(r for r in doc["arms"] if r["spec"] == "warm-f2-c1500")
-    assert warm2["n"] == 1000  # 2000 → 1000
 
 
 # ── 6f. run-all:重跑成功后行顶层 empty_members 同步成新值(评审 r2 F7)─
@@ -311,16 +262,15 @@ def test_shrink_specs_idempotent_targets():
          "window_s": 180.0},
         {"arm": "all", "fmt": 3, "cap_mb": bcm.CAP_MAIN, "n": 100_000,
          "window_s": 180.0},
-        {"arm": "all", "fmt": 2, "cap_mb": bcm.CAP_MAIN, "n": 8_000},
     ]
     shrunk: list[dict] = []
     once = bcm._shrink_specs(specs, shrunk)
-    assert [s["n"] for s in once] == [50_000, 50_000, 1_000]  # 一步到位
-    assert all(s["window_s"] == 120.0 for s in once[:2])
-    assert len(shrunk) == 5  # 2 窗口 + 3 n,一次收缩记满
+    assert [s["n"] for s in once] == [50_000, 50_000]  # 一步到位
+    assert all(s["window_s"] == 120.0 for s in once)
+    assert len(shrunk) == 4  # 2 窗口 + 2 n,一次收缩记满
     twice = bcm._shrink_specs(once, shrunk)
-    assert [s["n"] for s in twice] == [50_000, 50_000, 1_000]
-    assert len(shrunk) == 5  # 二次调用零新增(原实现每过一臂连着减半再记 3 条)
+    assert [s["n"] for s in twice] == [50_000, 50_000]
+    assert len(shrunk) == 4  # 二次调用零新增(原实现每过一臂连着减半再记 3 条)
 
 
 # ── 6c. run-all:探针被杀(无臂 JSON)行记 oom_kill null + 取证途径 ──
@@ -402,9 +352,6 @@ class _OnePageTable:
     def axis_pages_read(self):
         return 0
 
-    def member_pages_read(self):
-        return 0
-
     def row_pages_read(self):
         return 0
 
@@ -463,9 +410,11 @@ def _arm_doc(arm, fmt, cap):
              "faults_per_query": 2.0, "mem_avail_mb": 8000,
              "resident_after_cold": {"resident_ratio": 0.5}},
             {"i": 1, "p50_us": 12.0, "p95_us": 400.0,
-             "faults_per_query": 0.01, "mem_avail_mb": 7900},
+             "faults_per_query": 0.01, "mem_avail_mb": 7900,
+             "pages_axis_per_query": 0.5, "pages_row_per_query": 1.25},
             {"i": 2, "p50_us": 10.0, "p95_us": 300.0,
-             "faults_per_query": 0.01, "mem_avail_mb": 7800},
+             "faults_per_query": 0.01, "mem_avail_mb": 7800,
+             "pages_axis_per_query": 0.5, "pages_row_per_query": 1.25},
         ],
         "resident_ratio_after_cold": 0.97,
         "resident_end": {"resident_ratio": 0.98},
@@ -491,6 +440,10 @@ def test_summarize_tables_and_verdict(tmp_path):
     md = (tmp_path / "summary.md").read_text()
     assert md.count("### 表 A") == 1
     assert md.count("### 表 B") == 1
+    # review-2346-r3 P3-1:表 A 分隔行钉 10 列(OCR-2346-r3-1 修的那行),
+    # 「轴/行」格钉热轮页数中位值;冷轮(i=0)不带页数键不参与
+    assert md.count("|" + "---|" * 10) == 1
+    assert "| 0.5/1.25 |" in md
     assert "空载臂并排" in md
     assert md.count("(结论:待填)") == 3  # 每张表下一句,人写
     v = json.loads((tmp_path / "verdict.json").read_text())

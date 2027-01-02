@@ -147,6 +147,8 @@ def _reset_segtable_state():
     st._long_deferred.clear()  # T21: 让路标记随过期集一起复位
     st._degraded.clear()
     st._degrade_counts.clear()
+    st._noread_warned.clear()   # T41 r2:停读告知随降级态一起复位(否则
+    # 同进程先跑的拒载测试会吞掉后续用例的 caplog 断言)
     st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态一起复位
     st._fullskip_streak_max.clear()
     st._fullskip_info_done.clear()
@@ -306,6 +308,47 @@ def test_bad_meta_degrades_warn_once_then_recovers(seg_env, caplog):
         _registry.lookup_with_input("5.6.7.8")
         assert calls3 == ["abuseipdb"]                # 恢复成员跳过
         assert any(r.levelno == logging.INFO for r in caplog.records)
+
+
+@pytest.mark.parametrize("mutate", ["format2", "no-format-key"])
+def test_old_format_table_degrades_and_warns_once(seg_env, caplog, mutate):
+    """T41 r2(P2-A):格式 2 表(及缺键 = 格式 1 旧表)拒载 → 查询与
+    扫描都降级:全源直问 / scan_view 回 None;停读告知每 (family,
+    format) 每进程恰一条(P1-C 去重),降级 warning 也只一条。"""
+    import json
+    root, insts = seg_env
+    epoch_dir = root / f"segtable.v4.{_lmdb.read_ptr(root / 'segtable.v4')}"
+    meta = epoch_dir / "meta.json"
+    good = meta.read_text()
+    d = json.loads(good)
+    if mutate == "format2":
+        d["format"] = 2
+    else:
+        d.pop("format")   # 缺键 = 格式 1(旧口径,同下场)
+    meta.write_text(json.dumps(d))
+    st._views.clear()   # 缓存里的格式 3 视图作废,逼下一次查询重 load
+    try:
+        with caplog.at_level(logging.WARNING, logger="ipdb._segtable"):
+            calls = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")
+            assert sorted(calls) == sorted(SOURCES)   # 拒载 = 全源直问
+            assert st.scan_view("v4") is None          # 扫描侧同款降级
+            calls2 = _query_spy(insts)
+            _registry.lookup_with_input("5.6.7.8")    # 连查两次
+            assert sorted(calls2) == sorted(SOURCES)
+            noread = [r for r in caplog.records
+                      if "no longer read" in r.getMessage()]
+            assert len(noread) == 1                    # 停读告知恰一条
+            degrade = [r for r in caplog.records
+                       if "falls" in r.getMessage()]
+            assert len(degrade) == 1                   # 降级 warning 不刷屏
+            # 计数按接线各记一条:查询×2 + 扫描×1 = 3(拒载视图不进
+            # 缓存,每条接线都重 load;评审件写 == 1 是按降级门短路
+            # 估计,实际门在取视图之后,如实钉实测值)
+            assert st._degrade_counts.get("v4") == 3
+    finally:
+        meta.write_text(good)
+    st._views.clear()
 
 
 def test_v6_query_with_v4_table_only_asks_all(seg_env):
