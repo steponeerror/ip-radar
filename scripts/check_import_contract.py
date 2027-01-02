@@ -75,8 +75,10 @@ def _module_refs_private(node: ast.stmt, module: str) -> bool:
 
     def _top_and_module(dotted: str) -> str | None:
         parts = dotted.split(".")
-        # 形如 ipdb._x / backend.ipdb._x / ipdb._pkg._x(子包深处的私名路径也算)
-        if len(parts) >= 2 and parts[-2] == "ipdb" and parts[-1] == module:
+        # 形如 ipdb._x / backend.ipdb._x / ipdb._pkg._x(子包深处的私名路径也算,
+        # OCR-2391-3:判定按本注释意图,不要求 module 直接挂在 ipdb 下,
+        # 否则模块搬进子包后新路径绕过棘轮、基线重生成后旧门失效)
+        if "ipdb" in parts[:-1] and parts[-1] == module:
             return dotted
         return None
 
@@ -88,8 +90,9 @@ def _module_refs_private(node: ast.stmt, module: str) -> bool:
         return False
     if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
         parts = node.module.split(".")
-        # from ipdb._registry import Registry
-        if parts[-1] == module and len(parts) >= 2 and parts[-2] == "ipdb":
+        # from ipdb._registry import Registry;from ipdb._pkg._registry import X
+        # (子包深处同口径,OCR-2391-3)
+        if parts[-1] == module and "ipdb" in parts[:-1]:
             return True
         # from ipdb import _registry
         if node.module in ("ipdb", "backend.ipdb"):
@@ -115,10 +118,14 @@ def count_all(repo: Path, modules: list[str]) -> dict[str, dict[str, int]]:
 
 def load_baseline(path: Path) -> dict:
     if not path.is_file():
-        raise SystemExit(f"基线缺失:{path}(先跑 --update-baseline 生成)")
+        # 退 2 = 用法错/文件缺失(docstring 约定;SystemExit(字符串) 退 1 会与
+        # 棘轮真红混在一起,OCR-2391-4)
+        print(f"基线缺失:{path}(先跑 --update-baseline 生成)", file=sys.stderr)
+        raise SystemExit(2)
     data = json.loads(path.read_text(encoding="utf-8"))
     if "modules" not in data or "counts" not in data:
-        raise SystemExit(f"基线格式不对:{path}(缺 modules/counts)")
+        print(f"基线格式不对:{path}(缺 modules/counts)", file=sys.stderr)
+        raise SystemExit(2)
     return data
 
 
@@ -178,9 +185,12 @@ def self_test() -> int:
         repo = Path(td)
         (repo / "backend" / "ipdb").mkdir(parents=True)
         (repo / "backend" / "ipdb" / "_demo.py").write_text("X = 1\n")
+        # 真公开名也要造(OCR-2391-5):_nope 形态的私名守卫删了也计 0,
+        # 钉「公开名不算」必须有一个不带下划线的模块被 import。
+        (repo / "backend" / "ipdb" / "demo.py").write_text("Y = 1\n")
         (repo / "backend" / "tests").mkdir(parents=True)
         (repo / "backend" / "tests" / "t.py").write_text(
-            "from ipdb import _demo\nimport ipdb._demo as d\n"
+            "from ipdb import _demo\nimport ipdb._demo as d\nfrom ipdb import demo\n"
         )
         (repo / "scripts").mkdir(parents=True)
         (repo / "scripts" / "s.py").write_text("from ipdb._demo import X\n")
@@ -188,7 +198,7 @@ def self_test() -> int:
         check("count tests=2", count_all(repo, ["_demo"])["_demo"]["tests"] == 2)
         check("count scripts=1", count_all(repo, ["_demo"])["_demo"]["scripts"] == 1)
         check("public name not counted",
-              count_all(repo, ["_nope"])["_nope"] == {"tests": 0, "scripts": 0})
+              count_all(repo, ["demo"]) == {"demo": {"tests": 0, "scripts": 0}})
 
         baseline = {
             "modules": ["_demo"],
