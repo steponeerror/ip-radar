@@ -1797,12 +1797,25 @@ def aliases_for_name(
                                                 limit=limit)
 
 
-# ── 包面再导出(design-revised §2.3 种子表 = 包外生产代码今天实际用的 5 个名字)──
+# ── 包面再导出(design-revised §2.3 种子表 = 包外生产代码今天实际用的 5 个名字;
+#    逐名注释 = 用途 + 出处,任务书 task-wave2.md §4)──
+
+# 用途:解析轮状态快照,状态页与就绪态的唯一读入口(main.py、routers/query.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
 from ._round import current_status_snapshot  # noqa: E402
+
+# 用途:解析轮调度线程入口,configured 才真起线程(off/invalid 零线程;startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
 from ._round import start_scheduler_background  # noqa: E402
+
+# 用途:探活线程入口的包面别名 = _round.start_background(startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
 from ._round import start_background as start_probe_background  # noqa: E402
 
-start_index_background = start_background  # R3 裁:折索引线程入口的包面名(原 _dns_obs.start_background)
+# 用途:折索引线程入口的包面别名 = 本模块 start_background(原 _dns_obs.start_background;
+# startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
+start_index_background = start_background
 
 __all__ = ["get_default_index", "current_status_snapshot", "start_scheduler_background",
            "start_probe_background", "start_index_background"]

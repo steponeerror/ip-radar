@@ -373,7 +373,7 @@ def _resolver_off_placeholder() -> ResolverOut:
     #1100 建议改1,2026-12-15):off 态七键。index 必须给合法字典——
     ResolverOut.index 是必填的 ResolverIndexOut,传 None 构造就抛
     ValidationError(评审人实测,修批2 建议改3)。index 与 last_round
-    取自同一个折索引的实时值,和 _dns_round.status_snapshot 取这两样
+    取自同一个折索引的实时值,和 _dns._round.status_snapshot 取这两样
     的两行写法一致,所以同一部署下与 /api/db-status 的 off 态逐键
     相同;以前 last_round 写死 None,盘上有旧轮记录时两处对不上
     (D4 复审 review-report-D4-fix2 §8 建议改1)。索引还没读完就
@@ -404,7 +404,7 @@ def _key_in_evidence(key, result: dict, host: str | None,
                      allowed_sources: frozenset[str] | None = None) -> bool:
     """「证据在不在」存在性检查(#1048 D4 修批 P1-2):resolutions 的
     pending 判据只问证据在不在,不走打分融合,也不看按调用方密钥源
-    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带证据索引的源(_dns_round._default_sources_fn,D3b 7e4979b3 起两边同口径;
+    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带证据索引的源(_dns._round._default_sources_fn,D3b 7e4979b3 起两边同口径;
     对齐出处 = D4 复审建议改第 4 条,2026-12-12),不按某把密钥的
     范围裁剪;只授权了部分源的密钥,查别的公开源有证据的名字也该报
     pending(而不是 not_in_scope)。源集合 = 匿名访客能看到的源

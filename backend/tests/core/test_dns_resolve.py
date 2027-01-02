@@ -1168,7 +1168,8 @@ def test_first_deploy_failed_round_falls_into_retry_cycle(
     try:
         deadline = time.monotonic() + 10
         # 等「读得到 ≥1 行合法记账」而不是等「文件存在」:append_round_record
-        # 是 open(path,"ab") 先建 0 字节文件、再 write+flush(_dns_obs.py:752),
+        # 是 open(path,"ab") 先建 0 字节文件、再 write+flush
+        # (_dns/__init__.py 的 append_round_record),
         # 存在≠写完;CI run 49856118503 上等存在先退出、flush 前读走,拿到
         # 0 行假红(assert 0 == 1)。本机 300 连跑不复现,纯时序竞速。
         while time.monotonic() < deadline:

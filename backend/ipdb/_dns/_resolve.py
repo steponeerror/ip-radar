@@ -20,7 +20,7 @@
 
 词汇/静态守卫(D3 任务书 §1 两道全仓静态守卫):
 - 禁 ``<obj>.state = ...`` 属性赋值——轮状态一律走局部变量与字典键;
-- 本模块绝不构造 dns.resolver.Resolver,一律调 _dns_round.build_resolver。
+- 本模块绝不构造 dns.resolver.Resolver,一律调 _round.build_resolver。
 """
 from __future__ import annotations
 

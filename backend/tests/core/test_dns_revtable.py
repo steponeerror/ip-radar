@@ -858,7 +858,8 @@ def test_t10_static_ast_invariants():
                         pytest.fail(
                             f"line {sub.lineno}: {sub.func.attr} called "
                             f"while holding _lock")
-    # 不 import _merge、不 import dns/dnspython
+    # 不 import _merge、不 import dns/dnspython(包面尾部会带起 dnspython,
+    # 本检查只对 __init__.py 这个文件成立)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
