@@ -99,6 +99,32 @@ _log = logging.getLogger(__name__)
 
 BATCH_ROWS = 2000    # 每批行数:两批之间落盘,事务里最多攒两千条写入,内存不随整轮涨
 
+# #2344 SIGTERM 停止旗标:archive 子进程的信号处理器(__main__
+# ._signal_to_stop_flag)只置位、不抛异常——旧口径当场抛 SystemExit 会落
+# 在 GzipFile._write_raw 的 compress 之后、crc/size 更新之前,清理路径
+# writer.close() 把挂起缓冲重放进压缩器第二遍,写出「带完整 trailer 的毒
+# 化文件」,该源永久 RetentionError corrupt gzip member。置位后由
+# apply_round 的归档循环在两次写入之间的安全点(每组循环体开头,跳过分
+# 支也覆盖)检查、从安全点抛 SystemExit 交既有 BaseException 清理路径。
+# 进程内归档路径从不置位,行为不变。
+_stop_requested = False
+
+
+def request_stop() -> None:
+    """置 SIGTERM 停止旗标(只许信号处理器与测试调;进程内路径不调)。"""
+    global _stop_requested
+    _stop_requested = True
+
+
+def stop_requested() -> bool:
+    return _stop_requested
+
+
+def clear_stop() -> None:
+    """旗标复位(测试用;archive 子进程一轮一命,生产不判复位)。"""
+    global _stop_requested
+    _stop_requested = False
+
 # #2170 批间让渡兜底:没有等锁方登记时,连续独占超过这个时长也让一次——
 # 等锁方可能在持锁方开轮之后才来(登记只在它轮询时写),满时钟轮不该
 # 一辈子不让。30 分钟 ≈ 单源归档轮的正常时长上限(ROUND_TOO_LONG_S 同量级)。
@@ -685,6 +711,15 @@ class RetentionStore:
             progress_prev: dict | None = None
             try:
                 for gk, group in grouper.groups():
+                    # #2344(review-2349 P2-2):停止旗标只在安全点检查,安全点
+                    # = 每组循环体最前——从这里抛 SystemExit,既有 BaseException
+                    # 清理路径接手(登记死哨兵、writer.close() 把已写行落成完
+                    # 整 gzip 成员,用例 20 语义),SIGTERM / SIGINT 打不进
+                    # GzipFile 写入临界区。摆在循环体头而非尾:跳过分支(continue)也过安全点,
+                    # stop 后不再多算一组。宽限期后被 SIGKILL 留下的截断尾巴交
+                    # truncate_partial_tail(_raw.py)处理。
+                    if stop_requested():
+                        raise SystemExit(1)
                     old0 = w.txn.get(hash_key(gk, sid), db=w.sdb)
                     if applied_ts and old0 is not None \
                             and decode_stats(old0).last_listed_ts in applied_ts:
