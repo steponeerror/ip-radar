@@ -120,15 +120,17 @@ def test_admit_no_running_floor_is_20pct(tmp_path):
 
 def test_reserve_blocks_then_releases(tmp_path):
     # ② 在跑命令 peak 3000、RSS 500 → 预留 2500;可用 7812MB:7812 − 2500 = 5312 < 3125 + 3000 → 等
-    # (日志有「在跑预留 2500」);把可用改高后 → 放行
+    # (日志有「在跑预留 2500」);把可用改高后 → 放行。ghost 的 memlock 进程(文件名 pid)要过 cmdline
+    # 活性锚(r3 R1:新旧两处锚同口径),所以假进程树里给它一份以 memlock.sh 结尾的 cmdline
     alive = _alive_pid()
     try:
+        _fake_cmdline(tmp_path, alive.pid, "bash", "/home/x/.pi/agent/scripts/memlock.sh", "--watchdog", "off")
         _fake_proc(tmp_path, alive.pid, alive.pid, rss_kb=512_000)  # 500 MB
         _ghost_state(tmp_path, alive.pid, peak_mb=3000)
         env = _env(tmp_path, avail_kb=8_000_000)  # 7812 MB
         p = _spawn(tmp_path, "b", "true", env, extra=("--peak-mb", "3000"))
         assert _wait_until(lambda: "在跑预留 2500MB" in _stderr(tmp_path, "b")), _stderr(tmp_path, "b")
-        assert "等" in _stderr(tmp_path, "b")
+        assert ",等" in _stderr(tmp_path, "b")   # r3 R2:放行日志「开跑(等了 0s)」也含「等」,永真断言钉尾逗号
         assert "b" not in _marks(tmp_path)  # 没起跑(变异一是等 40 秒超时才红;改成 "b" 后看到等日志立刻断言)
         _set_avail(tmp_path, AVAIL_OK_KB)       # 放宽可用 → 下一轮放行
         p.wait(timeout=40)
@@ -142,6 +144,7 @@ def test_reserve_zero_when_rss_ge_peak(tmp_path):
     # ③ 在跑 RSS(3417 MB)≥ peak 3000 → 预留 0;可用 7000MB:7000 − 0 = 7000 ≥ 6125 → 放行
     alive = _alive_pid()
     try:
+        _fake_cmdline(tmp_path, alive.pid, "bash", "/home/x/.pi/agent/scripts/memlock.sh", "--watchdog", "off")
         _fake_proc(tmp_path, alive.pid, alive.pid, rss_kb=3_500_000)
         _ghost_state(tmp_path, alive.pid, peak_mb=3000)
         env = _env(tmp_path, avail_kb=7_000_000)  # 6835 MB
@@ -188,6 +191,7 @@ def test_old_format_owner_cmdline_checked(tmp_path):
 
 def test_stale_old_format_state_ignored(tmp_path):
     # ④b 旧格式但 memlock 进程(文件名 pid)已死 → stale 孤儿,不算(不然 production 目录积的孤儿会把新车道永久挡死)
+    assert not Path("/proc/999003").exists()   # r3 R4:钉住 999003 确实是死号,别让用例靠巧合过
     _ghost_state(tmp_path, 999003, peak_mb=3000, with_cmd_pid=False)
     p = _spawn(tmp_path, "d2", "true", _env(tmp_path))
     p.wait(timeout=30)
@@ -208,12 +212,12 @@ def test_dead_cmd_pid_ignored(tmp_path):
 
 
 def test_cmd_pid_cmdline_checked(tmp_path):
-    # ⑤b cmd_pid 活性锚加 argv0 核对(review-2351 F4):cmd_pid 这个号活着但 argv0 对不上状态文件
-    # 记录的命令首词(pid 回绕到别家进程)→ 不算,不按 peak − 别家 RSS 记假预留
+    # ⑤b 活性锚 cmdline 核对(review-2351 F4 / r3 R1 改口径):文件名 pid(memlock 进程)活着但 cmdline
+    # 里没有 memlock.sh(pid 回绕到别家进程)→ 不算,不按 peak − 别家 RSS 记假预留
     alive = _alive_pid()
     try:
         _fake_proc(tmp_path, alive.pid, alive.pid, rss_kb=512_000)
-        _fake_cmdline(tmp_path, alive.pid, "vim", "notes.md")   # ghost 记录的 name = "ghost cmd",首词 ghost
+        _fake_cmdline(tmp_path, alive.pid, "vim", "notes.md")
         _ghost_state(tmp_path, alive.pid, peak_mb=3000)
         p = _spawn(tmp_path, "e2", "true", _env(tmp_path))
         p.wait(timeout=30)
@@ -223,14 +227,45 @@ def test_cmd_pid_cmdline_checked(tmp_path):
         alive.kill(); alive.wait()
 
 
+def test_named_lane_not_erased(tmp_path):
+    # ⑤c --name 任意文本的在跑车道不被抹掉(r3 R1 回归钉):r2 的锚拿 name 首词(任意文本)比
+    # cmd_pid 的 argv0,--name <票号>-full 的全量门写法(impl.md 等三份)与 shebang 命令(argv0 是
+    # 解释器)都会被当死的抹掉 → 预留记 0 超放;r3 改锚 memlock 进程(文件名 pid)的 cmdline。
+    # 对 r2 头(511b5632)此用例红:cmdline 首参 python ≠ name 首词 → 预留 0 → 立即开跑、无「2500」。
+    owner = _alive_pid()   # ghost 的 memlock 进程(状态文件名 pid),过 memlock.sh cmdline 锚
+    cmd = _alive_pid()     # ghost 的 cmd_pid,被包命令 argv0(python)与 name 首词对不上
+    try:
+        _fake_cmdline(tmp_path, owner.pid, "bash", "/home/x/.pi/agent/scripts/memlock.sh",
+                      "--name", "myticket-full", "--watchdog", "off")
+        _fake_proc(tmp_path, cmd.pid, cmd.pid, rss_kb=512_000)   # 500 MB
+        _fake_cmdline(tmp_path, cmd.pid, "python", "-m", "pytest", "tests")
+        lock = tmp_path / "lock"
+        lock.mkdir(parents=True, exist_ok=True)
+        (lock / f"waiter.{owner.pid}").write_text(
+            f"ppid=1\nstart_ep={int(time.time())}\nstatus=acquired\n"
+            f"name=myticket-full -- python -m pytest tests\nlane=myticket\npeak_mb=3000\ncmd_pid={cmd.pid}\n")
+        env = _env(tmp_path, avail_kb=8_000_000)   # 7812 − 2500 = 5312 < 3125 + 3000 → 等
+        p = _spawn(tmp_path, "e3", "true", env, extra=("--peak-mb", "3000"))
+        assert _wait_until(lambda: "在跑预留 2500MB" in _stderr(tmp_path, "e3")), _stderr(tmp_path, "e3")
+        assert ",等" in _stderr(tmp_path, "e3")
+        _set_avail(tmp_path, AVAIL_OK_KB)   # 放宽可用 → 放行
+        p.wait(timeout=40)
+        assert p.returncode == 0, _stderr(tmp_path, "e3")
+        assert "e3" in _marks(tmp_path)
+    finally:
+        owner.kill(); owner.wait()
+        cmd.kill(); cmd.wait()
+
+
 def test_unreadable_memavailable_fails_closed(tmp_path):
     # ⑪ meminfo 缺 MemAvailable 行 → fail-closed 退 75,不起跑(review-2351 F3:老写法空串按 0 算,
-    # --peak-mb 0 且底线为 0 时会静默放行)
+    # --peak-mb 0 且底线为 0 时会静默放行)。被包命令会落 marks,marks 为空才是真断言(r3 R3:
+    # 原来包的是 true 从不写 marks,永真)
     env = _env(tmp_path)
     (tmp_path / "meminfo").write_text("MemTotal:       16000000 kB\nSwapTotal:       0 kB\n")
     r = subprocess.run(
         ["bash", str(SCRIPT), "--peak-mb", "0", "--watchdog", "off", "--min-free-gb", "0",
-         "--wait", "5", "--", "true"],
+         "--wait", "5", "--", "bash", "-c", f"echo ran >> '{tmp_path / 'marks'}'"],
         env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 75, r.stderr
     assert "读不到 meminfo" in r.stderr, r.stderr
@@ -243,11 +278,12 @@ def test_unreadable_memtotal_fails_closed(tmp_path):
     env = _env(tmp_path)
     (tmp_path / "meminfo").write_text("MemAvailable:   12000000 kB\n")
     r = subprocess.run(
-        ["bash", str(SCRIPT), "--watchdog", "off", "--min-free-gb", "0", "--wait", "5", "--", "true"],
+        ["bash", str(SCRIPT), "--watchdog", "off", "--min-free-gb", "0", "--wait", "5", "--",
+         "bash", "-c", f"echo ran >> '{tmp_path / 'marks'}'"],
         env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 75, r.stderr
     assert "读不到 meminfo" in r.stderr, r.stderr
-    assert _marks(tmp_path) == []
+    assert _marks(tmp_path) == []   # r3 R3:被包命令落 marks,这里空 = fail-closed 真的没起跑
     r = subprocess.run(
         ["bash", str(SCRIPT), "--print-budget"], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 75, r.stderr
@@ -330,6 +366,7 @@ def test_print_budget_four_numbers(tmp_path):
     # 有在跑预留时四个数跟着变(ghost peak 3000 / RSS 500 → 预留 2500)
     alive = _alive_pid()
     try:
+        _fake_cmdline(tmp_path, alive.pid, "bash", "/home/x/.pi/agent/scripts/memlock.sh", "--watchdog", "off")
         _fake_proc(tmp_path, alive.pid, alive.pid, rss_kb=512_000)
         _ghost_state(tmp_path, alive.pid, peak_mb=3000)
         r = subprocess.run(

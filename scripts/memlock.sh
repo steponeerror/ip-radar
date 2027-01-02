@@ -40,7 +40,7 @@
 #       --reserve-gb R:本车道预计写入量(GB,缺省 0),加到下限上
 # 环境变量 MEMLOCK_MEMINFO_FILE:注入 meminfo 路径(缺省 /proc/meminfo),只给测试用(#1952)。
 # 环境变量 MEMLOCK_DIR:锁目录(缺省 /tmp/ipradar-memlock),只给测试用,让测试不碰真车道的状态文件。
-# 环境变量 MEMLOCK_PROC_ROOT:进程树根(缺省 /proc),准入按 pgrp 配对进程组、读 VmRSS 用,只给测试用。
+# 环境变量 MEMLOCK_PROC_ROOT:进程树根(缺省 /proc),准入按 pgrp 配对进程组、读 VmRSS 用,新旧两处活性锚的 cmdline 核对也读它,只给测试用。
 # 环境变量 MEMLOCK_FREE_PATH:--free-bytes 与盘门共用的探针目录(非 WSL 下要查的目录,缺省 $PWD);WSL 下不生效(设计 §4.6,读的是 vhdx 所在盘)。
 # 环境变量 MEMLOCK_FREE_FILE:--free-bytes 与盘门共用的注入读数文件(缺省不设,真读盘),只给测试用。
 # 盘门(#2040):包命令起跑之前查两次真实盘余量——进等锁模式、排队之前,和等到内存以后、setsid 之前。
@@ -174,7 +174,7 @@ rss_group_mb() { # $1 = pgid → 该进程组所有进程 VmRSS 合计(MB,整数
 }
 
 running_reserve_mb() { # 其他车道在跑命令的预留合计:Σ max(0, peak_i − rss_i);旧格式状态文件(无 cmd_pid)或读不到 RSS 按满额 peak(保守),cmd_pid 已死不算
-  local total=0 f st peak pid rss mb owner gname cl
+  local total=0 f st peak pid rss mb owner cl
   for f in "$dir"/waiter.*; do
     [ -e "$f" ] || continue
     [ "${f##*/}" = "waiter.$$" ] && continue   # 自己不算
@@ -193,14 +193,21 @@ running_reserve_mb() { # 其他车道在跑命令的预留合计:Σ max(0, peak_
       tr '\0' '\n' 2>/dev/null < "$proc_root/$owner/cmdline" | head -10 | grep -q 'memlock\.sh$' || continue
       total=$((total + peak)); continue
     fi
-    kill -0 "$pid" 2>/dev/null || continue                          # cmd_pid 已死:忽略
-    # pid 回绕防呆(review-2351 F4):cmd_pid 这个号现在活着的新进程未必是当年那条命令(setsid 起的命令
-    # pgid = pid,回绕进程恰好自成进程组时会被误认)。argv0 与状态文件记录的命令首词对不上就不认
-    # (name = 起跑时的 "$1 ${2:-}",首词 = setsid 的 argv0,恒一致);cmdline 读不到(空)不算对不上,
-    # 照旧走 RSS 记账(保守)。残留风险:回绕进程恰好同名命令时仍会误认——要根除得在状态文件存整个 argv,不值。
-    gname=$(state_get "$f" name); gname=${gname%% *}
-    cl=$(tr '\0' '\n' 2>/dev/null < "$proc_root/$pid/cmdline" | head -1)
-    [ -n "$cl" ] && [ "$cl" != "$gname" ] && continue
+    kill -0 "$pid" 2>/dev/null || continue                          # cmd_pid 已死:命令已结束,不算
+    # pid 回绕防呆(review-2351 F4 / r3 R1):cmd_pid 这个号现在活着的新进程未必是当年那条命令(setsid 起的
+    # 命令 pgid = pid,回绕进程恰好自成进程组时会被误认)。但 cmd_pid 的 argv0(被包命令首参)核不了身份:
+    # shebang 命令(backend/.venv/bin/pytest 这类)argv0 是解释器路径,--name <票号>-full 的任务书写法
+    # (impl.md 等三份全量门)name 首词与命令无关——r2 的 argv0 核对会把这两类正经在跑的车道当死的从账上
+    # 抹掉(预留记 0,准入超放)。r3 改与旧格式锚同口径:锚 = 文件名里的 memlock 进程号(waiter.<owner>,
+    # 起名就是 $$),活着的它 cmdline 前 10 参里有以 memlock.sh 结尾的才认(--clean-orphans 同判法,
+    # review-1776 P2-5);memlock 进程活着 = 车道在跑,cmd_pid 只管 RSS 配对。cmdline 读不到不算对不上,
+    # 照旧记账(保守;⑩ 的真车道在 MEMLOCK_PROC_ROOT 假树里没有 cmdline 文件,不能按死算)。残留风险:
+    # memlock 不以 memlock.sh 之名被调用(别名)且 cmdline 可读时会漏认。
+    owner=${f##*/waiter.}
+    case "$owner" in ''|*[!0-9]*) continue;; esac
+    kill -0 "$owner" 2>/dev/null || continue
+    cl=$(tr '\0' '\n' 2>/dev/null < "$proc_root/$owner/cmdline" | head -10)
+    [ -n "$cl" ] && ! printf '%s\n' "$cl" | grep -q 'memlock\.sh$' && continue
     rss=$(rss_group_mb "$pid") || { total=$((total + peak)); continue; }   # 读不到 RSS:满额(保守)
     mb=$(( peak - rss )); [ "$mb" -lt 0 ] && mb=0
     total=$((total + mb))
