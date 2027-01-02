@@ -354,12 +354,12 @@ def _active_data_mdb_paths(registry) -> list[Path]:
 try:
     _LIBC = ctypes.CDLL(None, use_errno=True)
     _LIBC.mmap.restype = ctypes.c_void_p  # 缺省 c_int 会截断 64 位地址(#2196 实测)
-    # 参数类型必须显式声明:T43 实测(m00147 裁决),mmap 的 length 裸传
-    # Python int 会被 ctypes 按 32 位截断——4.8 GB 的 members.u16 实际只
-    # 映射了低 32 位(507 MB),随后全长 munmap/mincore 越 4.3 GB,WSL2
-    # 内核对越界 unmap 回 SIGSEGV 而非 EINVAL,量具直接段错误。文件
-    # < 2 GB 时低 32 位不截断,所以此前从未踩到;回归测试见
-    # test_mincore_resident_map_over_2gb_sparse。
+    # 参数类型必须显式声明:mmap 的 length 裸传 Python int 会被 ctypes
+    # 按 32 位截断——2027-01-02 T43 正式量测中,4.8 GB 的 members.u16
+    # 实际只映射了低 32 位(507 MB),随后全长 munmap/mincore 越 4.3 GB,
+    # WSL2 内核对越界 unmap 回 SIGSEGV 而非 EINVAL,量具直接段错误
+    # (dmesg 死点 ORIG_RAX=11)。文件 < 2 GB 时低 32 位不截断,所以
+    # 此前从未踩到;回归测试见 test_mincore_resident_map_over_2gb_sparse。
     _LIBC.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int,
                            ctypes.c_int, ctypes.c_int, ctypes.c_long]
     _LIBC.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]

@@ -649,6 +649,8 @@ def test_mincore_resident_map_over_2gb_sparse(tmp_path):
         os.close(fd)
     m = bench_query_speed._mincore_resident_map(p)
     assert m is not None, "mincore 在 > 2 GB 文件上返回 None(mmap 长度被截断)"
-    page = __import__("mmap").PAGESIZE
+    import mmap
+
+    page = mmap.PAGESIZE
     aligned_pages = (5 * 1024 ** 3 + page - 1) // page
     assert len(m) == aligned_pages
