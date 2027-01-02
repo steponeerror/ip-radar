@@ -28,12 +28,14 @@ import pytest
 from ipdb._hashretention import _delta, _index, _list
 from ipdb._hashretention._layout import (
     RetentionError,
+    RetentionUnavailable,
     canonical_json,
     hash_key,
     hash_prefix,
     index_base,
     read_meta,
     read_sources,
+    ts_number,
     write_meta,
 )
 from ipdb._hashretention._store import RetentionStore
@@ -457,8 +459,6 @@ def test_delta_stop_requested_cleans_up(tmp_path):
     assert _no_tmp_left(tmp_path)
 
 
-
-
 # ── S2b(票 #2358):基线判定(Plan.open)+ 两道守卫(bind / 抽样 / 条数)──
 
 T_R1 = datetime(2026, 12, 11, 4, 10, 0, tzinfo=timezone.utc)
@@ -575,4 +575,201 @@ def test_delta_guard_count_detects_swapped_index(tmp_path, caplog):
     assert [r["e"]["id"] for r in out] == [1, 2, 3]    # 全放行
     assert "guard count failed" in caplog.text
     assert "guard sample failed" not in caplog.text    # ① 同轮是过的
+    plan.close()
+
+
+def test_delta_bind_failure_keeps_plan_unbound(tmp_path):
+    """评审件 PR #2390 P2-1:bind 里 sources 读坏抛错时,plan 必须仍是
+    未绑定态——拉行得 RetentionError("plan not bound"),不许落进守卫
+    宽兜底、把「没绑好」吞成「改判空基线」。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    (root / "sources.json").write_text("{ not json", encoding="utf-8")
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    r_stats, r_ev, penv = _probes(root)
+    try:
+        with pytest.raises(RetentionUnavailable):
+            plan.bind(read_stats=r_stats, read_evidence=r_ev)
+        with pytest.raises(RetentionError, match="plan not bound"):
+            list(plan.filter(lambda: iter(rows),
+                             stop_requested=lambda: False))
+        assert plan.tmp_dir is None
+    finally:
+        penv.close()
+
+
+def test_delta_gone_bin_roundtrip(tmp_path):
+    """评审件 PR #2390 P2-2:gone.bin 是 S3 要读的落盘契约——消失键逐条
+    (hash_prefix, prev_round_ts=上一轮 round_at 秒数);prev_round_ts
+    为 None 的 plan 写 0(「从未列过」);空基线轮与顺序回退轮没有
+    gone.bin;close 删临时目录,iter_gone 须在 close 前调。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.prev_round_ts == ts_number(T_R1)
+    r_stats, r_ev, penv = _probes(root)
+    plan.bind(read_stats=r_stats, read_evidence=r_ev)
+    try:
+        out = list(plan.filter(lambda: iter([_row(1), _row(2)]),
+                               stop_requested=lambda: False))
+    finally:
+        penv.close()
+    assert out == []                                   # 1、2 指纹同:untouched 不 yield
+    assert (plan.untouched, plan.gone) == (2, 1)
+    assert list(plan.iter_gone()) == [
+        (hash_prefix(_canon(3)), ts_number(T_R1))]
+    plan.close()
+    assert _no_tmp_left(root)
+    assert list(plan.iter_gone()) == []                # close 删了 gone.bin
+
+    target = _list.list_dir(root, S, 1)
+    plan2 = _delta.Plan(root, S, old_list=target,
+                        map_size=TEST_MAP_SIZE)        # prev_round_ts=None
+    list(plan2.filter(lambda: iter([_row(1)]),
+                      stop_requested=lambda: False))
+    assert list(plan2.iter_gone()) == [(hash_prefix(_canon(2)), 0),
+                                       (hash_prefix(_canon(3)), 0)]
+    plan2.close()
+
+    plan3 = _delta.Plan(root, S, map_size=TEST_MAP_SIZE)   # 空基线
+    list(plan3.scan(lambda: iter(rows)))
+    assert list(plan3.iter_gone()) == []
+    plan3.close()
+
+    plan4 = _delta.Plan(root, S, old_list=target,
+                        map_size=TEST_MAP_SIZE)        # 顺序守卫回退
+    list(plan4.filter(lambda: iter([_row(3), _row(2), _row(1)]),
+                      stop_requested=lambda: False))
+    assert plan4.fell_back is True
+    assert list(plan4.iter_gone()) == []
+    plan4.close()
+
+
+def test_delta_guard_sample_detects_fingerprint_mismatch(tmp_path, caplog):
+    """评审件 PR #2390 P2-2:守卫①的指纹不符分支——清单里的键证据行
+    还在但内容变了(清单记的还是旧指纹)→ 判不过、基线改判空、日志含
+    fingerprint mismatch。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    # 先把键 3 的新证据落进索引(apply_round 会整体重写 sources[S],
+    # 抹掉 list 序号——所以必须在 publish 之前做),再发布旧指纹清单:
+    # 清单里的键 3 指纹 ≠ 索引里的指纹。
+    store.apply_round(S, T_R2, [_row(1), _row(2), _row(3, extra="changed")],
+                      epoch=6)                         # 新纪元:同纪元去重会整轮跳过
+    _publish_list(root, lambda: iter(rows))
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    r_stats, r_ev, penv = _probes(root)
+    plan.bind(read_stats=r_stats, read_evidence=r_ev)
+    try:
+        with caplog.at_level(logging.ERROR):
+            out = list(plan.filter(lambda: iter(rows),
+                                   stop_requested=lambda: False))
+    finally:
+        penv.close()
+    assert plan.baseline == "empty" and plan.old_list is None
+    assert plan.fell_back is False
+    assert [r["e"]["id"] for r in out] == [1, 2, 3]    # 全放行(改判空)
+    assert "fingerprint mismatch" in caplog.text
+    plan.close()
+
+
+def test_delta_unbound_plan_raises(tmp_path):
+    """评审件 PR #2390 P2-2:「不许静默跳过守卫」——经 open() 建、基线
+    是 list 的 plan 没 bind 就拉行 → RetentionError("plan not bound"),
+    不是静默改全量放行。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    with pytest.raises(RetentionError, match="plan not bound"):
+        list(plan.filter(lambda: iter(rows),
+                         stop_requested=lambda: False))
+    assert plan.tmp_dir is None
+    plan.close()
+    assert _no_tmp_left(root)
+
+
+def test_delta_open_falls_back_to_prev_list(tmp_path):
+    """评审件 PR #2390 P2-2:meta 记的序号 N 的清单打不开 → 试 N−1
+    (任务书接口面);N 与 N−1 都打不开 → 空基线。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))            # 第 1 版,meta list=1
+    d1 = _list.list_dir(root, S, 1)
+    d2 = _list.list_dir(root, S, 2)
+    plan = _delta.Plan(root, S, map_size=TEST_MAP_SIZE)
+    plan.build_list(lambda: iter(rows), stop_requested=lambda: False)
+    _list.publish(plan.tmp_dir, d2)                    # 第 2 版
+    plan.close()
+    meta = read_meta(root)
+    meta["sources"][S]["list"] = 2
+    write_meta(root, meta)
+
+    (d2 / "data.mdb").write_bytes(b"junk")             # N 坏(还没开过)
+    plan2 = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan2.old_list == d1 and plan2.baseline == "list"
+    assert plan2.prev_round_ts == ts_number(T_R1)
+    plan2.close()
+
+    d3 = _list.list_dir(root, S, 3)                    # 再产第 3 版并弄坏,
+    plan3 = _delta.Plan(root, S, map_size=TEST_MAP_SIZE)   # meta 指到 3:
+    plan3.build_list(lambda: iter(rows), stop_requested=lambda: False)
+    _list.publish(plan3.tmp_dir, d3)
+    plan3.close()
+    meta["sources"][S]["list"] = 3
+    write_meta(root, meta)
+    (d3 / "data.mdb").write_bytes(b"junk")
+    plan4 = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan4.baseline == "empty" and plan4.old_list is None
+    plan4.close()
+
+
+def test_delta_guard_samples_large_list(tmp_path, caplog):
+    """评审件 PR #2390 P3-2:>256 条清单走随机抽样分支(生产 450 万条
+    走的就是这条):探针全返回 None → 守卫①判不过,样本数在 1..256
+    之间,日志的 why 以 "stats row missing" 开头。"""
+    rows = [_row(1)]
+    root = tmp_path / "hr"
+    RetentionStore(root).apply_round(S, T_R1, rows, epoch=5)  # 建纪元与 sources
+    target = _list.list_dir(root, S, 1)
+    tmp = _list.tmp_dir(root, S)
+    wenv = _list.open_list_write(tmp, map_size=TEST_MAP_SIZE)
+    _list.bulk_put(wenv, _pairs(300))                  # 直灌清单,不经 apply_round
+    _list.seal(wenv)
+    _list.publish(tmp, target)
+    meta = read_meta(root)
+    meta["sources"][S]["list"] = 1
+    write_meta(root, meta)
+
+    plan = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    stat_calls = []
+
+    def read_stats(skey):
+        stat_calls.append(skey)
+        return None
+
+    plan.bind(read_stats=read_stats, read_evidence=lambda skey: None)
+    with caplog.at_level(logging.ERROR):
+        out = list(plan.filter(lambda: iter(rows),
+                               stop_requested=lambda: False))
+    assert plan.baseline == "empty" and plan.old_list is None
+    assert [r["e"]["id"] for r in out] == [1]
+    assert 1 <= len(stat_calls) <= 256                 # 抽样分支:样本数 ≤ 上限
+    assert "guard sample failed (stats row missing" in caplog.text
     plan.close()

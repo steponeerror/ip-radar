@@ -237,9 +237,14 @@ class Plan:
         用的探针(轮内已有共享索引读环境,守卫不能自己开索引句柄);
         源编号在这里算一次。sources 字典里没有该源时 `source_id_for`
         会当场分配新号,与 `apply_round` 稍后同款再分配结果一致。"""
-        self._probes = (read_stats, read_evidence)
+        # 顺序纪律(评审件 PR #2390 P2-1):_sid 先算好写进,_probes
+        # 最后一行才写——sources 读坏 / 号段用尽在这里抛出时,plan 必须
+        # 仍处「未绑定」态(_probes is None),scan 的未绑定检查才接得
+        # 住;反过来写会把半绑定态漏进守卫的宽兜底,被吞成「改判空基
+        # 线」。
         sid, _allocated = source_id_for(read_sources(self.root), self.source)
         self._sid = sid
+        self._probes = (read_stats, read_evidence)
 
     # ── 扫描核心 ────────────────────────────────────────────────
 
@@ -315,17 +320,23 @@ class Plan:
 
     def close(self) -> None:
         """关写环境;没发布的临时目录删掉(设计稿 §3.2:半截清单不是
-        任何版本的候选)。已发布的目录已被 rename 走,这里自然找不着。"""
-        self._close_gone_file()
-        if self._txn is not None:
-            self._txn.abort()
-            self._txn = None
-        if self._env is not None:
-            self._env.close()
-            self._env = None
-        if self.tmp_dir is not None:
-            shutil.rmtree(self.tmp_dir, ignore_errors=True)
-            self.tmp_dir = None
+        任何版本的候选)。已发布的目录已被 rename 走,这里自然找不着。
+
+        try/finally 纪律(评审件 PR #2390 P3-1):任何一步收尾抛出
+        (盘满时 gone.bin 的 close 抛 OSError),后面的 abort / 关写
+        环境 / 删目录也必须跑完,原始异常不被收尾异常顶替。"""
+        try:
+            self._close_gone_file()
+        finally:
+            if self._txn is not None:
+                self._txn.abort()
+                self._txn = None
+            if self._env is not None:
+                self._env.close()
+                self._env = None
+            if self.tmp_dir is not None:
+                shutil.rmtree(self.tmp_dir, ignore_errors=True)
+                self.tmp_dir = None
 
     # ── 归并与守卫 ──────────────────────────────────────────────
 
@@ -372,7 +383,7 @@ class Plan:
                     self._advance_old(old)
                 if old is None or not old[1][0] or old[1][1] > d:
                     action = "pass"           # 只在喂入(或旧清单耗尽)
-                elif value[:16] == old[1][2][:16]:
+                elif value[:FP_BYTES] == old[1][2][:FP_BYTES]:
                     action = "untouched"      # 未变:零索引 IO,清单照写
                 else:
                     action = "pass"           # 内容变了
@@ -424,17 +435,18 @@ class Plan:
         read_stats, read_evidence = self._probes
         ok, why = self._guard_sample(read_stats, read_evidence)
         if not ok:
-            _log.error("hash-retention delta %s: guard %s failed (%s); "
-                       "falling back to empty baseline",
-                       self.source, "sample", why)
-            self._fallback_to_empty()
+            self._guard_failed("sample", why)
             return
         ok, why = self._guard_count()
         if not ok:
-            _log.error("hash-retention delta %s: guard %s failed (%s); "
-                       "falling back to empty baseline",
-                       self.source, "count", why)
-            self._fallback_to_empty()
+            self._guard_failed("count", why)
+
+    def _guard_failed(self, name: str, why: str) -> None:
+        """守卫不过的统一出口:打一条 ERROR、基线改判空(两道守卫同款
+        日志格式,抽出来免双改;评审件 PR #2390 P3-5)。"""
+        _log.error("hash-retention delta %s: guard %s failed (%s); "
+                   "falling back to empty baseline", self.source, name, why)
+        self._fallback_to_empty()
 
     def _fallback_to_empty(self) -> None:
         self.baseline = "empty"
@@ -465,15 +477,15 @@ class Plan:
             finally:
                 txn.abort()
             for _key, value in entries:
-                skey = value[16:] + self._sid.to_bytes(2, "big")
+                skey = value[FP_BYTES:] + self._sid.to_bytes(2, "big")
                 stats = read_stats(skey)
                 if stats is None:
-                    return False, f"stats row missing for {value[16:].hex()}"
+                    return False, f"stats row missing for {value[FP_BYTES:].hex()}"
                 ev = read_evidence(skey)
                 if ev is None:
-                    return False, f"evidence row missing for {value[16:].hex()}"
+                    return False, f"evidence row missing for {value[FP_BYTES:].hex()}"
                 if hashlib.sha256(ev).digest()[:FP_BYTES] != value[:FP_BYTES]:
-                    return False, f"fingerprint mismatch for {value[16:].hex()}"
+                    return False, f"fingerprint mismatch for {value[FP_BYTES:].hex()}"
             return True, ""
         except Exception as exc:              # noqa: BLE001 — 守卫疑罪从无
             return False, f"{type(exc).__name__}: {exc}"
@@ -502,14 +514,16 @@ class Plan:
         fell_back 的轮 _abort_list → close 删 tmp_dir,gone.bin 自然没有。"""
         if self._gone_fh is None:
             self._gone_fh = open(self.tmp_dir / GONE_FILE, "ab")
-        self._gone_fh.write(_GONE_HEAD.pack(len(value[16:]))
-                            + value[16:]
+        self._gone_fh.write(_GONE_HEAD.pack(len(value[FP_BYTES:]))
+                            + value[FP_BYTES:]
                             + _GONE_TS.pack(self.prev_round_ts or 0))
 
     def _close_gone_file(self) -> None:
-        if self._gone_fh is not None:
-            self._gone_fh.close()
-            self._gone_fh = None
+        # 先取走句柄再 close(评审件 PR #2390 P3-1):close 抛 OSError
+        # (盘满 flush)时句柄也已置 None,重入(幂等)安全。
+        fh, self._gone_fh = self._gone_fh, None
+        if fh is not None:
+            fh.close()
 
     def iter_gone(self) -> Iterator[tuple[bytes, int]]:
         """逐条读 gone.bin(S3 的消失键回写用,#2358 任务书):
