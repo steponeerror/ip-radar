@@ -98,7 +98,9 @@ def _write_format2_dir(d: Path, names, dense_names, intervals, every=1024) -> di
     (d / "sparse.idx").write_bytes(
         b"".join(struct.pack("<II", s, g) for s, g in items))
     meta = {
-        "family": "v4", "format": st.FORMAT,
+        # 字面 2(T40 起 FORMAT = 3):本 helper 落的是格式 2 布局的目录,
+        # 不能跟着缺省常量走,否则 meta 谎报格式 3 而文件是格式 2 布局
+        "family": "v4", "format": 2,
         "names": list(names), "epochs": ["1"] * len(names),
         "nseg": nseg, "nb_dense": nb_dense,
         "dense_names": list(dense_names),
@@ -206,7 +208,9 @@ def test_bloom_negative_skips_member_table(big_table):
 
 def test_format1_table_still_loads(tmp_path):
     """没有 format 键的目录 = 格式 1:读侧照常(位图行解成员);
-    needs_rebuild:格式 1 → True,格式 2 → False,无 ptr → True。"""
+    needs_rebuild:格式 1 → True,格式 2 → True(T40 起升级判据 =
+    != FORMAT = 3,格式 2 表要排一次重建升级,读侧仍认它),
+    无 ptr → True。"""
     from ipdb import _warm
 
     d = tmp_path / "f1"
@@ -240,7 +244,8 @@ def test_format1_table_still_loads(tmp_path):
     root2.mkdir()
     meta2 = _write_format2_dir(root2 / "segtable.v4.1", names, (), [])
     _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", root2)), "1")
-    assert st.needs_rebuild("v4", root2) is False
+    # T40:格式 2 表不再是不需要重建的「现役格式」,升级判据 = != FORMAT
+    assert st.needs_rebuild("v4", root2) is True
     assert meta2["format"] == 2
 
     assert st.needs_rebuild("v4", tmp_path / "root-empty") is True
@@ -335,6 +340,10 @@ def test_query_skip_names_unchanged_semantics(monkeypatch, tmp_path):
             st._stale_blooms.clear()  # T20: 布隆记录随过期集一起复位
         st._degraded.clear()
         st._degrade_counts.clear()
+        st._fullskip_streak.clear()       # #2337 r2:全跳连续计数随降级态复位
+        st._fullskip_streak_max.clear()
+        st._fullskip_info_done.clear()
+        st._fullskip_probe_inflight.clear()
 
 
 class _AlwaysTrueBloom:
@@ -501,13 +510,15 @@ def _expected_axis():
     return sorted(pts)
 
 
-def test_build_family_writes_seven_files(tmp_path):
-    """写侧(#2221 §4.2):build_family 出恰好七文件 + meta.json,
-    meta 带 format/dense_names/nseg/content_digest,桶临时目录不残留,
-    nseg = 起点 ∪(终点+1)。"""
+def test_build_family_writes_transition_file_set(tmp_path):
+    """写侧(#2221 §4.2,T40 后过渡口径 Q3(a)):build_family 缺省出
+    格式 3 表,目录 = 格式 2 全部七件(成员三件 + sbloom 暂留,T41 删)
+    + 成员面四件 + meta.json;meta 带 format/dense_names/nseg/
+    content_digest,桶临时目录不残留,nseg = 起点 ∪(终点+1)。
+    T41 合入后的第一次重建收回恰好 7 数据文件 + meta.json。"""
     root = tmp_path / "seg"
     target, meta = _build_small_table(root)
-    assert meta["format"] == 2
+    assert meta["format"] == 3
     assert meta["dense_names"] == list(_BUILT_DENSE)
     assert meta["sparse_names"] == ["firehol", "spamhaus_drop", "thespeedx"]
     assert meta["n_dense"] == 2 and meta["bucket_bits"] == 8
@@ -517,9 +528,10 @@ def test_build_family_writes_seven_files(tmp_path):
     assert meta["bloom"]["bits_per_key"] == 10.0 and meta["bloom"]["k"] == 5
     assert meta["sparse_every"] == 1024
     names = sorted(p.name for p in target.iterdir())
-    assert names == sorted((*st._FORMAT2_FILES, "meta.json"))
-    assert meta["content_digest"] == st._seg_content_digest(target, st._FORMAT2_FILES)
-    for f in st._FORMAT2_FILES:
+    # 过渡期 11 数据文件:格式 2 七件全在(读者不读成员三件与 sbloom)+ face 四件
+    assert names == sorted((*st._FORMAT2_FILES, *st._FORMAT3_FACE_FILES, "meta.json"))
+    assert meta["content_digest"] == st._seg_content_digest(target, st._FORMAT3_FILES)
+    for f in st._FORMAT3_FILES:
         assert (target / f).stat().st_size > 0
     assert not (root / "segtable.v4.buckets-tmp").exists()
 

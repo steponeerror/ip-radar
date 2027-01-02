@@ -67,7 +67,11 @@ BUILD_ENV_VAR = "IP_RADAR_SEGTABLE_BUILD"
 
 _FAMILIES = ("v4", "v6")
 
-FORMAT = 2
+# 缺省建表格式(T40 起 = 3,#2221;格式 3 = 成员面四件取代成员表三件,
+# 热路径 CPU 4.67 → 3.16 µs,design-members-compress.md §5):CLI 没有
+# --format 旗子,缺省即全部新表生效;格式 2 旧表读侧仍认(T41 才删,
+# R3),needs_rebuild 据此排升级重建。
+FORMAT = 3
 
 # 格式 2 段轴页宽的兑底值:正常路径读 meta["sparse_every"],只在 meta
 # 缺键时用(与写侧 T08 的 _SPARSE_EVERY 同值;OCR-2277-1:读侧不写死
@@ -152,10 +156,11 @@ _FORMAT3_FILES_V6 = (
 # (格式 3 读者不读它们,T41 删)。
 _FORMAT3_FACE_FILES = ("strec.bin", "rows.bin", "rows.off", "blk.off")
 
-# 读侧认识的格式号:缺省 FORMAT 仍是 2(T40 才切),读者双格式认 2 和 3
-# (R3:格式 2 读路径留到 T41 删)。meta.format 高于这里最大值 →
-# ValueError,调用方按族降级(设计稿 §7)。
-_FORMATS_READ = (FORMAT, 3)
+# 读侧认识的格式号:字面 (2, 3),不跟 FORMAT 走(T40 把 FORMAT 切 3 后
+# 缺省仍要读格式 2 旧表——重建完成前拒读会把全部查询退回逐源直问;
+# R3:格式 2 读路径留到 T41 删,那时本常量收成 (3,))。meta.format 高于
+# 这里最大值 → ValueError,调用方按族降级(设计稿 §7)。
+_FORMATS_READ = (2, 3)
 _MASK64 = (1 << 64) - 1
 
 # v6 桶记录与稀疏索引项的 dtype(T13 的 _DT_REC_V6 / _DT_SPARSE_V6;
@@ -698,7 +703,9 @@ def _build_format2(family: str, target: Path, specs: list[SourceSpec],
     TUNING["max_dense"] 时整体回退全稀疏,meta 写 fallback 与
     dense_rule(原型阶段的 fallback=1 不退出口径已被它取代)。
     返回 meta dict(已写盘)。"""
-    if face_format not in (FORMAT, 3):
+    # 字面 (2, 3):FORMAT 已是 3(T40),格式 2 夹具与回滚路径在 T41 之前
+    # 还要能显式建格式 2 表
+    if face_format not in (2, 3):
         raise ValueError(f"segtable: unsupported face_format {face_format}")
     if family != "v4":
         # v6 不共循环(T13 的 build_table / build_table_v6 同裁:事件归并
@@ -980,7 +987,8 @@ def _build_format2_v6(family: str, target: Path, specs: list[SourceSpec],
 
     if n_buckets_bits == 0:
         raise ValueError("segtable: family v6 needs n_buckets_bits >= 1")
-    if face_format not in (FORMAT, 3):
+    # 字面 (2, 3),理由同 _build_format2(T40)
+    if face_format not in (2, 3):
         raise ValueError(f"segtable: unsupported face_format {face_format}")
     t0 = time.monotonic()
     names = [s.name for s in specs]
@@ -1558,9 +1566,12 @@ v6 段轴两列 starts.hi.u64 + starts.lo.u64、sparse.idx 项 24 B(hi u64
 + lo u64 + 段号 u32 + 保留 u32,尾项为段号 = nseg 的哨兵)。
         """
         # 只认格式 2,不认假想的更高格式(self.format >= 2 会拿格式 2 的代码
-        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)
-        if self.format != FORMAT:
-            raise ValueError(f"segtable format {self.format} not supported (read side knows {list(_FORMATS_READ)})")
+        # 去读没定义的布局;needs_rebuild 的口径见 needs_rebuild)。字面比 2
+        # 不比 FORMAT(T40 起 FORMAT = 3,比 FORMAT 会把格式 2 旧表全拒掉)
+        if self.format != 2:
+            raise ValueError(
+                f"segtable format {self.format} not supported "
+                f"(format-2 reader, read side knows {list(_FORMATS_READ)})")
         self._init_common(family, dir_)
         from ipdb import _bloom
 
@@ -1885,11 +1896,13 @@ def load(family: str, root: Path | None = None) -> SegTable | None:
 
 
 def needs_rebuild(family: str, root: Path | None = None) -> bool:
-    """该族是否需要(重)建:ptr 没指到表,或指到的 meta 不是读侧认的
-    格式(_FORMATS_READ;T38 起 = 2 和 3,格式 3 表不触发重建;更高的
-    格式号照旧触发,调用方降级口径见设计稿 §7)。
+    """该族是否需要(重)建:ptr 没指到表,或指到的 meta 不是缺省格式
+    (字面比 != FORMAT,T40 起 FORMAT = 3:格式 2 旧表虽然读侧还认
+    (_FORMATS_READ),但要排一次重建升级到格式 3;格式 3 表不触发;更高的
+    格式号照旧触发,调用方降级口径见设计稿 §7)。不比 `not in
+    _FORMATS_READ`:读者认 2 之后那样写格式 2 表永远不会被判要升级。
 
-    升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 表
+    升级钩子用(#2221 设计稿 §9,R6):master 上已有的格式 1 / 2 表
     照常服务,启动侧据此排一次重建;重建仍走去抖与阀门,不抢查询。
     调用方 = schedule_upgrade_rebuild(启动侧升级钩子,P2-4 订正)。
     """
@@ -1902,7 +1915,10 @@ def needs_rebuild(family: str, root: Path | None = None) -> bool:
     if epoch is None:
         return True
     meta = json.loads((_lmdb.env_dir(base, epoch) / "meta.json").read_text())
-    return int(meta.get("format", 1)) not in _FORMATS_READ
+    # 字面比 != FORMAT(T40 起 FORMAT = 3):格式 2 旧表读侧虽还认
+    # (_FORMATS_READ),但要排一次重建升级到格式 3;不比 not in
+    # _FORMATS_READ,那样写格式 2 表永远不会被判要升级
+    return int(meta.get("format", 1)) != FORMAT
 
 
 # ---------------------------------------------------------------------------
@@ -1979,6 +1995,13 @@ TUNING = {"debounce_s": _REBUILD_DEBOUNCE_S,
           "night_tz": _NIGHT_TZ,
           "long_build_wall_mult": _LONG_BUILD_WALL_MULT}
 
+# 全跳探针阈值(#2337 r2,所有者裁决 2027-01-02):同一族连续这么多条
+# 查询全跳(可跳集盖住表内全部源)才做一次全源直问探针。先拍 256,
+# 出处 #2337(评审 P0:逐条「全跳 = 表不可用」判据会把合法无覆盖地址
+# 误降级);后续按运营轮读数校准。公开测试缝:测试从这里换小值
+# (同 GET_VALVE / SPAWN_BUILD 的缝口径,少记私有 patch)。
+FULLSKIP_PROBE_STREAK = 256
+
 # 待刷新登记(钩子写、计时线程读;单进程内并发由 _pending_lock 保护):
 # 源名集合 + 本窗首个待刷新的 monotonic 时刻 + 当前去抖截止时刻。
 _pending_lock = threading.Lock()
@@ -2034,6 +2057,13 @@ def get_view(family: str, root: Path | None = None) -> "SegTable | None":
     # a2(#2188 裁决 1b/1c):换表/进程首取视图后对账一次;先对账后发布
     # (r2 修,review-2192-r1 ③)——对账抛错时视图不入缓存,不会滞留。
     reconcile_view(t)
+    # #2337 加固:载入成功留一条 INFO,让 on 臂日志能证明「表加载过」
+    # (03:39 bench 全空时 on 臂日志无加载行,加载与否无法取证);
+    # r2 修(review-2337-harden P2):挪到对账之后——对账抛错时视图没
+    # 入缓存,不能先写「loaded」。
+    logger.info("segtable %s: view loaded (format=%d, nseg=%d, names=%d, "
+                "face_pages=%s, face_rows=%s)", family, t.format, t.nseg,
+                len(t.names), t.meta.get("n_face_pages"), t.meta.get("n_rows"))
     with _view_lock:
         _views[family] = (epoch, t)
     # 恢复记账(OCR-2192-3):只在真正载入新视图的这里清降级;缓存命中
@@ -2306,6 +2336,17 @@ def _bloom_says_absent(family: str, name: str, block: int) -> bool:
 _degrade_lock = threading.Lock()
 _degraded: set[str] = set()
 _degrade_counts: dict[str, int] = {}
+# 全跳连续计数(#2337 r2,所有者裁决 2027-01-02:逐条「全跳 = 表不可
+# 用」判据作废——地址本就可以无任何源覆盖,8.8.8.8 既有断言即钉此;
+# 改成「连续全跳 → 探一次 → 真有源才降级」)。streak = 当前连续全跳数
+# (任一查询有成员或有可问源即清零);streak_max = 本进程最大连续值
+# (bench 摘要取证用);info_done = 探针无命中(合法无覆盖)的 INFO
+# 每进程每族一次。与 _degrade_* 同锁(_degrade_lock)。查询行为在探针
+# 之外与改动前完全一致:全跳照跳,零直问。
+_fullskip_streak: dict[str, int] = {}
+_fullskip_streak_max: dict[str, int] = {}
+_fullskip_info_done: set[str] = set()
+_fullskip_probe_inflight: set[str] = set()   # 已有线程在探针(OCR-2336-2 三跑:达阈值不 N 探)
 
 
 def mark_source_stale(name: str) -> None:
@@ -2372,15 +2413,17 @@ def reconcile_all_sources() -> None:
                              family)
 
 
-def _note_degrade(family: str, err: Exception) -> None:
-    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读。"""
+def _note_degrade(family: str, err: Exception, *,
+                  reason: str = "load failed") -> None:
+    """降级记账:warning 每族每进程一次(裁决 2),计数供运营轮读;
+    reason = 日志里的原因短语(load 失败缺省 / #2337 r2 探针命中)。"""
     with _degrade_lock:
         _degrade_counts[family] = _degrade_counts.get(family, 0) + 1
         first = family not in _degraded
         _degraded.add(family)
     if first:
-        logger.warning("segtable %s: load failed (%s: %s); family falls "
-                       "back to direct queries", family,
+        logger.warning("segtable %s: %s (%s: %s); family falls "
+                       "back to direct queries", family, reason,
                        type(err).__name__, err)
 
 
@@ -2394,17 +2437,136 @@ def _note_recovered(family: str) -> None:
                 family)
 
 
+def _note_fullskip(family: str) -> int:
+    """全跳连续计数(#2337 r2):本查询照旧全跳(零直问,行为与哨兵
+    引入前一致),只记账——streak 累一并返回新值、max 刷新;不清零、
+    不告警(告警在探针命中后的 _note_degrade / 无命中后的 INFO)。"""
+    with _degrade_lock:
+        n = _fullskip_streak.get(family, 0) + 1
+        _fullskip_streak[family] = n
+        if n > _fullskip_streak_max.get(family, 0):
+            _fullskip_streak_max[family] = n
+        return n
+
+
+def _note_fullskip_clear(family: str) -> None:
+    """任一查询有成员或有可问源 → 连续计数清零(#2337 r2 裁决 ①)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+
+
+def _try_begin_fullskip_probe(family: str) -> bool:
+    """探针在飞标记:占到了才探(OCR-2336-2 三跑)——并发下阈值跨越
+    一次只发一个探针,其余请求照旧全跳,不各自同步直问一遍。"""
+    with _degrade_lock:
+        if family in _fullskip_probe_inflight:
+            return False
+        _fullskip_probe_inflight.add(family)
+        return True
+
+
+def _end_fullskip_probe(family: str) -> None:
+    with _degrade_lock:
+        _fullskip_probe_inflight.discard(family)
+
+
+def _note_fullskip_legit(family: str) -> None:
+    """探针无命中 = 合法无覆盖:INFO 每进程每族一次、连续计数清零,
+    不改行为(#2337 r2 裁决 ②)。"""
+    with _degrade_lock:
+        _fullskip_streak.pop(family, None)
+        first = family not in _fullskip_info_done
+        _fullskip_info_done.add(family)
+    if first:
+        logger.info("segtable %s: fullskip streak reached probe threshold "
+                    "but direct ask of table sources had no hits — "
+                    "addresses likely uncovered, skip path unchanged "
+                    "(#2337)", family)
+
+
+def _fullskip_probe(family: str, view: "SegTable", addr,
+                    skip: "frozenset[str]",
+                    allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
+    """全跳探针(#2337 r2,所有者裁决):连续 FULLSKIP_PROBE_STREAK 条
+    全跳后对该地址真问一次表内非 stale 源——有命中 = 成员面静默回空
+    (正是 #2337 bench 形态)→ 走既有降级(_note_degrade,本查询返回
+    None、之后全源直问);无命中 = 合法无覆盖 → INFO 一次、连续计数
+    清零、行为不变(本查询照旧全跳)。探针只判命中、不留结果:探针问
+    过的源本次 collect 会再问一遍,数据仍由 collect 独占 ingest
+    (宁少算:同一源问两遍不算证据两份,只多花一次查询)。探针单源抛错
+    = 证据不足,按无命中继续(宁少算,不降级);一次都没问成(setup
+    失败 / askable 空 / 单源全抛错)= 零证据:不消耗每族一次的 INFO
+    (「无证据即无话」——零直问不许被记成「直问无命中」,OCR-2336-1
+    三/四/五跑),计数退回阈值以下按阈值节拍重试(五跑)。探针源集再与本次请求
+    的 allowed_sources 求交(OCR-2336-2):未授权请求不以它的名义对
+    名单外/私源发起真问,命中判据 = 「本次请求本可问的源有数据而表
+    说没有」,证据同样成立且不越界。askable 为空的零证据口径见尾部
+    asked == 0 分支。"""
+    hits = False
+    asked = 0
+    try:
+        from ipdb import _registry
+        enabled = {s.name: s for s in _registry.default.enabled_sources()}
+        with _stale_lock:
+            askable = [n for n in view.names
+                       if (family, n) not in _stale and n in enabled
+                       and (allowed_sources is None
+                            or n in allowed_sources)]
+        for name in askable:   # askable 空 → asked 0,走尾部零证据支
+            try:
+                result = enabled[name].query(str(addr))
+            except Exception:
+                # 抛错 = 没问成,不计 asked(OCR-2336-1 五跑:全抛错也
+                # 走零证据支,不许被记成「直问无命中」)
+                logger.exception("segtable %s: fullskip probe query failed "
+                                 "for %s; not counted as asked", family, name)
+                continue
+            asked += 1
+            if result:
+                hits = True
+                break
+    except Exception:
+        logger.exception("segtable %s: fullskip probe setup failed; "
+                         "counted as zero evidence (nothing asked), "
+                         "streak reset", family)
+    if hits:
+        _note_fullskip_clear(family)
+        _note_degrade(family,
+                      ValueError("direct ask hit after fullskip streak"),
+                      reason="member face fullskip streak probed, direct "
+                             "ask has hits (#2337)")
+        return None
+    if asked == 0:
+        # 一次都没问成(setup 失败 / askable 空 / 单源全抛错)= 零证据:
+        # 不消耗每族一次的 INFO(OCR-2336-1 四跑);计数退回阈值以下,
+        # 重试按阈值节拍而非逐条跑探针装配(热路径,OCR-2336-3 五跑)
+        with _degrade_lock:
+            _fullskip_streak[family] = 0
+        return skip
+    _note_fullskip_legit(family)
+    return skip
+
+
 def scan_view(family: str) -> "SegTable | None":
     """扫描接线的取视图(#2193 a3):开关关 / 无表 → None;load 抛错按族
     降级(_note_degrade,warning 每族每进程一次)返回 None。与 query_skip_names
-    的取视图同一套守卫;视图由进程缓存(_views)整场持有,扫描期中途换表
+    的取视图同一套守卫,含降级门(OCR-2336-1 六跑:探针命中是第一个
+    「视图仍在缓存、members() 又不抛错」的降级原因,已降级族把缓存视图
+    交给扫描器会让扫描按空成员集静默变少 → 返 None 全问,宁多问);
+    视图由进程缓存(_views)整场持有,扫描期中途换表
     不换视图(裁决 1:无终态钩子、无周期对账)。开关由调用方(UnitScanner
     .__init__)先判,get_view 第一行也判,这里不再重复。"""
     try:
-        return get_view(family)
+        view = get_view(family)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
         _note_degrade(family, e)
         return None
+    if view is None:
+        return None
+    with _degrade_lock:
+        if family in _degraded:   # 降级门(与 query_skip_names 同款)
+            return None
+    return view
 
 
 def view_epoch_of(view: "SegTable", name: str) -> "str | None":
@@ -2422,16 +2584,22 @@ def scan_degrade(family: str, err: Exception) -> None:
     """members() 抛错的降级(任务书要点 3:留 bug 证据,不许吞)。"""
     logger.exception("segtable %s: members() raised on scan path; bug",
                      family)
-    _note_degrade(family, err)
+    _note_degrade(family, err,
+                  reason="members() raised on scan path")  # OCR-2336-3
 
 
-def query_skip_names(addr) -> "frozenset[str] | None":
+def query_skip_names(addr, allowed_sources: "frozenset[str] | None" = None) -> "frozenset[str] | None":
     """collect 接线(#2188):开关开且该族表可用时,返回本地址可跳过的
-    源名集合(表收录 − 成员 − 过期源);None = 全源直问。
+    源名集合(表收录 − 成员 − 过期源);None = 全源直问(开关关 /
+    无表 / 该族已降级 / #2337 r2 探针命中)。allowed_sources 从
+    collect 原样透传,仅供探针收敛直问源集(OCR-2336-2;跳过集本身
+    无需此参——collect 循环另行过滤,跳错只会多问不会泄)。
 
     每一条跳过都必须等价于「问了也空」(设计 §4.1 第 5 点,验收 =
     逐字节门);不在表里的源、stale 集里的源、无表 / 降级 / 开关关,
-    一律不跳。"""
+    一律不跳。可跳集盖住表内全部源(地址无任何源覆盖的合法全跳)不再
+    退全源直问:只记连续计数,达 FULLSKIP_PROBE_STREAK 才真问一次表内
+    源,有命中才降级(#2337 r2,出处 review-2337-harden P0)。"""
     if not segtable_enabled():
         return None
     family = "v4" if addr.version == 4 else "v6"
@@ -2446,13 +2614,19 @@ def query_skip_names(addr) -> "frozenset[str] | None":
         return None
     if view is None:
         return None
+    with _degrade_lock:
+        if family in _degraded:
+            # 已降级(load 失败未恢复 / #2337 r2 探针命中成员面回空):
+            # 跳过门关闭,全源直问;恢复 = 载入新视图时的 _note_recovered。
+            return None
     try:
         member = frozenset(view.members(int(addr)))
     except (ValueError, KeyError, TypeError, IndexError):
         # 保留地址早被 lookup_with_input 守卫拦走,不该到这里;按族降级
         # 并留 bug 证据(任务书要点 3:不许吞)。
         logger.exception("segtable %s: members() raised for %s; bug", family, addr)
-        _note_degrade(family, ValueError("members() on collect path"))
+        _note_degrade(family, ValueError("members() on collect path"),
+                      reason="members() raised on collect path")
         return None
     block = _block_of(int(addr), family)
     with _stale_lock:
@@ -2468,7 +2642,23 @@ def query_skip_names(addr) -> "frozenset[str] | None":
             except Exception:
                 logger.exception("segtable %s: bloom consult raised for %s", family, n)
                 return False
-        return frozenset(n for n in view.names if n not in member and _absent(n))
+        skip = frozenset(n for n in view.names if n not in member and _absent(n))
+    if len(skip) == len(view.names):
+        # 全跳(可跳集盖住表内全部源,含 stale 里布隆说「不在」的)
+        # = 本次查询对源零敏感。#2337 r2 裁决:不再按「表不可用」退
+        # 全源直问——地址本就可以无任何源覆盖,逐条误降级(P0 已证);
+        # 本查询照旧全跳(零直问),只记连续计数,达阈值才探针一次
+        # (见 _fullskip_probe)。探针之外的查询行为与哨兵引入前一致。
+        if _note_fullskip(family) >= FULLSKIP_PROBE_STREAK:
+            if not _try_begin_fullskip_probe(family):
+                return skip   # 已有线程在探:本条照旧全跳(OCR-2336-2 三跑)
+            try:
+                return _fullskip_probe(family, view, addr, skip, allowed_sources)
+            finally:
+                _end_fullskip_probe(family)
+        return skip
+    _note_fullskip_clear(family)   # 有成员或有可问源 → 连续计数清零
+    return skip
 
 
 def _get_valve():
@@ -3129,17 +3319,24 @@ if __name__ == "__main__":
 
 def status(root: Path | None = None) -> dict:
     """段表只读读数:``{"enabled", "epochs": {族: 纪元|None}, "degraded":
-    [族], "degrade_count": {族: n}, "stale": n, "stale_bloom_n": n,
-    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。"""
+    [族], "degrade_count": {族: n}, "fullskip_streak": {族: n},
+    "fullskip_streak_max": {族: n}, "stale": n, "stale_bloom_n": n,
+    "stale_bloom_bytes": n}``;不抛(ptr 缺 → None,同 ``ptrs`` 精神)。
+    fullskip_streak = 当前连续全跳数、fullskip_streak_max = 本进程最大
+    连续值(#2337 r2;探针见 _fullskip_probe)。"""
     with _degrade_lock:
         degraded = sorted(_degraded)
         counts = dict(_degrade_counts)
+        streak = dict(_fullskip_streak)
+        streak_max = dict(_fullskip_streak_max)
     with _stale_lock:
         stale_n = len(_stale)
         bloom_n = len(_stale_blooms)
         bloom_bytes = _bloom_bytes_locked()
     return {"enabled": segtable_enabled(), "epochs": ptrs(root),
-            "degraded": degraded, "degrade_count": counts, "stale": stale_n,
+            "degraded": degraded, "degrade_count": counts,
+            "fullskip_streak": streak, "fullskip_streak_max": streak_max,
+            "stale": stale_n,
             "stale_bloom_n": bloom_n, "stale_bloom_bytes": bloom_bytes}
 
 

@@ -22,6 +22,7 @@ from ipdb import _segtable as st
 from tests.lookup.test_segtable_format2 import (
     _BUILT_BLOCKS,
     _brute_members,
+    _build_small_table,
     _make_specs,
     _write_format2_dir,
 )
@@ -78,6 +79,68 @@ def _probe_addrs():
     return out
 
 
+def test_default_build_is_format3(tmp_path):
+    """T40:缺省建表 = 格式 3(FORMAT = 3;CLI 没有 --format 旗子,
+    缺省即生效,任务书 §3 第 1 条)。digest 名单跟登记处走。"""
+    root = tmp_path / "seg"
+    target, meta = _build_small_table(root)
+    assert st.FORMAT == 3
+    assert meta["format"] == 3
+    assert meta["content_digest"] == st._seg_content_digest(target, st._FORMAT3_FILES)
+    t = st.SegTable("v4", meta, target)
+    try:
+        assert t.format == 3
+    finally:
+        t.close()
+
+
+def test_format2_table_readable_when_default_is_3(tmp_path):
+    """T40:FORMAT = 3 缺省下格式 2 旧表仍可读(读侧解耦,
+    _FORMATS_READ 字面 (2, 3);R3:格式 2 读路径 T41 才删),
+    成员查询与格式 3 表逐段相同;needs_rebuild 对格式 2 表为真
+    (升级判据 = != FORMAT,T40 起格式 2 表要排一次重建升级)、
+    对缺省建的格式 3 表为假。"""
+    import lmdb
+
+    from ipdb._sources import _lmdb
+
+    root3 = tmp_path / "r3"
+    d3, meta3 = _build_small_table(root3)
+    t3 = st.SegTable("v4", meta3, d3)
+
+    # 同规格显式 face_format=2 建一张(build_family 没有 face_format
+    # 参数,写侧低层入口直调,与 test_build_format2_face3_write_side 同搭法)
+    root2 = tmp_path / "r2"
+    for name, blocks in _BUILT_BLOCKS.items():
+        d = root2 / f"{name}.lmdb.1"
+        d.mkdir(parents=True)
+        env = lmdb.open(str(d), map_size=1 << 20, subdir=True)
+        with env.begin(write=True) as txn:
+            for s, e in blocks:
+                plen = 32 - ((e - s + 1).bit_length() - 1)
+                txn.put(s.to_bytes(4, "big") + bytes([plen]), b"")
+        env.close()
+    specs = _make_specs(root2)
+    tmp_dir = root2 / "segtable.v4.buckets-tmp"
+    tmp_dir.mkdir()
+    bstats = st._write_buckets(specs, tmp_dir)
+    d2 = root2 / "segtable.v4.1"
+    d2.mkdir()
+    meta2 = st._build_format2("v4", d2, specs, tmp_dir,
+                              written_buckets=bstats["buckets"], face_format=2)
+    _lmdb._write_staged(_lmdb.ptr_path(st.table_base("v4", root2)), "1")
+    assert meta2["format"] == 2
+    t2 = st.SegTable("v4", meta2, d2)
+    try:
+        for a in _probe_addrs():
+            assert t2.members(a) == t3.members(a), f"addr {a}"
+    finally:
+        t2.close()
+        t3.close()
+    assert st.needs_rebuild("v4", root2) is True
+    assert st.needs_rebuild("v4", root3) is False
+
+
 def test_format3_members_equivalent_to_format2(tmp_path):
     """判据 ①:格式 2 vs 格式 3 每个有成员段 members 逐段相同,抽样
     未命中段为空,并与暴力真值一致(富化位图行 ∪ 成员面)。"""
@@ -104,7 +167,8 @@ def test_format3_verify_against_member_arrays(tmp_path):
 def test_build_format2_face3_write_side(tmp_path):
     """写侧接线:st._build_format2(face_format=3) 落 4 个 face 文件,
     meta format=3 带 n_rows / n_face_pages / member_face_bytes;同规格
-    格式 2 表读侧逐点等价。"""
+    同规格显式 face_format=2 表(T40 后缺省是 3,对照臂必须写明)
+    读侧逐点等价。"""
     from ipdb._segtable import SourceSpec
 
     root = tmp_path / "seg"
@@ -131,9 +195,10 @@ def test_build_format2_face3_write_side(tmp_path):
     for n in st._FORMAT3_FACE_FILES:
         assert (root / "t3" / n).stat().st_size == meta["member_face_bytes"][n]
     t3 = st.SegTable("v4", meta, root / "t3")
-    # 对照:同规格格式 2(build_family 走缺省 face_format=2)
+    # 对照:同规格格式 2(缺省已是 3,对照臂显式写 face_format=2)
     meta2 = st._build_format2("v4", root / "t2", specs, tmp_dir,
-                              written_buckets=bstats["buckets"])
+                              written_buckets=bstats["buckets"], face_format=2)
+    assert meta2["format"] == 2
     t2 = st.SegTable("v4", meta2, root / "t2")
     rng = random.Random(2221)
     for _ in range(300):
@@ -191,8 +256,10 @@ def test_build_format2_v6_face3_write_and_read(tmp_path):
     for n in st._FORMAT3_FACE_FILES:
         assert (root / "t3" / n).stat().st_size == meta3["member_face_bytes"][n]
     t3 = st.SegTable("v6", meta3, root / "t3")
+    # 对照臂显式 face_format=2(缺省已是 3,否则成 3 比 3 恒等式)
     meta2 = st._build_format2("v6", root / "t2", specs, tmp_dir,
-                              written_buckets=bstats["buckets"])
+                              written_buckets=bstats["buckets"], face_format=2)
+    assert meta2["format"] == 2
     t2 = st.SegTable("v6", meta2, root / "t2")
     rng = random.Random(2221)
     for _ in range(200):
@@ -218,7 +285,7 @@ def test_row_pages_counter_and_member_table_untouched(tmp_path):
 
 
 def test_format3_does_not_trigger_rebuild(tmp_path):
-    """needs_rebuild:格式 3 在 _FORMATS_READ 内 → False(不触发重建);
+    """needs_rebuild:格式 3 == FORMAT → False(不触发重建);
     变异「分派漏 3」的钉子。"""
     from ipdb._sources import _lmdb
 
@@ -306,6 +373,48 @@ def test_warm_format2_list_unchanged(tmp_path, monkeypatch):
     assert got == {"starts.u32", "sparse.idx", "enrich.u8", "sbloom.bin"}
 
 
+def test_multipage_format3_matches_format2(tmp_path):
+    """#2337 盲区堵口:段数超过一页(PAGE_SEGS = 1024)的格式 3 表,成员
+    面跨页解码读侧与格式 2 逐地址等价(03:39 bench 全空的疑点之一就是
+    经 SegTable 的多页路径)。合成夹具:稀疏单点区间把 axis 撑到 2600+
+    段(3 页);密集源盖住前段并跨过第 1 页界(跨页稠密解码保留),
+    第 2 页尾起留大片无成员段(第 3 页整页无行,r2 修 review-2337-harden
+    P2:验「存在位图说无行」也跨页);探针钉每条间隔起/终两侧 + 三处
+    页边界两侧 + 固定种子随机 200 个 + 无成员区三支(第 2 页一支、第 3
+    页两支);fmt2 / fmt3 members 全量一致,随机子样再对暴力真值。"""
+    base = 100 * 2**24
+    ivs = [("abuseipdb", base + 3 * i, base + 3 * i) for i in range(1300)]
+    ivs += [("blocklist_de", base + 3 * i + 1, base + 3 * i + 1)
+            for i in range(0, 1300, 7)]
+    # 密集源一整条(盖到段 ~1166,跨第 1 页界),之后到表尾都是无成员段
+    ivs += [("danmeuk_tor", base - 500, base + 3 * 999 + 500)]
+    d2, d3 = tmp_path / "f2", tmp_path / "f3"
+    meta2 = _write_format2_dir(d2, _NAMES, _DENSE, ivs)
+    _write_format2_dir(d3, _NAMES, _DENSE, ivs)
+    meta3 = _to_format3_inplace(d3)
+    assert meta2["nseg"] == meta3["nseg"] > 2 * 1024
+    assert meta3["n_face_pages"] >= 3      # 夹具自证:真的多页
+    t2 = st.SegTable("v4", meta2, d2)
+    t3 = st.SegTable("v4", dict(meta3), d3)
+    try:
+        rng = random.Random(2337)
+        probes: list[int] = []
+        for i in range(1300):
+            probes += [base + 3 * i - 1, base + 3 * i, base + 3 * i + 1]
+        # 轴上第 1024 / 2048 / 2601 段两侧(页界)+ 夹具外的两侧
+        axis = sorted({s for _, s, _ in ivs} | {e + 1 for _, _, e in ivs})
+        probes += [axis[1023], axis[1024], axis[2047], axis[2048],
+                   axis[2600], axis[2601], axis[0] - 1, axis[-1] + 1]
+        # 无成员段三支(存在位图说无行的读路径):第 2 页一支、第 3 页两支
+        probes += [axis[1500], axis[2200], axis[2500]]
+        probes += [rng.randrange(base - 600, base + 4500) for _ in range(200)]
+        for a in probes:
+            assert t2.members(a) == t3.members(a), f"addr {a}"
+        for a in rng.sample(probes, 100):
+            assert t3.members(a) == _brute_members(_NAMES, ivs, a), f"addr {a}"
+    finally:
+        t2.close()
+        t3.close()
 def test_zero_byte_face_files_dense_family_load(tmp_path):
     """全密集族(n_tseg = 0)的格式 3 表能加载(review-T38-r1 P1-A
     P1-A):rows.bin 0 字节是合法文件,rows_len 按 0 校验;strec.bin 同况
