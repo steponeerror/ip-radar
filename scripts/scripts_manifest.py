@@ -87,7 +87,7 @@ MANIFEST = {
     "test_memlock_copy.py": {"cat": "test", "use": "memlock.sh 字节级一致门(主检出与 agent 目录两份必须同文)", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_memlock_free.py": {"cat": "test", "use": "memlock --free-bytes 的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_memlock_lane.py": {"cat": "test", "use": "memlock 车道语义的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
-    "test_memlock_slots.py": {"cat": "test", "use": "memlock 缺省槽位按总内存推算 + --print-slots 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
+    "test_memlock_reserve.py": {"cat": "test", "use": "memlock 实时预留准入(--peak-mb / 20% 底线 / --print-budget / MEMLOCK_PROC_ROOT)的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_memlock_watchdog.py": {"cat": "test", "use": "memlock 运行期看门狗的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
     "test_merge_pr.py": {"cat": "test", "use": "merge_pr.py 合并链的测试", "callers": ["ci:repo_gates pytest ../scripts", "docs-agents"], "tests": []},
     "test_mirror_copies.py": {"cat": "test", "use": "mirror_copies 的测试", "callers": ["ci:repo_gates pytest ../scripts"], "tests": []},
