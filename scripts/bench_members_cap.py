@@ -908,7 +908,7 @@ def cmd_summarize(out) -> int:
         lines.append("| 臂 | 轮数 | 热轮数 | p50 中位 µs | p95 中位 µs "
                      "| 最差轮 p95 µs | 每查缺页 | 每查页数 轴/行 "
                      "| 活动耗时 s | 活动结果 |")
-        lines.append("|" + "---|" * 9)
+        lines.append("|" + "---|" * 10)   # 表头 10 列不变(OCR-2346-r3-1:格内值减为轴/行,不是减列)
         for d in rows:
             hot = [r for r in d["rounds"][1:]]
             p50s = [r["p50_us"] for r in hot if r.get("p50_us") is not None]
