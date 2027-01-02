@@ -12,7 +12,8 @@
 # 断史红线(monthly_eval.sh 头注):temporal 腿需 ≥2 个 model 轮历史。
 # 首建 worktree 时从主检出播种 backend/data/eval/monthly/(此后历史在
 # worktree 里逐轮累积;主检出副本不再增长,不是双写——消费方读 worktree)。
-# 数据目录 55GB 镜像不随 worktree 复制:monthly_eval.sh 检出 worktree 时
+# 数据目录(约 9 GB,2026-12-24 实测 du = 9.2G,旧注「55GB」作废)镜像不随
+# worktree 复制:monthly_eval.sh 检出 worktree 时
 # 缺省 DATA_DIR 自查 git-common-dir 指主检出 .eval-prod-data。
 #
 # 已存在登记 worktree → checkout --detach origin/master(不 clean 不删:
@@ -65,7 +66,7 @@ fi
 # REPO=$(git rev-parse --show-toplevel) 按当前目录找仓根,不 cd 的话月轮
 # 全在主检出跑(worktree 白建,「工作区脏挡掉月轮」原样重演;服务单元的
 # WorkingDirectory 也是主检出)。cd 后 REPO=worktree,守卫与报告全落
-# worktree;MAIN_ROOT(git-common-dir 上溯)仍是主检出,55GB 镜像不复制
+# worktree;MAIN_ROOT(git-common-dir 上溯)仍是主检出,约 9 GB 镜像不复制
 # 的设计照旧成立。级联测试钉:dispatch 后 rev-parse --show-toplevel == WT。
 cd "$WT"
 exec bash "$WT/scripts/monthly_eval.sh" "$@"

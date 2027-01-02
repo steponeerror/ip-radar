@@ -6,7 +6,9 @@ threatfox+tweetfeed,假源走真注册表 install_sources + stage_keys 真落库
 (test_keyed_cli.py 先例),查询走真 Registry.lookup_key_with_input。
 零真数据目录。"""
 
+import gc
 import json
+import weakref
 
 import pytest
 
@@ -123,6 +125,15 @@ def test_cell_readings_slice_by_kind(trio_plane):
     # 语料 → 两字段差恰为 1(对调两赋值此处即红)。
     tf_cell = _cell(res, "threatfox")
     assert tf_cell["source_cell_keys"] - tf_cell["source_accused_keys"] == 1
+    # 绝对值钉(review-2370-r1 P2:states→compact 改读数来源,若把
+    # compact 的 len(agg) 写成只数指控对,上面的差值钉抓不住;值按
+    # 夹具:threatfox domain = K1/K2/K3/K5 四条、K5 benign 不算指控;
+    # urlhaus md5 = K4;tweetfeed domain = K3)。
+    assert (tf_cell["source_cell_keys"], tf_cell["source_accused_keys"]) == (4, 3)
+    assert (_cell(res, "urlhaus", "md5")["source_cell_keys"],
+            _cell(res, "urlhaus", "md5")["source_accused_keys"]) == (1, 1)
+    assert (_cell(res, "tweetfeed")["source_cell_keys"],
+            _cell(res, "tweetfeed")["source_accused_keys"]) == (1, 1)
 
 
 # ── 池吃禁用态(#1421 评审 P1-2:CLI 传 registry 模块,不传 namespace)──
@@ -221,6 +232,88 @@ def test_same_asof_byte_identical(trio_plane):
     a = json.dumps(_run(), ensure_ascii=False, indent=1, sort_keys=False)
     b = json.dumps(_run(), ensure_ascii=False, indent=1, sort_keys=False)
     assert a == b
+
+
+# ── #2339 T2:建完语料即释放 states、逐候选松手快照 ─────────────
+
+
+class _BoobyDict(dict):
+    """哨兵 dict(weakref-able,借 dict 子类拿 __dict__):任何访问都炸。
+
+    语料建完后 states 里的聚合表被整个换成它——循环体若还去摸整表
+    (旧实现的 state_by_name 取格),第一下就炸出来。"""
+
+    def _boom(self, *a, **k):
+        raise AssertionError("states 整表在语料建完后被访问(#2339 T2)")
+
+    __getitem__ = get = values = items = keys = __iter__ = __len__ = _boom
+    __contains__ = _boom
+
+
+class _WeakDict(dict):
+    """plain dict 子类,唯一目的是 weakref-able(裸 dict 不行),
+    用来窥探快照对何时被释放。"""
+
+
+def test_states_and_snaps_released(trio_plane, monkeypatch):
+    """#2339 T2(C3):语料建完即释放 states 整表、逐候选松手快照对。
+
+    三道断言:
+    ① build_corpus 一返回,states 里的聚合表全部换成武装哨兵——循环体
+       照跑不碰它(旧实现 state_by_name 在循环里取整格,必炸);
+    ② 第二个候选起跑的 toggle 时点,哨兵 weakref 已死(del states 生效;
+       变异去掉 del states → 挂);
+    ③ 同一时点,第一个候选的两份快照 weakref 已死(del snap_off, snap_all
+       生效;变异去掉本 del → 挂)。
+    时点取第 4 次 toggle:run_ablation 每候选 toggle 三次(关、开、finally
+    复开),第 4 次 = 第二个候选的 baseline 起跑,此时第一个候选的循环体
+    已走完、del 已执行。"""
+    sentinel_refs: list = []
+    snap_refs: list = []
+    real_corpus = ka.build_corpus
+    real_run_ablation = ka.run_ablation
+
+    def _arm_after_corpus(states, **kw):
+        corpus = real_corpus(states, **kw)
+        for s in states:
+            for kind, agg in s["kinds"].items():
+                b = _BoobyDict(agg)
+                s["kinds"][kind] = b
+                sentinel_refs.append(weakref.ref(b))
+        return corpus
+
+    monkeypatch.setattr(ka, "build_corpus", _arm_after_corpus)
+
+    def _wrap_run_ablation(lookup_fn, toggle_fn, candidate, corpus):
+        off, all_ = real_run_ablation(lookup_fn, toggle_fn, candidate, corpus)
+        off_w, all_w = _WeakDict(off), _WeakDict(all_)
+        snap_refs.extend([weakref.ref(off_w), weakref.ref(all_w)])
+        return off_w, all_w
+
+    monkeypatch.setattr(ka, "run_ablation", _wrap_run_ablation)
+
+    toggles: list = []
+
+    def _toggle(name, enabled):
+        toggles.append((name, enabled))
+        ka.in_memory_toggle(reg, name, enabled)
+        if len(toggles) == 4:                       # 第二候选 baseline 起跑
+            gc.collect()
+            assert all(w() is None for w in sentinel_refs), \
+                "states 整表未在语料建完后释放(#2339 T2)"
+            assert snap_refs and all(w() is None for w in snap_refs), \
+                "上一候选的快照未在下一候选起跑前释放(#2339 T2)"
+
+    res = ka.run_keyed_ablation(
+        reg, asof=NOW,
+        lookup_key_with_input=lambda key: reg.lookup_key_with_input(
+            key, asof=NOW, enforce_key_types=False)[0],
+        toggle=_toggle)
+    # 循环体照跑:三个候选全出、池列全(collateral 断言,主断言在上面两处
+    # weakref 与哨兵武装面)。
+    assert res["pool"] == ["threatfox", "tweetfeed", "urlhaus"]
+    assert {c["source"] for c in res["candidates"]} == \
+        {"threatfox", "tweetfeed", "urlhaus"}
 
 
 # ── caveats 四条(P1-2:tweetfeed 脚注只域名、网址)──────────

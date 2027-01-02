@@ -173,8 +173,22 @@ def run_keyed_ablation(registry, *, asof=None,
     if not any_readable(states):
         raise NoKeyStore(
             "数据目录里没有找到任何带证据索引的源(*.strkeys.lmdb.ptr)")
+    # #2339 T2:states 整表 ≈331 B/键(池 1118 万键 ≈3.7 GB anon,01-02
+    # 读数),而语料建完后只剩四个读数用途——源名、reconcile、每格整格数、
+    # 每格指控数。先压成每源一条的小结构再建语料,建完立即 del——3h18m
+    # 的长跑段不再背着整表跑(design-2339 §2.1)。取数压在 build_corpus
+    # 之前:哨兵用例 test_states_and_snaps_released 以它为武装边界;输出
+    # JSON 字节不变(test_same_asof_byte_identical 钉)。
+    compact = [
+        {"source": s["source"],
+         "reconcile": s["reconcile"],
+         "cells": {kind: (len(agg), sum(1 for a in agg.values() if a["accused"]))
+                   for kind, agg in s["kinds"].items()}}
+        for s in states
+    ]
     now = int(time.time()) if asof is None else int(asof)
     corpus = build_corpus(states, per_source_n=per_source_n)
+    del states
     keys = corpus["members"]
     kinds_of = {k: kind_of(k) for k in keys}
     by_kind: dict[str, list[str]] = {}
@@ -189,10 +203,9 @@ def run_keyed_ablation(registry, *, asof=None,
         def toggle(name, enabled, _reg=registry):
             in_memory_toggle(_reg, name, enabled)
 
-    state_by_name = {s["source"]: s for s in states}
     candidates_out = []
-    for state in states:
-        name = state["source"]
+    for c in compact:
+        name = c["source"]
         cells = corpus["per_cell"].get(name)
         if not cells:
             continue      # 该源没有一格进了语料,不出候选行
@@ -211,26 +224,29 @@ def run_keyed_ablation(registry, *, asof=None,
                 {k: snap_off[k] for k in kind_keys},
                 name)
             readings["n_keys"] = len(kind_keys)
-            cell = state_by_name[name]["kinds"].get(kind, {})
             # source_cell_keys = 该格全部条目数(#1421 评审 P2-1:原名
             # source_accused_keys 名不副实,记的是整格不是指控);
             # source_accused_keys 补回真指控条目数。schema 未被 E3 接线,
-            # 版本号不变。
-            readings["source_cell_keys"] = len(cell)
-            readings["source_accused_keys"] = sum(
-                1 for a in cell.values() if a["accused"])
-            readings["reconcile"] = state["reconcile"]
-            if state["reconcile"] == "incomplete":      # 门 ⑥:对账在前,
+            # 版本号不变。两数在 compact 里预取(见上,states 整表已释放)。
+            cell_n, accused_n = c["cells"].get(kind, (0, 0))
+            readings["source_cell_keys"] = cell_n
+            readings["source_accused_keys"] = accused_n
+            readings["reconcile"] = c["reconcile"]
+            if c["reconcile"] == "incomplete":          # 门 ⑥:对账在前,
                 readings["incomplete"] = True           # 不平格显式带标记
             kinds_out[kind] = readings
         if kinds_out:
             candidates_out.append({"source": name, "kinds": kinds_out})
+        # #2339 T2:换候选前松手(不 del 时旧对活到下一次赋值之后,最多
+        # 4 份全语料快照 ≈4.4 GB 并存);test_states_and_snaps_released
+        # 变异一发:去掉本 del 或上面的 del states,该用例红。
+        del snap_off, snap_all
 
     return {
         "schema": "keyed-ablation/1",
         "asof": now,
         "data_dir": _data_dir_str(),
-        "pool": sorted(s["source"] for s in states),
+        "pool": sorted(c["source"] for c in compact),
         "corpus": corpus,
         "candidates": candidates_out,
         "caveats": {
