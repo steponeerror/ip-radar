@@ -3,7 +3,7 @@
 What this is: a small sample corpus of real lookup payloads with their
 pre-fusion evidence rows, used by the A1 gate tests
 (`tests/core/test_stix_model_*.py`) to prove the internal model → STIX 2.1
-mapping (`ipdb/_stix_model.py` + `ipdb/_stix_build.py`) against real data
+mapping (`ipdb/_stix_model/__init__.py` + `ipdb/_stix_model/_stix_build.py`; #2388 wave 1 moved the three flat modules into the package) against real data
 shapes. Task: #678 cut A step A1 (brief §8, 2026-12-10).
 
 ## How it was produced
