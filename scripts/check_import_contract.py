@@ -326,7 +326,7 @@ def _is_root_binding(node: ast.stmt) -> bool:
 
 
 def _production_hits(node: ast.stmt, modules: list[str]) -> set[str]:
-    """一条 import 语句在生产口径下命中的模块集:第一书的私名判定,
+    """一条 import 语句在生产口径下命中的模块集:第一节的私名判定,
     减去根绑定形态(三待裁 ①)。"""
     if _is_root_binding(node):
         return set()
@@ -417,12 +417,12 @@ def _reachin_hits(node: ast.stmt, path: Path, ipdb_dir: Path,
     返回 (包名, 成员完整目标) 列表。"""
     hits: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    forms: list[tuple[list[str], str | None]] = []  # (段列表, 裸名成员 or None)
+    seg_forms: list[list[str]] = []  # 候选模块路径分段
     if isinstance(node, ast.Import):
         for alias in node.names:
             segs = _after_ipdb(alias.name.split("."))
             if segs:
-                forms.append((segs, None))
+                seg_forms.append(segs)
     elif isinstance(node, ast.ImportFrom):
         if node.level >= 2:
             return hits
@@ -431,23 +431,17 @@ def _reachin_hits(node: ast.stmt, path: Path, ipdb_dir: Path,
             return hits
         if not base:
             return hits  # 根绑定形态(from ipdb import _m),不查伸包
-        forms.append((base, None))
+        seg_forms.append(base)
         for alias in node.names:
             # 裸名/深层形态:base 是目录链时,成员模块经 alias 拼在 base 之后
             # (from ipdb._sources import _base / from ._sources._download import _lmdb);
             # base 本身是文件时 walk 会在文件段停下,与 base 命中同目标,去重后无害
-            forms.append((base + [alias.name], None))
-    for segs, extra in forms:
-        if extra is not None:
-            pkg = segs[0]
-            if not (ipdb_dir / pkg).is_dir() or not (ipdb_dir / pkg / (extra + ".py")).is_file():
-                continue
-            target = "ipdb." + ".".join(segs + [extra])
-        else:
-            walked = _member_target(segs, ipdb_dir)
-            if walked is None:
-                continue
-            pkg, target = walked
+            seg_forms.append(base + [alias.name])
+    for segs in seg_forms:
+        walked = _member_target(segs, ipdb_dir)
+        if walked is None:
+            continue
+        pkg, target = walked
         if pkg == source_pkg:
             continue
         if (pkg, target) not in seen:
