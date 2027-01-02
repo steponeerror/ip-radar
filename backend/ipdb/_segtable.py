@@ -1,7 +1,9 @@
 """合并段表(合并段表,#2156 / 父票 #2150;设计 `docs/reports/2026-12-28-arch-review/design-storage.md` §4.1)。
 
-把全部启用源的区间叠成一条段轴:每段记起点(4 / 16 字节)与成员位图(每源 1 位)。
-查一次 = 一次二分定位 + 解位图得到「哪些源对这个地址有话可说」;证据行照旧由各源
+把全部启用源的区间叠成一条段轴:每段记起点(4 / 16 字节);成员归属
+不再是每源 1 位的位图,改存成员面四件(段号 / 成员号 / 偏移前缀和,
+T41 起格式 3 唯一读格式)。查一次 = 一次二分定位 + 成员面取「哪些源对
+这个地址有话可说」;证据行照旧由各源
 自己的 LMDB lookup 取,本表只回答「该问谁」,不复制任何证据(哲学 1:证据永不灭失)。
 
 设计附录 C 记下的三件探针教训,落地为纪律:
@@ -47,7 +49,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from ipdb._bloom import Bloom  # 公开名缝:测试 monkeypatch st.Bloom 注入第 2 遍失败
+from ipdb._bloom import Bloom  # build_stale_bloom 用;测试注入点已换 monkeypatch mf.write_member_face
 
 # 环境开关名(设计 §7):值 = "1" 才启用;代码缺省关(compose 生效行缺省开,#2221 T24)。
 ENV_VAR = "IP_RADAR_SEGTABLE"
@@ -820,18 +822,16 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
         # _write_sparse_idx 用 tofile / write_bytes 写出,自己不 fsync;
         # 「各数据文件各 fsync」的口径在这里补齐
         os.fsync(f_sparse.fileno())
-    import numpy as _np
-
     from ipdb import _memberface
-    tseg_arr = (_np.concatenate(tseg_chunks) if tseg_chunks
-                else _np.empty(0, dtype="<u4"))
+    tseg_arr = (np.concatenate(tseg_chunks) if tseg_chunks
+                else np.empty(0, dtype="<u4"))
     del tseg_chunks  # OCR-2346-1:拼完即放,face 写期间不留 chunk 副本
     if len(tseg_arr) != n_tseg:
         raise ValueError("segtable: tseg item count self-check mismatch")
-    toff_arr = _np.concatenate(toff_chunks)
+    toff_arr = np.concatenate(toff_chunks)
     del toff_chunks  # 同上
-    members_arr = (_np.concatenate(members_chunks) if members_chunks
-                   else _np.empty(0, dtype="<u2"))
+    members_arr = (np.concatenate(members_chunks) if members_chunks
+                   else np.empty(0, dtype="<u2"))
     del members_chunks  # 同上(千源成员 ≈ 3 GB,不留即少 3 GB 常驻)
     # 成员面(T37 写入器):三数组直接交写入器写 4 个 face 文件。写入器
     # 对 <u4 / <u2 输入是零拷贝视图、返回后不保留引用,提前释放安全。
@@ -1128,18 +1128,16 @@ def _build_v6(family: str, target: Path, specs: list[SourceSpec],
         # _write_sparse_idx_v6 用 tofile 写出,自己不 fsync;「各数据文件
         # 各 fsync」的口径在这里补齐(v4 同款注释)
         os.fsync(f_sparse.fileno())
-    import numpy as _np
-
     from ipdb import _memberface
-    tseg_arr = (_np.concatenate(tseg_chunks) if tseg_chunks
-                else _np.empty(0, dtype="<u4"))
+    tseg_arr = (np.concatenate(tseg_chunks) if tseg_chunks
+                else np.empty(0, dtype="<u4"))
     del tseg_chunks  # OCR-2346-2:与 v4 同款,拼完即放
     if len(tseg_arr) != n_tseg:
         raise ValueError("segtable: tseg item count self-check mismatch")
-    toff_arr = _np.concatenate(toff_chunks)
+    toff_arr = np.concatenate(toff_chunks)
     del toff_chunks  # 同上
-    members_arr = (_np.concatenate(members_chunks) if members_chunks
-                   else _np.empty(0, dtype="<u2"))
+    members_arr = (np.concatenate(members_chunks) if members_chunks
+                   else np.empty(0, dtype="<u2"))
     del members_chunks  # 同上
     # 成员面(T37 写入器;v6 与 v4 同段,成员三件布局同族无关)。写入器
     # 对 <u4 / <u2 输入零拷贝、不保留引用,提前释放安全。写完逐件
@@ -1323,7 +1321,7 @@ def peak_rss_mb() -> float:
 
 
 # ---------------------------------------------------------------------------
-# 加载 + 成员查询(格式 1 stdlib-only;格式 2 用 ndarray,见模块 docstring)
+# 加载 + 成员查询(格式 3,ndarray;见模块 docstring)
 # ---------------------------------------------------------------------------
 
 
@@ -1354,9 +1352,16 @@ class SegTable:
         self._row_pages = 0
         if self.format != FORMAT:
             if self.format < FORMAT:
-                logger.warning(
-                    "segtable %s: format %d table no longer read;"
-                    " rebuild scheduled", family, self.format)
+                # 停读告知每 (family, format) 每进程只打一次(OCR-2346-1:
+                # 拒载视图不进缓存,重载每查都走这里,warning 刷屏);
+                # 降级路径自己的 warning 不受影响
+                with _degrade_lock:
+                    first = (family, self.format) not in _noread_warned
+                    _noread_warned.add((family, self.format))
+                if first:
+                    logger.warning(
+                        "segtable %s: format %d table no longer read;"
+                        " rebuild scheduled", family, self.format)
             raise ValueError(
                 f"segtable format {self.format} not supported "
                 f"(read side knows {FORMAT})")
@@ -1540,7 +1545,7 @@ class SegTable:
                 pass
 
     def _locate(self, ip_int: int) -> int | None:
-        """格式 2 段轴定位(#2221 设计稿 §4.1;原型 MergedTable.locate 移植):
+        """段轴定位(#2221 设计稿 §4.1;原型 MergedTable.locate 移植):
         稀疏索引找最后一个起点 ≤ 地址的项,它的段号所在页就是答案页——
         稀疏项起点 ≤ 地址,页内二分必中;恒读一页段轴(axis_pages_read
         每次 +1);地址在首段之前只看稀疏索引第 0 项,不碰段轴。
@@ -2130,6 +2135,9 @@ def _bloom_says_absent(family: str, name: str, block: int) -> bool:
 _degrade_lock = threading.Lock()
 _degraded: set[str] = set()
 _degrade_counts: dict[str, int] = {}
+# 停读告知已打过的 (family, format)(OCR-2346-1,与 _degraded 同锁):
+# 拒载视图不进缓存,重载每查走 __init__,warning 不去重会逐查刷屏
+_noread_warned: set[tuple[str, int]] = set()
 # 全跳连续计数(#2337 r2,所有者裁决 2027-01-02:逐条「全跳 = 表不可
 # 用」判据作废——地址本就可以无任何源覆盖,8.8.8.8 既有断言即钉此;
 # 改成「连续全跳 → 探一次 → 真有源才降级」)。streak = 当前连续全跳数

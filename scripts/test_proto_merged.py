@@ -1722,10 +1722,11 @@ def test_v6_verify_ok_and_red_on_corruption(tmp_path):
 
 
 def _make_face_table(tmp_path, family, dense=None):
-    """格式 2 小表 → transcode 出成员面 → 删成员三件 → meta format=3 +
-    按登记处重算 digest(过渡期目录里 sbloom.bin 暂留但不在 digest 名单)。
-    返回 (表目录, 桶目录)。两个源:段上成员集合有 {a} / {b} / {a,b} 三种,
-    行字典 ≥ 2 行且存在单源行(seg_mismatch 变异用)。"""
+    """原型 format-2 三件(小表)→ write_member_face 出成员面 → 删成员
+    三件 → meta format=3 + 按登记处重算 digest(过渡期目录里 sbloom.bin
+    暂留但不在 digest 名单)。返回 (表目录, 桶目录)。两个源:段上成员
+    集合有 {a} / {b} / {a,b} 三种,行字典 ≥ 2 行且存在单源行
+    (seg_mismatch 变异用)。"""
     import numpy as np
 
     from ipdb import _memberface

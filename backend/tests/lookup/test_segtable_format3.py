@@ -168,7 +168,6 @@ def test_load_dispatches_format3(tmp_path, monkeypatch):
     finally:
         ref.close()
         t.close()
-    monkeypatch.setattr(_lmdb, "env_dir", lambda base, epoch: target)
 
 
 # ---------------------------------------------------------------- T40-A 加固钉子移植(合并 origin/scale1000/T40-format3-default 时随读侧进来;
@@ -215,5 +214,24 @@ def test_dense_only_table_loads_zero_byte_face(tmp_path):
         assert t.members(2**20 + 5) == ["rir_org"]
         assert t.members(2**24) == []
         assert t.row_pages_read() == 4  # 每查一次成员面 + 1(命中或未命中)
+    finally:
+        t.close()
+
+
+def test_zero_byte_strec_loads(tmp_path):
+    """nseg = 0 时 strec.bin 0 字节可载(re review-T38-r1 P3-E;master
+    钉子移植,P2-B):真写侧直调 _build_v4 空记录(kept = [])。不走
+    build_family——它对无记录源集排「nothing to build」硬拒,而
+    build 本体对空桶本来就产 nseg = 0 的合法空表;读侧 allow_empty,
+    不炸 mmap。"""
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    meta = st._build_v4("v4", tmp_path / "segtable.v4.1", [], tmp)
+    d = tmp_path / "segtable.v4.1"
+    assert meta["nseg"] == 0
+    assert (d / "strec.bin").stat().st_size == 0
+    t = st.SegTable("v4", meta, d)
+    try:
+        assert t.members(12345) == []
     finally:
         t.close()
