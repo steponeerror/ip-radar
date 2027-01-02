@@ -234,10 +234,12 @@ def test_seed_heartbeat_sink_passes_spill_and_sort_read(tmp_path, caplog):
     with caplog.at_level(logging.INFO, logger="ipdb._hashretention._hook"):
         _seed_heartbeat_sink("spill 10000", root=tmp_path)
         _seed_heartbeat_sink("sort-read 20000", root=tmp_path)
+        _seed_heartbeat_sink("plan 10000", root=tmp_path)   # S2a:plan 扫描段放行(#2357)
         _seed_heartbeat_sink("compact 5", root=tmp_path)   # 别的车道仍拦
     msgs = [r.getMessage() for r in caplog.records]
     assert any("spill 10000" in m for m in msgs)
     assert any("sort-read 20000" in m for m in msgs)
+    assert any("plan 10000" in m for m in msgs)
     assert not any("compact" in m for m in msgs)
 
 def test_both_stage_heartbeats_emitted(tmp_path, monkeypatch):

@@ -1,18 +1,21 @@
-"""哈希留档两版清单比对(票 #2356,S1):清单环境帮手 `_list`。
+"""哈希留档两版清单比对(S1 票 #2356:清单环境帮手 `_list`;S2a 票 #2357:`_delta.Plan` 归并器)。
 
 钉什么(设计稿 docs/reports/2026-12-29-hash-retention-scale/
-design-hashret-delta-2027-01-02.md §3.1–§3.3;任务书 task-S1-list.md):
+design-hashret-delta-2027-01-02.md;任务书 task-S1-list.md / task-S2a-merge.md):
 - L1 写读回环:临时目录开写 → bulk_put 乱序喂 → seal → publish →
   open_list_read 重开,条数 / 键序 / 逐条值 / data.mdb 全对;
 - L2 publish 原子换名:旧 tmp 路径消失、新路径能开;fsync_dir 对目录
   不抛、对不存在的路径抛 OSError;
 - L3 open_list_read 共享句柄:同路径同对象(is)、异路径异对象;
 - L4 prune 留两版(删 ≤ keep_latest−2)与 clear_orphan_tmp 属主判定
-  (own 留、同 pid 非 own 删、别的活 pid 留、死 pid 删)。
+  (own 留、同 pid 非 own 删、别的活 pid 留、死 pid 删);
+- T-D1 空基线全放行且产清单;T-D3 指纹与 _store._decide 同字节串、只有
+  内容变的组放行;T-D7 顺序守卫(摘要倒退 / 同摘要重复)全程放行、不产清单。
 
 全部 tmp_path,零网络;重命令过 memlock。
 """
 import hashlib
+import logging
 import os
 import random
 from pathlib import Path
@@ -20,8 +23,8 @@ from pathlib import Path
 import lmdb
 import pytest
 
-from ipdb._hashretention import _list
-from ipdb._hashretention._layout import RetentionError, hash_prefix
+from ipdb._hashretention import _delta, _list
+from ipdb._hashretention._layout import RetentionError, canonical_json, hash_prefix
 
 S = "s1"
 
@@ -236,3 +239,206 @@ def test_empty_states(tmp_path):
 def test_default_batch_pinned():
     """DEFAULT_BATCH 一变,M1(batch 边界相关)就测不出,钉住。"""
     assert _list.DEFAULT_BATCH == 2000
+
+
+# ── S2a(票 #2357):`_delta.Plan` 归并器 ─────────────────────────────
+# 钉什么(任务书 task-S2a-merge.md;设计稿 §4.1/§4.2、§8.3 T-D1/D3/D7):
+# T-D1 空基线全放行且产清单;T-D3 指纹与 _store._decide 同字节串、只有
+# 内容变的组放行;T-D7 顺序守卫(摘要倒退 / 同摘要重复)全程放行、不产清单。
+
+
+def _canon(i: int) -> str:
+    return f"sha256:{hashlib.sha256(str(i).encode()).hexdigest()}"
+
+
+def _row(i: int, **ev_extra) -> dict:
+    e = {"src": "t", "id": i}
+    e.update(ev_extra)
+    return {"k": _canon(i), "e": e}
+
+
+def _digest(canon: str) -> bytes:
+    return hashlib.sha256(canon.encode()).digest()
+
+
+def _expect_fp(rows: list[dict]) -> bytes:
+    """与 `_store._decide` 同款字节串的指纹:组内按每行标准 JSON 排序,
+    整组的 canonical_json 再 sha256 截 16 字节。"""
+    ordered = sorted(rows, key=lambda r: canonical_json(r["e"]))
+    ev_bytes = canonical_json([r["e"] for r in ordered])
+    return hashlib.sha256(ev_bytes).digest()[:16]
+
+
+def _make_list(tmp_path, rows: list[dict], seq: int):
+    """空基线扫一遍并 publish 成第 seq 版清单,返回清单目录路径。"""
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    list(plan.scan(lambda: iter(rows)))
+    target = _list.list_dir(tmp_path, S, seq)
+    _list.publish(plan.tmp_dir, target)
+    plan.close()
+    return target
+
+
+def _list_value(path, canon: str) -> bytes:
+    renv = _list.open_list_read(path)
+    with renv.begin() as txn:
+        return txn.get(_digest(canon))
+
+
+def _no_tmp_left(tmp_path) -> bool:
+    return not any(".tmp." in p.name for p in (tmp_path / "lists").iterdir())
+
+
+def test_delta_empty_baseline_writes_list(tmp_path):
+    rows = [_row(1), _row(2), _row(3)]
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "empty"
+    actions = list(plan.scan(lambda: iter(rows)))
+    assert [a for a, _, _, _ in actions] == ["pass", "pass", "pass"]
+    assert (plan.untouched, plan.gone, plan.fell_back) == (0, 0, False)
+    assert plan.passed == 3
+    assert plan.tmp_dir is not None                     # 清单产在临时目录
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        for r in rows:                                  # 值 = 指纹 ‖ hash_prefix
+            assert txn.get(_digest(r["k"])) == _expect_fp([r]) + hash_prefix(r["k"])
+    plan.close()
+    assert _no_tmp_left(tmp_path)                       # close 清掉未发布目录
+
+
+def test_delta_changed_evidence_passes_one_group(tmp_path):
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    old_v3 = _list_value(target, _canon(3))
+    rows = [_row(1), _row(2), _row(3, extra="changed")]   # 只改键 3 的证据
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    assert plan.baseline == "list"
+    actions = list(plan.scan(lambda: iter(rows)))
+    kinds = [a for a, _, _, _ in actions]
+    assert kinds.count("pass") == 1 and kinds.count("untouched") == 2
+    assert (plan.untouched, plan.gone, plan.fell_back) == (2, 0, False)
+    assert plan.passed == 1
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        v3 = txn.get(_digest(_canon(3)))
+        assert v3[:16] == _expect_fp([rows[2]])         # == _decide 同款字节串指纹
+        assert v3[:16] != old_v3[:16]                   # 变了
+        assert v3[16:] == hash_prefix(_canon(3))
+        assert txn.get(_digest(_canon(1))) == _list_value(target, _canon(1))
+    plan.close()
+
+
+@pytest.mark.parametrize("mode", ["reverse", "duplicate"])
+def test_delta_feed_out_of_order_falls_back(tmp_path, caplog, mode):
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(3), _row(2), _row(1)] if mode == "reverse" \
+        else [_row(1), _row(2), _row(1)]                # 倒退 / 摘要重复两发
+        # (相邻重复的键会被 _GroupFeed 合并成一组、不算乱序;重复要
+        # 隔着别的键才会在守卫处露出 d == prev_d。)
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR):
+        actions = list(plan.scan(lambda: iter(rows)))
+    assert plan.fell_back is True
+    assert plan.passed == 3                             # 全部组都放行(计数清零后)
+    assert plan.untouched == 0 and plan.gone == 0
+    assert [a for a, _, _, _ in actions[-3:]] == ["pass", "pass", "pass"]
+    assert plan.tmp_dir is None and _no_tmp_left(tmp_path)   # 半截临时目录已删
+    assert "feed order violated" in caplog.text
+
+
+# ── 接口面(filter / build_list):评审件 PR #2376 P1 补盖 ─────────
+
+
+def test_delta_filter_yields_only_pass_rows(tmp_path):
+    """OCR-2376-1:filter 只放 pass 组的行;untouched / gone 不 yield。
+    全未变轮产出 0 行。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(1), _row(2), _row(3, extra="changed")]   # 只键 3 变
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    out = list(plan.filter(lambda: iter(rows), stop_requested=lambda: False))
+    assert out == [rows[2]]                             # 只有 pass 组的行出来
+    plan.close()
+
+    plan2 = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    assert list(plan2.filter(lambda: iter([_row(1), _row(2), _row(3)]),
+                             stop_requested=lambda: False)) == []   # 全未变 → 0 行
+    plan2.close()
+
+
+def test_delta_fallback_does_not_reemit_passed_rows(tmp_path, caplog):
+    """评审件 P1 第三条:顺序守卫回退时,违规前已以 pass 放出的组
+    (键 1)不再放第二遍;其余键各恰好一遍。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+    rows = [_row(1, extra="changed"), _row(3), _row(2)]   # 键 1 先 pass 放行,再失序
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR):
+        out = list(plan.filter(lambda: iter(rows), stop_requested=lambda: False))
+    assert plan.fell_back is True
+    ids = [r["e"]["id"] for r in out]
+    assert ids.count(1) == 1                            # 违规前已放行的键 1 不重复
+    assert sorted(ids) == [1, 2, 3]                     # 全量轮其余键各一遍
+    assert plan.passed == 3                             # passed 全程计数 = 组数(P2-A)
+    plan.close()
+
+
+def test_delta_build_list_empty_baseline(tmp_path):
+    """OCR-2376-2:空基线 3 组(键 2 是两行同键组)→ 返回 3、tmp_dir 里
+    3 条、值 = 指纹 ‖ hash_prefix(写环境初始化由 scan 路径带上);
+    条数按组数、不按行数(评审件 P2-D)。"""
+    g1, g2, g3 = [_row(1)], [_row(2, side="a"), _row(2, side="b")], [_row(3)]
+    rows = g1 + g2 + g3
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    assert plan.build_list(lambda: iter(rows),
+                           stop_requested=lambda: False) == 3
+    assert plan.tmp_dir is not None
+    with _list.open_list_read(plan.tmp_dir).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        for g in (g1, g2, g3):                          # 组值 = 整组指纹 ‖ hash_prefix
+            assert txn.get(_digest(g[0]["k"])) == _expect_fp(g) + hash_prefix(g[0]["k"])
+    plan.close()
+    assert _no_tmp_left(tmp_path)
+
+
+def test_delta_build_list_out_of_order_raises(tmp_path, caplog):
+    """M1(OCR-2376-1r2):空基线喂入失序 → build_list 抛 RetentionError
+    (没有清单可发布,不能静默返回正数条数)、fell_back 置位、半截
+    临时目录已删、日志有 feed order violated。"""
+    plan = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    with caplog.at_level(logging.ERROR), pytest.raises(RetentionError):
+        plan.build_list(lambda: iter([_row(2), _row(1)]),
+                        stop_requested=lambda: False)
+    assert plan.fell_back is True
+    assert plan.tmp_dir is None and _no_tmp_left(tmp_path)
+    assert "feed order violated" in caplog.text
+    plan.close()
+
+
+def test_delta_stop_requested_cleans_up(tmp_path):
+    """中途停:filter / build_list 都抛 SystemExit、tmp_dir 置 None、
+    lists/ 下无 .tmp. 残留。"""
+    target = _make_list(tmp_path, [_row(1), _row(2), _row(3)], seq=1)
+
+    calls = {"n": 0}
+
+    def stop_after_first() -> bool:
+        calls["n"] += 1
+        return calls["n"] > 1
+
+    plan = _delta.Plan(tmp_path, S, old_list=target, map_size=TEST_MAP_SIZE)
+    with pytest.raises(SystemExit):
+        list(plan.filter(lambda: iter([_row(1), _row(2), _row(3)]),
+                         stop_requested=stop_after_first))
+    assert plan.tmp_dir is None
+    assert _no_tmp_left(tmp_path)
+
+    calls2 = {"n": 0}
+
+    def stop_after_first2() -> bool:
+        calls2["n"] += 1
+        return calls2["n"] > 1
+
+    plan2 = _delta.Plan(tmp_path, S, map_size=TEST_MAP_SIZE)
+    with pytest.raises(SystemExit):
+        plan2.build_list(lambda: iter([_row(1), _row(2), _row(3)]),
+                         stop_requested=stop_after_first2)
+    assert plan2.tmp_dir is None
+    assert _no_tmp_left(tmp_path)
