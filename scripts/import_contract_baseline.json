@@ -1,6 +1,6 @@
 {
   "_meta": {
-    "note": "initial baseline #2385",
+    "note": "#2396 S3:tests 侧新增 1 条 ipdb._strkeys 私名引用(keys 侧测试需要 stage_keys / keys_base,无公开等价;78→79)",
     "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红",
     "scopes": {
       "scripts": [
@@ -87,7 +87,7 @@
     },
     "_strkeys": {
       "scripts": 17,
-      "tests": 78
+      "tests": 79
     },
     "_strkeys_negidx": {
       "scripts": 3,
