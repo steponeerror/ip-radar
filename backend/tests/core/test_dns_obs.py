@@ -1,4 +1,4 @@
-"""#1048 D2:_dns_obs 行格式/落盘/回收/索引单测(任务书 §4.1)。
+"""#1048 D2:原 _dns_obs 行格式/落盘/回收/索引单测(任务书 §4.1)。
 
 硬规则:本文件绝不对任何带下划线开头的名字做 monkeypatch.setattr /
 patch(patch 基线锁 191);时钟、数据目录、环境变量一律经构造参数或
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from ipdb import _dns_obs as obs
+from ipdb import _dns as obs
 
 
 def make_row(ts, name, rtype="A", value="1.2.3.4", ttl=300, rcode=0,
@@ -1137,7 +1137,7 @@ def test_commit_during_failed_fold_cannot_resurrect_ready(tmp_path):
     record = obs.make_round_record(
         round_id="20261211-080000", started_at="2026-12-11T08:00:00Z",
         finished_at="2026-12-11T08:10:00Z", state="done", duration_s=600)
-    fold_logger = logging.getLogger("ipdb._dns_obs")
+    fold_logger = logging.getLogger("ipdb._dns")
     fold_logger.addHandler(pauser)
     idx.start_background()
     try:

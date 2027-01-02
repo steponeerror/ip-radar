@@ -1,4 +1,4 @@
-"""#1049 切法二 D3b:每天一轮解析(_dns_resolve / DnsRoundScheduler /
+"""#1049 切法二 D3b:每天一轮解析(原 _dns_resolve / DnsRoundScheduler /
 ResolverState 公有更新口 / scan_canonical_keys)定向单测(任务书 §2
 用例 T7 / T8 / T9 / T10b / T11 / T12)。
 
@@ -23,9 +23,11 @@ import dns.rcode
 import dns.rrset
 import pytest
 
-from ipdb import _dns_obs, _dns_resolve, _dns_round, _revindex
+from ipdb import _revindex
+from ipdb import _dns as _dns_obs
+from ipdb._dns import _resolve as _dns_resolve, _round as _dns_round
 from ipdb import _strkeys
-from ipdb._dns_round import ResolverSpec, ResolverState
+from ipdb._dns._round import ResolverSpec, ResolverState
 from ipdb._sources import _lmdb as _db
 from tests.core.test_strkeys import _FakeSrc
 
@@ -1166,7 +1168,8 @@ def test_first_deploy_failed_round_falls_into_retry_cycle(
     try:
         deadline = time.monotonic() + 10
         # 等「读得到 ≥1 行合法记账」而不是等「文件存在」:append_round_record
-        # 是 open(path,"ab") 先建 0 字节文件、再 write+flush(_dns_obs.py:752),
+        # 是 open(path,"ab") 先建 0 字节文件、再 write+flush
+        # (_dns/__init__.py 的 append_round_record),
         # 存在≠写完;CI run 49856118503 上等存在先退出、flush 前读走,拿到
         # 0 行假红(assert 0 == 1)。本机 300 连跑不复现,纯时序竞速。
         while time.monotonic() < deadline:

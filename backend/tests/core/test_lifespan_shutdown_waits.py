@@ -132,7 +132,7 @@ def test_cold_start_thread_registered_and_self_unregisters(monkeypatch):
 def test_lifespan_finally_has_no_per_module_stop_calls():
     src = inspect.getsource(startup.lifespan)
     for banned in ("stop_seed(", "_ipdb_warm.stop(", "stop_scheduler(",
-                   "_scheduler_stop", "_valve_stop.set", "_ipdb_dns_obs.stop("):
+                   "_scheduler_stop", "_valve_stop.set", "_ipdb_dns.stop("):
         assert banned not in src, f"lifespan 源码里仍有点名串: {banned}"
 
 

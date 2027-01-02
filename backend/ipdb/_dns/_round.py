@@ -41,7 +41,7 @@ from ipdb import _background
 import dns.exception
 import dns.resolver
 
-from ipdb import _dns_obs
+from ipdb import _dns as _dns_obs
 
 logger = logging.getLogger(__name__)
 
@@ -624,8 +624,8 @@ class DnsRoundScheduler:
     run_round_fn/now_fn/wait_fn/clock_fn/重试间隔/首次部署轮询参数),
     测试免私名 patch。run_round_fn 契约:占道后执行一轮并负责
     finish_ops_round 收口,返回记账 dict(至少含 "state");缺省经惰性
-    import 落到 _dns_resolve.execute_resolve_round(避免本模块 ↔
-    _dns_resolve 循环 import)。线程体最外层兜 Exception(conftest
+    import 落到 _resolve.execute_resolve_round(避免本模块 ↔
+    _resolve 循环 import)。线程体最外层兜 Exception(conftest
     no_thread_exception_leaks:后台线程漏异常会打红无关用例)。
 
     stop() 只置 stop_event 并取消当前在飞解析任务的 CancelToken,不阻塞
@@ -830,7 +830,7 @@ class DnsRoundScheduler:
         try:
             run_round_fn = self._run_round_fn
             if run_round_fn is None:
-                from ipdb import _dns_resolve
+                from ipdb._dns import _resolve as _dns_resolve
                 run_round_fn = _dns_resolve.execute_resolve_round
             return run_round_fn(
                 self._manager, task, index=self._index,

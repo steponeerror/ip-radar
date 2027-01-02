@@ -28,8 +28,7 @@ from ipdb import _batch_pool
 from ipdb import _background   # 卡 4:关停时 stop_all_and_wait(#2055 / ADR 0032)
 from ipdb import _coldstart
 from ipdb import _warm as _ipdb_warm  # lifespan 起/停保温线程(#620)
-from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
-from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
+from ipdb import _dns as _ipdb_dns  # #1048 D2:折索引线程 dns-index 与探活线程 dns-probe(#2388 波 2 并包)
 from ipdb import _registry as _ipdb_registry
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb._sources import _lmdb as _ipdb_src_lmdb   # #909 读者句柄关闭口(lifespan shutdown 调)
@@ -277,10 +276,10 @@ def _ensure_dns_obs() -> None:
     默认未配置(或空串)时零线程零 DNS 包,resolver.state 报 "off";
     磁盘上有旧解析记录时 dns-index 照常把最近窗口折进内存供后续
     D4 / D5 读取。放在启动段末尾,不挡任何启动步骤。"""
-    idx = _ipdb_dns_obs.start_background()
-    st = _ipdb_dns_round.start_background()
-    _ipdb_dns_round.start_scheduler_background(manager=manager, index=idx,
-                                               state=st)
+    idx = _ipdb_dns.start_index_background()
+    st = _ipdb_dns.start_probe_background()
+    _ipdb_dns.start_scheduler_background(manager=manager, index=idx,
+                                         state=st)
 
 
 def _ensure_warm_hooks() -> None:

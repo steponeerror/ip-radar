@@ -11,7 +11,7 @@ HTTP、不认识请求对象——路由只做参数解析与鉴权限流,查询
   confidence / verdict。
 - 解析器就绪态唯一适配函数是 `dns_readiness()`:R1b(读解析表)与
   D3(切法二)合并时只改它和本模块内的解析组读分支;其他模块不许
-  绕过它直接碰 `_dns_round` 或 `_dns_obs` 的内部状态。
+  绕过它直接碰 `_dns._round` 或 `_dns` 的内部状态。
 """
 from __future__ import annotations
 
@@ -133,10 +133,10 @@ def hosted_on_target(canonical: str) -> tuple[str, str] | None:
 def dns_readiness(*, snapshot: dict | None = None) -> str:
     """解析器就绪态唯一适配函数(R1b / D3 接入点,R2 任务书 §1.3)。
 
-    snapshot 缺省时尝试 import `_dns_round`(切法二 D2)取
+    snapshot 缺省时尝试 import `_dns._round`(切法二 D2)取
     current_status_snapshot();ImportError = D2 未并入,直接回 "off"
     ——这是 R2 当前基线。不许发网络包、不许扫盘、不许读
-    `_dns_round._default_state` 或 `_dns_obs.DnsObsIndex._index_state`
+    `_dns._round._default_state` 或 `_dns.DnsObsIndex._index_state`
     这类私有符号;R1b 合并后只改本函数与 _related.py 内的解析组读分支。
 
     状态映射(R2 任务书 §1.3 表;"invalid" 单独一档是主会话裁定:
@@ -154,7 +154,7 @@ def dns_readiness(*, snapshot: dict | None = None) -> str:
     """
     if snapshot is None:
         try:
-            from . import _dns_round
+            from ipdb._dns import _round as _dns_round
         except ImportError:
             return "off"
         snapshot = _dns_round.current_status_snapshot()

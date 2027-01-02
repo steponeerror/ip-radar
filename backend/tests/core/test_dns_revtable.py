@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from ipdb import _dns_obs as obs
+from ipdb import _dns as obs
 from tests._wait import wait_until
 
 
@@ -495,7 +495,7 @@ def test_t6_compact_threshold_switch(caplog, threshold_data):
     idx_c = obs.DnsObsIndex(data_dir=tmp_path, window_days=30,
                             now_fn=lambda: utc(2026, 12, 11),
                             rev_compact_threshold_bytes=0)
-    with caplog.at_level(logging.WARNING, logger="ipdb._dns_obs"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._dns"):
         idx_c.load_window()
     rs = idx_c.reverse_stats()
     assert rs["layout"] == "compact"
@@ -512,7 +512,7 @@ def test_t6_compact_threshold_switch(caplog, threshold_data):
     assert idx_c.reverse_stats()["addr_pairs"] == \
         idx_full.reverse_stats()["addr_pairs"]
     # 切后继续 commit_round:紧凑摆法有序去重插入、重复提交不重复
-    with caplog.at_level(logging.WARNING, logger="ipdb._dns_obs"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._dns"):
         idx_c.commit_round(
             [make_row("2026-12-10T09:00:00Z", "new.example",
                       value="8.8.8.8")],
@@ -835,7 +835,7 @@ def test_t9_concurrent_reads_and_writes(tmp_path):
 
 
 def test_t10_static_ast_invariants():
-    src_path = Path(__file__).resolve().parents[3] / "backend/ipdb/_dns_obs.py"
+    src_path = Path(__file__).resolve().parents[3] / "backend/ipdb/_dns/__init__.py"
     tree = ast.parse(src_path.read_text(encoding="utf-8"))
     # 锁序:任何「with self._lock:」块内不得引用 _fold_lock,也不得调
     # load_window / commit_round(锁序铁律:_fold_lock → _lock)
@@ -858,7 +858,8 @@ def test_t10_static_ast_invariants():
                         pytest.fail(
                             f"line {sub.lineno}: {sub.func.attr} called "
                             f"while holding _lock")
-    # 不 import _merge、不 import dns/dnspython
+    # 不 import _merge、不 import dns/dnspython(包面尾部会带起 dnspython,
+    # 本检查只对 __init__.py 这个文件成立)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:

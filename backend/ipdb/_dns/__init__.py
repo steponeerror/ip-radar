@@ -1,18 +1,17 @@
-"""解析记录存储与滚动内存索引(#678 切法二 D2,#1048)。
+"""ipdb._dns — 解析观测与折索引包(#678 切法二 D2,#1048;#2388 波 2 搬家)。
 
-职责面(design.md §4):
-- 原始解析记录行的校验/序列化与按天多段 gzip 落盘、明文临时文件
-  与崩溃(孤儿临时文件)回收;
-- 名单文件(names-<round_id>.txt.gz)与记账文件(rounds.ndjson);
-- 滚动窗口内存索引 DnsObsIndex 与后台守护线程 ``dns-index``。
-
-本模块**不导入 dnspython**(解析轮与探活在 _dns_round.py);只用
-标准库 + ipdb._paths + ipdb._keys。
-
-线程纪律(踩坑 3):dns-index 线程体最外层 try/except Exception,
-绝不往 threading.excepthook 漏未捕获异常(conftest autouse
+职责:原始解析记录行的校验/序列化与按天多段 gzip 落盘、明文临时文件
+与崩溃(孤儿临时文件)回收;名单文件(names-<round_id>.txt.gz)与记账
+文件(rounds.ndjson);滚动窗口内存索引 DnsObsIndex 与后台守护线程
+``dns-index``。解析轮状态机在 ``_round``,递归解析在 ``_resolve``。
+入口:包外只用 __all__ 里的名字(get_default_index /
+current_status_snapshot / start_index_background /
+start_probe_background / start_scheduler_background)。
+改它先读:design-revised.md §2.1 与 tests/core/test_dns_obs.py。
+不要放:解析轮状态机(归 _round)、递归解析(归 _resolve)。
+线程纪律(踩坑 3):线程体最外层 try/except Exception,绝不往
+threading.excepthook 漏未捕获异常(conftest autouse
 no_thread_exception_leaks 会把无关用例打红)。
-
 词汇守卫(test_vocab_contract):backend/ipdb/*.py 任何函数里禁止
 ``<obj>.state = ...`` 属性赋值——索引态一律叫 ``self._index_state``。
 """
@@ -1674,7 +1673,7 @@ class DnsObsIndex:
         with self._lock:
             return frozenset(self._by_name.keys())
 
-    # ── 后台守护线程生命周期(_warm.py:254-308 惯例)──
+    # ── 后台守护线程生命周期(惯例出处 _warm.py 的 flat_files / 读块函数一段;#2388 波 2 搬家去行号指位)──
 
     def start_background(self) -> bool:
         """幂等起 dns-index 守护线程。"""
@@ -1796,3 +1795,28 @@ def aliases_for_name(
     状态元组。"""
     return get_default_index().aliases_for_name(name, offset=offset,
                                                 limit=limit)
+
+
+# ── 包面再导出(design-revised §2.3 种子表 = 包外生产代码今天实际用的 5 个名字;
+#    逐名注释 = 用途 + 出处,任务书 task-wave2.md §4;#2388 波 2;两个别名 =
+#    R3 裁 (a),rulings-2027-01-03-restructure-round2.md Q10)──
+
+# 用途:解析轮状态快照,状态页与就绪态的唯一读入口(main.py、routers/query.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
+from ._round import current_status_snapshot  # noqa: E402
+
+# 用途:解析轮调度线程入口,configured 才真起线程(off/invalid 零线程;startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
+from ._round import start_scheduler_background  # noqa: E402
+
+# 用途:探活线程入口的包面别名 = _round.start_background(startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
+from ._round import start_background as start_probe_background  # noqa: E402
+
+# 用途:折索引线程入口的包面别名 = 本模块 start_background(原 _dns_obs.start_background;
+# startup.py)。
+# 出处:task-wave2.md §4、design-revised §2.3 种子表。
+start_index_background = start_background
+
+__all__ = ["get_default_index", "current_status_snapshot", "start_scheduler_background",
+           "start_probe_background", "start_index_background"]

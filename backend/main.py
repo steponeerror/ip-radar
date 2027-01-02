@@ -24,7 +24,7 @@ from ipdb import get_status, manager
 # tests/core/test_main_routes.py、test_api_update.py、test_public_demo.py、tests/auth/test_version_refresh.py)
 from ipdb import _batch_pool
 from ipdb import _coldstart
-from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
+from ipdb import _dns as _ipdb_dns  # #1048 D2:折索引(dns-index)与探活(dns-probe)包面
 from ipdb import _registry as _ipdb_registry
 from ipdb import _auth as _ipdb_auth
 from ipdb import _apikeys as _ipdb_apikeys  # noqa: F401  (ApiKeyMeta 注册进 Base.metadata,lifespan init_auth_db 建表)
@@ -752,7 +752,7 @@ async def db_status(request: Request):
     # 评审 P2-4:账的起点(部署后头几天窗口不完整,0 ≠ 满窗零失败)。
     status["failure_ledger_since"] = summary.get("failure_ledger_since")
     # #1048 D2:解析器与折索引状态块(纯读内存;模型见 _api_models.ResolverStatusOut)
-    status["resolver"] = _ipdb_dns_round.current_status_snapshot()
+    status["resolver"] = _ipdb_dns.current_status_snapshot()
     return status
 
 

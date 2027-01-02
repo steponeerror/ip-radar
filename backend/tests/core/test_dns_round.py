@@ -1,4 +1,4 @@
-"""#1048 D2:_dns_round 配置解析/唯一构造口/探活退避/路由集成单测
+"""#1048 D2:原 _dns_round 配置解析/唯一构造口/探活退避/路由集成单测
 (任务书 §4.2)。
 
 硬规则:绝不对带下划线开头的名字 patch;探活依赖经 probe_fn / wait_fn /
@@ -18,8 +18,9 @@ from fastapi.testclient import TestClient
 
 import main
 from conftest import SAME_ORIGIN
-from ipdb import _dns_obs, _dns_round
-from ipdb._dns_round import (
+from ipdb import _dns as _dns_obs
+from ipdb._dns import _round as _dns_round
+from ipdb._dns._round import (
     ResolverSpec, parse_resolver_spec, parse_resolve_at,
     compute_next_round_at, build_resolver, probe_resolver, ResolverState,
 )
@@ -129,7 +130,7 @@ def _iter_backend_py_files():
 
 
 def test_single_resolver_construction_site():
-    """全仓 AST 守卫:Resolver( 只许出现在 _dns_round.build_resolver
+    """全仓 AST 守卫:Resolver( 只许出现在 _dns._round.build_resolver
     一处且必带 configure=False;碰系统默认解析器的三个 dnspython 捷径
     (默认解析器 getter / make_resolver_at / 模块级 resolve 函数)全仓
     禁用——它们会读系统 resolv.conf,违反纯本地与确定性。"""
@@ -180,7 +181,8 @@ def test_single_resolver_construction_site():
                     pytest.fail(f"banned dns.resolver shortcut call in {path}")
     assert len(sites) == 1, f"resolver construction sites: {sites}"
     path, has_configure_false = sites[0]
-    assert path.name == "_dns_round.py"
+    assert path.name == "_round.py"
+    assert path.parent.name == "_dns"
     assert has_configure_false, "the single construction site must pass configure=False"
     # 守卫自测(内存字符串,不扫仓库;修批 2 P1-2):修前这几条全部
     # 命中不了(下标写反,守卫静默失效),两条实例方法调用不许误伤;

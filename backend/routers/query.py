@@ -9,8 +9,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 
 from ipdb import _batch_pool
-from ipdb import _dns_obs as _ipdb_dns_obs     # #1048 D2:折索引线程 dns-index
-from ipdb import _dns_round as _ipdb_dns_round  # #1048 D2:探活线程 dns-probe
+from ipdb import _dns as _ipdb_dns  # #1048 D2:折索引(dns-index)与探活(dns-probe)包面(#2388 波 2 并包)
 from ipdb import _keys as _ipdb_keys   # #678 B3:单键识别
 from ipdb import _psl as _ipdb_psl     # #678 B3:公共后缀表预热(B1 评审 E)
 from ipdb import _ratelimit as _ipdb_ratelimit  # (Task 7 限流;查询端点的装饰器都在本文件)
@@ -333,7 +332,7 @@ def _lookup_key_out(key_type: str, key_value: str, raw: str, result: dict,
     not_in_scope 时慢路可能问键库(修批2 建议改1),调用方一律放
     asyncio.to_thread,不堵事件循环;allowed_sources 传请求的源范围
     (_scope_fset),盖满匿名可见源时慢路直接不问(同修批2)。"""
-    snap = _ipdb_dns_round.current_status_snapshot()
+    snap = _ipdb_dns.current_status_snapshot()
     resolutions = None if key is None else _key_resolutions(
         key, result, snap, allowed_sources)
     return build_lookup_key_out(
@@ -374,13 +373,13 @@ def _resolver_off_placeholder() -> ResolverOut:
     #1100 建议改1,2026-12-15):off 态七键。index 必须给合法字典——
     ResolverOut.index 是必填的 ResolverIndexOut,传 None 构造就抛
     ValidationError(评审人实测,修批2 建议改3)。index 与 last_round
-    取自同一个折索引的实时值,和 _dns_round.status_snapshot 取这两样
+    取自同一个折索引的实时值,和 _dns._round.status_snapshot 取这两样
     的两行写法一致,所以同一部署下与 /api/db-status 的 off 态逐键
     相同;以前 last_round 写死 None,盘上有旧轮记录时两处对不上
     (D4 复审 review-report-D4-fix2 §8 建议改1)。索引还没读完就
     照实报 loading,不冒充 ready。纯读内存(stats / last_round_summary
     都是 O(1)),不读盘。"""
-    idx = _ipdb_dns_obs.get_default_index()
+    idx = _ipdb_dns.get_default_index()
     return _resolver_out({"state": "off", "checked_at": None,
                           "next_round_at": None,
                           "index": idx.stats(),
@@ -405,7 +404,7 @@ def _key_in_evidence(key, result: dict, host: str | None,
                      allowed_sources: frozenset[str] | None = None) -> bool:
     """「证据在不在」存在性检查(#1048 D4 修批 P1-2):resolutions 的
     pending 判据只问证据在不在,不走打分融合,也不看按调用方密钥源
-    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带证据索引的源(_dns_round._default_sources_fn,D3b 7e4979b3 起两边同口径;
+    范围过滤后的结果——解析轮收集名单扫的是「启用且不是私源」的带证据索引的源(_dns._round._default_sources_fn,D3b 7e4979b3 起两边同口径;
     对齐出处 = D4 复审建议改第 4 条,2026-12-12),不按某把密钥的
     范围裁剪;只授权了部分源的密钥,查别的公开源有证据的名字也该报
     pending(而不是 not_in_scope)。源集合 = 匿名访客能看到的源
@@ -486,7 +485,7 @@ def _key_resolutions(key, result: dict, resolver_snap: dict,
             not_applicable = True
         else:
             target = host
-    idx = _ipdb_dns_obs.get_default_index()
+    idx = _ipdb_dns.get_default_index()
     q = idx.query_name(target, not_applicable=not_applicable,
                        history_limit=50)
     if q["state"] == "not_in_scope" and _key_in_evidence(

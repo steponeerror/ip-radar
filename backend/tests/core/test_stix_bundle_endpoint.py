@@ -20,7 +20,8 @@ import routers.query as query_router
 from fastapi.routing import iter_route_contexts
 from routers.deps import require_ready
 from conftest import SAME_ORIGIN
-from ipdb import _apikeys, _auth, _dns_obs, _registry
+from ipdb import _apikeys, _auth, _registry
+from ipdb import _dns as _dns_obs
 from ipdb._sources._base import CsvSource
 
 import stix2 as _stix2  # noqa: F401  # 生产依赖(#1596):导入失败就该红,不再静默 skip
