@@ -1,27 +1,15 @@
-"""源声明文件加载器(#1795,T1)。
+"""声明文件与数据目录源的唯一主人(原 ``ipdb/_declarations.py``,#1797 起)。
 
-读 YAML 声明文件(一源一文件),校验后编译成与 Python 源类同构的
-IpListSource / CsvSource 动态类实例,并入发现期(_registry._discover_sources)。
+- 职责:读 YAML 声明文件(一源一文件),校验后编译成与 Python 源类同构的
+  IpListSource / CsvSource 动态类实例,并入发现期;只读,不下载、不重建、不写文件。
+- 入口:包外只用 ``__all__`` 里的名字;命令行自检 ``python -m ipdb._declarations
+  --validate [--data-dir <路径>]`` 照旧(不依赖注册表,任一文件有错退出码 1)。
+- 改它先读:``tests/source_infra/test_declarations.py`` 与 ``doc/SOURCE-ADMISSION.md``。
+- 不要放:源类实现(在 ``ipdb/_sources/``)、许可闭集的消费方(``scripts/check_data_license.py``,
+  它按 AST 读本文件的 ``ALLOWED_LICENSES``)。
 
-两个目录(裁决 Q3,docs/research/2026-12-21-config-driven-sources/rulings.md):
-- 仓内目录  = ``ipdb/sources.d/``(公开源,走 PR):任一文件校验失败
-  → 启动即炸(错误收集齐再抛一个 RuntimeError,与元数据契约违规同级)。
-- 数据目录  = ``$DATA_DIR/sources.d/``(部署者自己的源):单文件失败
-  → 记错、跳过、继续启动;错误清单在 :func:`declaration_errors`(T4 接口读)。
-- 数据目录声明的源 = 私源(rulings Q4):build_default_registry 的
-  private_names 并上它们的源名,不进匿名缺省集。
-
-词汇表 v1 与逐行解析规则的用户文档 = ``ipdb/sources.d/README.md``
-(出处:本票任务书 §3);未知字段 = 校验失败(打错字不能静默通过)。
-本模块只读:不下载、不重建、不写任何文件。
-
-命令行自检(不依赖注册表)::
-
-    python -m ipdb._declarations --validate [--data-dir <路径>]
-
-逐文件打印 ``OK <路径>`` / ``ERR <路径>:<行号>: <原因>``,任一文件有错
-退出码 1。``import ipdb`` 本来就会在导入期建一次内存注册表,那是既有
-行为,本命令不改 ``ipdb/__init__.py``。
+词汇表 v1 与逐行解析规则的用户文档 = ``ipdb/sources.d/README.md``;
+未知字段 = 校验失败(打错字不能静默通过)。
 """
 from __future__ import annotations
 
@@ -46,15 +34,15 @@ import yaml as _yaml
 # #1814:下载期丢行统计与表头核对的日志走模块 logger。
 _log = _logging.getLogger(__name__)
 
-from ._classification import CLASSIFICATION_TYPES
-from ._evidence import ALL_KNOWN
+from .._classification import CLASSIFICATION_TYPES
+from .._evidence import ALL_KNOWN
 # 键归一函数(#1859 票 A):声明键名单的归一与基类同源,不抄第二份。
-from ._keys import normalize_domain, normalize_hash, normalize_url
-from ._sources._base import (
+from .._keys import normalize_domain, normalize_hash, normalize_url
+from .._sources._base import (
     CsvSource, IpListSource, _list_line_is_ip, _parseable_ip,
     _reject_non_ip_tokens)
-from ._source_state import KEY_TYPES   # 闭集只写一处(#1371 decisions D2)
-from ._validate import metadata_problems as _metadata_problems
+from .._source_state import KEY_TYPES   # 闭集只写一处(#1371 decisions D2)
+from .._validate import metadata_problems as _metadata_problems
 
 # 声明键类型 → 归一函数(#1859 票 A;键名单逐行取词后按声明的唯一
 # 类型归一,不按值的长相猜——add-intel-source 技能键规则第 4 条)。
@@ -393,7 +381,7 @@ def _evidence_field_kinds() -> dict[str, str]:
     字符串注解),不另抄表;列映射的字段目标自动按它转换。"""
     import typing
     from dataclasses import fields
-    from ._evidence import Evidence
+    from .._evidence import Evidence
     hints = typing.get_type_hints(Evidence)
     out: dict[str, str] = {}
     for f in fields(Evidence):
@@ -423,7 +411,7 @@ _LIST_FIELDS = frozenset(f for f, k in _FIELD_KINDS.items() if k == "list")
 
 def _evidence_field_names() -> frozenset[str]:
     from dataclasses import fields
-    from ._evidence import Evidence
+    from .._evidence import Evidence
     return frozenset(f.name for f in fields(Evidence))
 
 
@@ -455,7 +443,7 @@ def _record_errors(errors: list[dict]) -> None:
 
 def repo_decl_dir() -> _Path:
     """仓内声明目录(ipdb/sources.d)。"""
-    return _Path(__file__).parent / "sources.d"
+    return _Path(__file__).parents[1] / "sources.d"
 
 
 def data_decl_dir(data_dir: _Path) -> _Path:
@@ -902,7 +890,7 @@ def validate_declaration(doc, path, *, known_names: frozenset[str] = frozenset()
         if not isinstance(ev, dict):
             err("evidence", f"要常量字典,拿到 {ev!r}")
         else:
-            from ._evidence import Evidence as _Ev
+            from .._evidence import Evidence as _Ev
             try:
                 _Ev(**ev)
             except TypeError as e:
@@ -1670,7 +1658,7 @@ def _compile_csv_parse(opts: dict):
             if f in _DATE_TARGETS:
                 # 日期槽不写 date: 时,能被 _logodds.parse_ts 读出来才原样
                 # 存,读不出来省略(#1813 §4);不替源补时区。
-                from ._logodds import parse_ts as _parse_ts
+                from .._logodds import parse_ts as _parse_ts
 
                 def run_field_date(self, v, out, xout):
                     if _parse_ts(v) is not None:
@@ -1934,7 +1922,7 @@ def _compile(doc: dict, declared_in: str, path):
         attrs["_declared_evidence"] = dict(doc["evidence"])
 
         def get_insert_data(self) -> dict:
-            from ._evidence import Evidence
+            from .._evidence import Evidence
             return Evidence(
                 classification_type=self.classification_type,
                 verdict=self.verdict,
@@ -1977,7 +1965,7 @@ def _compile(doc: dict, declared_in: str, path):
                 # 不写 Evidence(**self.get_insert_data()):to_dict 会把
                 # native_types 改名成 _native_types,反过来喂构造函数
                 # 会炸(#1859 票 A 细节 1)。
-                from ._evidence import Evidence
+                from .._evidence import Evidence
                 return Evidence(
                     classification_type=self.classification_type,
                     verdict=self.verdict,
@@ -2078,7 +2066,7 @@ def _compile(doc: dict, declared_in: str, path):
                 混合源里正常的纯 IP 行,#1859 评审 P1-2:进明细会占满
                 名额把真问题挤出去);汇总放 finally,调用方提前止住也
                 不丢。"""
-                from ._evidence import Evidence as _Ev
+                from .._evidence import Evidence as _Ev
                 self._decl_bind = _bind_real_header(self)
                 bind_names = tuple(
                     n for _, n in sorted(self._decl_bind.items()))
@@ -2532,7 +2520,7 @@ def _python_source_profile() -> tuple[frozenset, frozenset, frozenset]:
     _data_source_classes(P2-10:三份同形拷贝收成一份)。"""
     import importlib
     names, filenames, tiers = set(), set(), set()
-    sources_dir = _Path(__file__).parent / "_sources"
+    sources_dir = _Path(__file__).parents[1] / "_sources"
     for module_path in sorted(sources_dir.glob("*.py")):
         stem = module_path.stem
         if stem.startswith("_"):
@@ -2556,7 +2544,7 @@ def _python_publishers() -> dict[str, str]:
     只读类属性,模块已缓存,毫秒级。"""
     import importlib
     out: dict[str, str] = {}
-    sources_dir = _Path(__file__).parent / "_sources"
+    sources_dir = _Path(__file__).parents[1] / "_sources"
     for module_path in sorted(sources_dir.glob("*.py")):
         stem = module_path.stem
         if stem.startswith("_"):
@@ -3174,7 +3162,7 @@ def _evidence_constants(doc: dict) -> dict:
     序列化成 _native_types、空值被 to_dict 丢掉也在这里统一发生。"""
     if "evidence" not in doc:
         return {}
-    from ._evidence import Evidence as _Ev
+    from .._evidence import Evidence as _Ev
     consts = _Ev(**doc["evidence"]).to_dict()
     for k in ("classification_type", "verdict", "reliability"):
         consts.pop(k, None)
@@ -3278,7 +3266,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.validate:
         ap.print_help()
         return 2
-    from ._paths import data_dir as _data_dir
+    from .._paths import data_dir as _data_dir
     data_root = _Path(args.data_dir) if args.data_dir else _data_dir()
     # P1-2(#1795 评审):--validate 走真实发现路径 declared_instances
     # (真编译 + 真对拍 sample),接住仓内启动即炸的 RuntimeError,把
@@ -3324,3 +3312,22 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# 包外出口(种子 = 生产调用方今天实际用的名字,#2388 波7,design-revised §2.3):
+# 门 --suggest _declarations 进 master 后可复核。main 不进 __all__
+#(-m 走 __main__.py 壳,不经属性)。
+__all__ = [
+    "move_data_source_aside",      # routers/sources.py(#2388 波7)
+    "data_decl_dir",               # ipdb/_purge_removed_source.py(#2388 波7)
+    "declaration_errors",          # ipdb/_purge_removed_source.py(#2388 波7)
+    "data_python_modules",         # ipdb/_registry.py(#2388 波7)
+    "record_data_error",           # ipdb/_registry.py(#2388 波7)
+    "scan_data_sources",           # ipdb/_registry.py(#2388 波7)
+    "_data_source_classes",        # ipdb/_registry.py(#2388 波7)
+    # validate_source / metadata_problems 不在种子:生产调用方(_registry)是
+    # 从 ipdb._validate import 的,不是从本包(任务书 §4 清单笔误,现量改正)。
+    "repo_decl_dir",               # ipdb/_source_categories.py 经 import_module 取属性(#2388 波7)
+    "_python_source_profile",      # ipdb/_source_categories.py 同上(#2388 波7)
+    "_scan_repo_yaml",             # ipdb/_source_categories.py 同上(#2388 波7)
+]
