@@ -2,7 +2,7 @@
 """check_agentreadme.py — 子包说明页覆盖门(issue #2385,只报告不红)。
 
 瘦身轮会把 backend/ipdb 顶层的大模块搬进子包。约定:每个子包目录
-(含 __init__.py 的 backend/ipdb/<pkg>/)必须有一页 AGENTREADME.md,
+(目录里有 .py 的 backend/ipdb/<pkg>/)必须有一页 AGENTREADME.md,
 页里引用的相对路径必须真实存在——agent 按说明页找入口,死链比没有
 说明页更害人。
 
@@ -10,7 +10,7 @@
 合同棘轮 check_import_contract.py,裁决 Q3):
 1. 子包缺 AGENTREADME.md;
 2. AGENTREADME.md 里的 markdown 链接目标(](path) 形式)不存在。
-   跳过 http(s)/mailto/纯锚点;路径相对该 AGENTREADME.md 所在目录;
+   跳过 http(s)/mailto/纯锚点/`/` 开头;路径相对该 AGENTREADME.md 所在目录;
    路径里的 URL 百分号转义不展开(本仓文档用不到,宁少算)。
 
 现状(facts-inventory):backend/ipdb 已有 _hashretention/_eval/_sources
@@ -64,6 +64,11 @@ def dead_links(readme: Path) -> list[str]:
 def build_report(ipdb: Path) -> list[str]:
     pkgs = subpackages(ipdb)
     lines = [f"backend/ipdb 子包共 {len(pkgs)} 个"]
+    if not pkgs:
+        # P3-5:子包为 0 大多是路径扫错了,不能说成「所有子包都有页」
+        # (无证据≠清白)
+        lines.append("(没找到任何子包,检查路径)")
+        return lines
     missing = [p.name for p in pkgs if not (p / "AGENTREADME.md").is_file()]
     if missing:
         lines.append(f"缺 AGENTREADME.md({len(missing)}):" + " ".join(missing))
@@ -113,8 +118,11 @@ def self_test() -> int:
         (root / "notpkg").mkdir()  # 无 .py 文件,不算子包
         (root / "nspkg").mkdir()   # 无 __init__.py 但有 .py:namespace package,算子包
         (root / "nspkg" / "mod.py").write_text("")
+        (root / "empty").mkdir()   # 空 ipdb:子包 0 个,要提示检查路径而不是「都有页」
 
         check("4 subpackages found", len(subpackages(root)) == 4)
+        empty_report = build_report(root / "empty")
+        check("empty ipdb warns", any("没找到任何子包" in l for l in empty_report))
         report = build_report(root)
         joined = "\n".join(report)
         check("bare flagged", "bare" in joined)

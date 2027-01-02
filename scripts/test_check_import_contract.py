@@ -1,7 +1,7 @@
 """scripts/check_import_contract.py 单测(#2385)。
 
 跑法(工作树根,主检出 backend venv 解释器):
-    cd .worktrees/2385-gates && <venv-python> -m pytest -q scripts/test_check_import_contract.py
+    cd <工作树> && <venv-python> -m pytest -q scripts/test_check_import_contract.py
 
 钉什么:
 - 该红时红:tests 里私名 import 条数超过基线,main 退 1 且输出点名模块;
@@ -12,7 +12,10 @@
   from backend.ipdb._x 四种都算一条;公开名 import 不算。
 - 子包深处(OCR-2391-3):import ipdb._pkg._demo / from ipdb._pkg._demo
   也要算——模块搬进子包后,新写的私名 import 走新路径不许绕过棘轮。
+- 裸名进子包(review-2391-r2 P1-1):from ipdb._pkg import _demo 也算——
+  裸名分支只认 ipdb / backend.ipdb 两种 module 时,这条会漏。
 - 基线回路:--update-baseline 落盘后再读,计数一致。
+- 基线缺失 / 坏 JSON 都退 2(用法错口径,OCR-2391-2:不与棘轮真红的 1 混)。
 """
 import sys
 from pathlib import Path
@@ -86,10 +89,11 @@ def test_import_shapes_counted(tmp_path):
         "import ipdb._demo as d\n"
         "from ipdb._demo import X\n"
         "from backend.ipdb._demo import X\n"
+        "from ipdb._pkg import _demo  # 裸名进子包,也算(P1-1)\n"
         "from ipdb import demo  # 公开名,不算\n"
         "import other._demo  # 不是 ipdb 下的,不算\n"
     )
-    assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 5
+    assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 6
 
 
 def test_subpackage_deep_path_counted(tmp_path):
@@ -101,8 +105,9 @@ def test_subpackage_deep_path_counted(tmp_path):
         "import ipdb._pkg._demo\n"
         "from ipdb._pkg._demo import X\n"
         "import backend.ipdb._pkg._demo as d\n"
+        "from ipdb._pkg import _demo  # 裸名进子包,也算(P1-1)\n"
     )
-    assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 4  # t.py 1 + deep.py 3
+    assert cic.count_all(tmp_path, ["_demo"])["_demo"]["tests"] == 5  # t.py 1 + deep.py 3 + 裸名 1
 
 
 def test_update_baseline_roundtrip(patched, capsys):
@@ -110,6 +115,23 @@ def test_update_baseline_roundtrip(patched, capsys):
     data = cic.load_baseline(cic.BASELINE_PATH)
     assert data["counts"]["_demo"] == {"tests": 1, "scripts": 1}
     assert cic.main([]) == 0
+
+
+def test_missing_baseline_exit_2(patched):
+    """基线文件缺失退 2(用法错口径;SystemExit(字符串) 退 1 会与棘轮真红混)。"""
+    with pytest.raises(SystemExit) as exc:
+        cic.main([])
+    assert exc.value.code == 2
+
+
+def test_bad_baseline_json_exit_2(patched):
+    """基线坏 JSON 退 2(OCR-2391-2):裸 json.loads 会抛 JSONDecodeError
+    带 traceback 退 1,和棘轮真红同码。"""
+    path = patched / "scripts" / "import_contract_baseline.json"
+    path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cic.main([])
+    assert exc.value.code == 2
 
 
 def test_self_test():

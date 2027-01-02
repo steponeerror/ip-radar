@@ -33,7 +33,7 @@ FILE_LINE_LIMIT = 1500
 FUNC_LINE_LIMIT = 120
 
 
-def _run_git(args: list[str], cwd: Path = REPO) -> str:
+def _run_git(args: list[str], cwd: Path) -> str:
     proc = subprocess.run(
         ["git"] + args, cwd=cwd, capture_output=True, text=True
     )
@@ -139,38 +139,41 @@ def self_test() -> int:
         env_git = ["-c", "user.name=t", "-c", "user.email=t@t"]
         (repo / "backend").mkdir()
 
-        def git(*args: str, cwd: Path = repo) -> str:
-            proc = subprocess.run(["git", *env_git, *args], cwd=cwd,
+        def git(*args: str) -> str:
+            proc = subprocess.run(["git", *env_git, *args], cwd=repo,
                                   capture_output=True, text=True)
             assert proc.returncode == 0, proc.stderr
             return proc.stdout
 
         git("init", "-q")
         small = repo / "backend" / "small.py"
-        small.write_text("def tiny():\n    return 1\n")
+        # 基线里就放一个 130 行的 old_big(P2-2 / OCR-2391-3):它超长但不是新增,
+        # 第二次提交原样保留——这样逐名比对分支真的被走到,「基线已有函数
+        # 不进报告」才是真断言(tiny 只有 2 行,永远不超限,是虚断言)。
+        old_big = "def old_big():\n" + "".join("    y = 2\n" for _ in range(129))
+        small.write_text("def tiny():\n    return 1\n" + old_big)
         git("add", "-A")
         git("commit", "-qm", "base")
         git("tag", "base")
 
         # 新增:130 行的函数 + 1600 行的文件 + 未超限的函数;
-        # 第二次提交同时改写基线已有的 small.py 保留 tiny(OCR-2391-8):
-        # 不改它的话 diff 里只有 A 文件,「M 文件与基线逐名比对」分支永远不执行。
+        # 第二次提交改写基线已有的 small.py,old_big 原样保留(OCR-2391-8):
+        # 不改它的话 diff 里只有 A 文件,M 文件的基线逐名比对分支永远不执行。
         big_fn = "def long_one():\n" + "".join("    x = 1\n" for _ in range(129))
         (repo / "backend" / "newmod.py").write_text(big_fn + "\ndef short():\n    return 2\n")
         (repo / "backend" / "huge.py").write_text("\n" * 1600)
-        small.write_text("def tiny():\n    return 1\n\n# touched\n")
+        small.write_text("def tiny():\n    return 1\n" + old_big + "\n# touched\n")
         git("add", "-A")
         git("commit", "-qm", "big")
 
         funcs = collect_functions(_parse(small.read_text(), "small.py"))
-        check("collect_functions", funcs == {"tiny": 2})
+        check("collect_functions", funcs == {"tiny": 2, "old_big": 130})
         check("file limit flagged", any("huge.py: 1600" in l for l in oversized_files(repo)))
         new = oversized_new_functions(repo, "base")
         check("new long fn flagged", any("newmod.py:long_one: 130" in l for l in new))
         check("short fn not flagged", not any("short" in l for l in new))
-        # OCR-2391-8:M 文件里基线已有的函数(tiny)不算新增——这条现在真的
-        # 走过 base_text 非空的逐名比对分支了。
-        check("baseline fn in M file not flagged", not any("tiny" in l for l in new))
+        # OCR-2391-3:基线已有且原样保留的 130 行 old_big 不得报成新增。
+        check("baseline fn in M file not flagged", not any("old_big" in l for l in new))
         report = build_report(repo, repo, "base")
         check("report has both sections",
               sum(1 for l in report if l.startswith("## ")) == 2)

@@ -784,7 +784,8 @@ jobs:
           # python——调用侧把「python 脚本 参数」拆成了 $2=python、$3=脚本路径,
           # 路径被丢,三门在 CI 里一个都没真跑、摘要恒绿。改成 shift 后 "$@"
           # 执行完整命令(pipefail 保证退出码取左侧命令的)。失败分支 return 1:
-          # import 棘轮是唯一持门门(裁决 Q3),红即 job 红(调用侧 || exit 1);
+          # import 棘轮是唯一持门门(裁决 Q3),红即 job 红(棘轮调用侧记进
+          # rc,末尾 exit $rc,P3-4:棘轮红时后两份报告也照写,每轮摘要都全);
           # 另两条只报告不拦合并(调用侧 || true),红腿写进摘要由人裁。
           run_gate() {
             local name="$1"; shift
@@ -796,9 +797,11 @@ jobs:
               return 1
             fi
           }
-          run_gate "import 合同棘轮(check_import_contract.py)" python scripts/check_import_contract.py || exit 1
+          rc=0
+          run_gate "import 合同棘轮(check_import_contract.py)" python scripts/check_import_contract.py || rc=1
           run_gate "大小报告(check_size_report.py,只报告)" python scripts/check_size_report.py || true
           run_gate "子包说明页覆盖(check_agentreadme.py,只报告)" python scripts/check_agentreadme.py || true
+          exit $rc
 
   ci_budget:
     name: CI duration budget (soft gate)

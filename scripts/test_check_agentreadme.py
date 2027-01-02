@@ -1,7 +1,7 @@
 """scripts/check_agentreadme.py 单测(#2385)。
 
 跑法(工作树根,主检出 backend venv 解释器):
-    cd .worktrees/2385-gates && <venv-python> -m pytest -q scripts/test_check_agentreadme.py
+    cd <工作树> && <venv-python> -m pytest -q scripts/test_check_agentreadme.py
 
 钉什么:
 - 只报告不红:缺 AGENTREADME.md、死链都列出,main 恒退 0。

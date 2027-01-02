@@ -217,8 +217,8 @@ MANIFEST = {
     "baseline-linux.json": {"cat": "data", "use": "Linux 基线数据", "callers": ["scripts"], "tests": "数据基线:无测试"},
     "changelog_pairing_baseline.json": {"cat": "data", "use": "CHANGELOG 配对基线", "callers": ["scripts"], "tests": "数据基线:无测试"},
     "check_lineno_refs_baseline.json": {"cat": "data", "use": "行号引用门基线", "callers": ["docs-agents", "scripts"], "tests": "数据基线:无测试"},
-    "import_contract_baseline.json": {"cat": "data", "use": "import 合同棘轮基线:22 模块 tests/scripts 私名 import 条数(#2385)", "callers": ["ci:slim_gates job", "docs-agents"], "tests": "数据基线:无测试"},
     "copy_sync_roster.json": {"cat": "data", "use": "文案同步门名单数据文件", "callers": ["ci:frontend job", "scripts:check_copy_sync.py", "docs-agents"], "tests": ["test_copy_sync_roster.py"]},
+    "import_contract_baseline.json": {"cat": "data", "use": "import 合同棘轮基线:22 模块 tests/scripts 私名 import 条数(#2385)", "callers": ["ci:slim_gates job", "docs-agents"], "tests": "数据基线:无测试"},
     "patch_baseline.json": {"cat": "data", "use": "私有名 patch 基线数据", "callers": ["ci:backend job", "hook", "backend", "docs-agents"], "tests": "数据基线:无测试"},
     # ---- asset:夹具与装机资产 ----
     "README.md": {"cat": "asset", "use": "人读索引:按六类分组指路(真源 = scripts_manifest.py,本页漂了以名册为准)", "callers": ["scripts:test_scripts_manifest.py"], "tests": "索引页:漂移由 test_scripts_manifest.py 的 README 检查守"},

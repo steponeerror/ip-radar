@@ -101,29 +101,5 @@
       "scripts": 0,
       "tests": 44
     }
-  },
-  "modules": [
-    "_declarations",
-    "_segtable",
-    "_registry",
-    "_tasks",
-    "_strkeys",
-    "_alerts",
-    "_dns_obs",
-    "_keytable",
-    "_stix_model",
-    "_task_state",
-    "_rebuild_child",
-    "_rebuild_log",
-    "_source_base",
-    "_source_categories",
-    "_source_state",
-    "_dns_resolve",
-    "_dns_round",
-    "_stix_build",
-    "_stix_export",
-    "_strkeys_negidx",
-    "_bloom",
-    "_memberface"
-  ]
+  }
 }

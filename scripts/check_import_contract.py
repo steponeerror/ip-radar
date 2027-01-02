@@ -24,7 +24,7 @@
 范围外的(backend/ipdb 内部互引、routers、main)不是本门对象——
 生产侧的合同是「组合根走公开名」,由评审纪律管(裁决 Q4)。
 
-退出码:0 = 绿;1 = 某个已登记模块条数超基线;2 = 用法错/文件缺失。
+退出码:0 = 绿;1 = 某个已登记模块条数超基线;2 = 用法错/文件缺失/基线坏。
 自检:`--self-test` 在临时目录里造一个微型仓库全流程跑一遍。
 """
 
@@ -41,8 +41,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 BASELINE_PATH = REPO / "scripts" / "import_contract_baseline.json"
 
-# 与基线生成同一份名单;基线 JSON 里的 modules 键必须与本表一致,
-# 不一致时以基线为准并提示重新生成(宁少算:基线是人工过目的登记处)。
+# 统计范围;--update-baseline 时原样写进基线 JSON 的 _meta.scopes。
 SCOPE_DIRS = {
     "tests": ["backend/tests"],
     "scripts": ["scripts", "backend/scripts"],
@@ -94,8 +93,10 @@ def _module_refs_private(node: ast.stmt, module: str) -> bool:
         # (子包深处同口径,OCR-2391-3)
         if parts[-1] == module and "ipdb" in parts[:-1]:
             return True
-        # from ipdb import _registry
-        if node.module in ("ipdb", "backend.ipdb"):
+        # from ipdb.<任意子包> import _registry(裸名形态;P1-1:只认
+        # ipdb / backend.ipdb 两种 module 时,模块搬进子包后的
+        # from ipdb._pkg import _registry 会绕过棘轮)
+        if "ipdb" in parts:
             return any(alias.name == module for alias in node.names)
     return False
 
@@ -122,17 +123,23 @@ def load_baseline(path: Path) -> dict:
         # 棘轮真红混在一起,OCR-2391-4)
         print(f"基线缺失:{path}(先跑 --update-baseline 生成)", file=sys.stderr)
         raise SystemExit(2)
-    data = json.loads(path.read_text(encoding="utf-8"))
-    if "modules" not in data or "counts" not in data:
-        print(f"基线格式不对:{path}(缺 modules/counts)", file=sys.stderr)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        # 坏 JSON 同退 2(OCR-2391-2):裸 json.loads 抛 JSONDecodeError 退 1,
+        # 和棘轮真红同码,收不进口径
+        print(f"基线坏 JSON:{path}({e})", file=sys.stderr)
+        raise SystemExit(2)
+    if "counts" not in data:
+        print(f"基线格式不对:{path}(缺 counts)", file=sys.stderr)
         raise SystemExit(2)
     return data
 
 
-def compare(repo: Path, baseline: dict) -> list[str]:
-    """返回红项列表(空 = 绿)。只增不减:条数 > 基线才红。"""
+def compare(baseline: dict, counts: dict[str, dict[str, int]]) -> list[str]:
+    """返回红项列表(空 = 绿)。只增不减:条数 > 基线才红。
+    counts 由调用方用 count_all 现数(P3-3:绿行报现值,不报基线加总)。"""
     errors: list[str] = []
-    counts = count_all(repo, list(baseline["counts"]))
     for module, base_counts in sorted(baseline["counts"].items()):
         now = counts[module]
         for scope, base_n in base_counts.items():
@@ -152,7 +159,6 @@ def update_baseline(repo: Path, path: Path, modules: list[str], note: str) -> No
             "scopes": SCOPE_DIRS,
             "rule": "tests/scripts 私名 import 条数只减不增(rulings-2027-01-03 Q3);超出基线即红",
         },
-        "modules": modules,
         "counts": counts,
     }
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -201,22 +207,20 @@ def self_test() -> int:
               count_all(repo, ["demo"]) == {"demo": {"tests": 0, "scripts": 0}})
 
         baseline = {
-            "modules": ["_demo"],
             "counts": {"_demo": {"tests": 2, "scripts": 1}},
         }
-        check("at baseline green", compare(repo, baseline) == [])
+        check("at baseline green", compare(baseline, count_all(repo, ["_demo"])) == [])
 
-        over = {"modules": ["_demo"], "counts": {"_demo": {"tests": 1, "scripts": 1}}}
-        errs = compare(repo, over)
+        over = {"counts": {"_demo": {"tests": 1, "scripts": 1}}}
+        errs = compare(over, count_all(repo, ["_demo"]))
         check("over baseline red", len(errs) == 1 and "_demo: tests" in errs[0])
 
         out = repo / "scripts" / "import_contract_baseline.json"
-        out.parent.mkdir(parents=True, exist_ok=True)
         update_baseline(repo, out, ["_demo"], "self-test")
         loaded = load_baseline(out)
         check("baseline roundtrip", loaded["counts"]["_demo"]["scripts"] == 1)
 
-        # 形态补充:from backend.ipdb._demo import X、from ipdb import _demo 混排
+        # 形态补充:from backend.ipdb._demo import X(带 backend 前缀)
         (repo / "backend" / "tests" / "t2.py").write_text(
             "from backend.ipdb._demo import X\n"
         )
@@ -244,19 +248,15 @@ def main(argv: list[str]) -> int:
         return 0
 
     baseline = load_baseline(BASELINE_PATH)
-    unknown = set(baseline["counts"]) - set(baseline["modules"])
-    if unknown:
-        print(f"基线不一致:counts 里有 modules 之外的键 {sorted(unknown)};重新 --update-baseline", file=sys.stderr)
-        return 2
-
-    errors = compare(REPO, baseline)
+    counts = count_all(REPO, list(baseline["counts"]))
+    errors = compare(baseline, counts)
     if errors:
         for e in errors:
             print(f"红: {e}")
         print(f"红: import 合同棘轮 {len(errors)} 处超出基线")
         return 1
-    total = sum(sum(c.values()) for c in baseline["counts"].values())
-    print(f"绿: {len(baseline['modules'])} 个模块 tests/scripts 私名 import 共 {total} 条,未超基线(只减不增)")
+    total = sum(sum(v.values()) for v in counts.values())
+    print(f"绿: {len(counts)} 个模块 tests/scripts 私名 import 共 {total} 条,未超基线(只减不增)")
     return 0
 
 
