@@ -231,6 +231,7 @@ def _signal_to_stop_flag(signum, frame):
     # 需要 SIG_IGN;宽限期后监督线程的 SIGKILL 兜底仍在,截断尾巴交
     # truncate_partial_tail。SIGTERM 与 SIGINT 同接(OCR-2349-3,
     # review-2349 P2-5):交互手跑时 Ctrl-C 与 kill 同一条干净退出路。
+    request_stop()
 
 
 def _archive_cli(root, source_name, keys_base, round_at=None) -> int:
