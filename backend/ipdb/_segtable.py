@@ -644,8 +644,9 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
     n_buckets = 1 << n_buckets_bits
     pending = None  # 上一桶挂起的桶尾真终点(= 本桶起点);末桶不会挂起
     # 成员面三数组(T41 起不落盘):成员 u2 / 段号 u4 / 偏移前缀和 u4,
-    # 逐桶累积块末尾 np.concatenate(T40 前直接落盘格式 2 三件再读回;
-    # 峰值 = 数组本体,与读回同量级,拼接瞬时翻倍)
+    # 逐桶累积块末尾 np.concatenate(T40 前直接落盘格式 2 三件再读回);
+    # 峰值 = chunks + 拼接副本在各自 concatenate 的一瞬并存(≈2×),
+    # 拼完立即 del chunks,写入器写 face 期间只留拼接副本单份
     members_chunks: list = []
     tseg_chunks: list = []
     toff_chunks: list = []
@@ -824,16 +825,21 @@ def _build_v4(family: str, target: Path, specs: list[SourceSpec],
     from ipdb import _memberface
     tseg_arr = (_np.concatenate(tseg_chunks) if tseg_chunks
                 else _np.empty(0, dtype="<u4"))
+    del tseg_chunks  # OCR-2346-1:拼完即放,face 写期间不留 chunk 副本
     if len(tseg_arr) != n_tseg:
         raise ValueError("segtable: tseg item count self-check mismatch")
     toff_arr = _np.concatenate(toff_chunks)
+    del toff_chunks  # 同上
     members_arr = (_np.concatenate(members_chunks) if members_chunks
                    else _np.empty(0, dtype="<u2"))
-    # 成员面(T37 写入器):三数组直接交写入器写 4 个 face 文件。写完
-    # 逐件 fsync,落在 meta.json 之前(「数据 fsync → meta → ptr」断电口径)。
+    del members_chunks  # 同上(千源成员 ≈ 3 GB,不留即少 3 GB 常驻)
+    # 成员面(T37 写入器):三数组直接交写入器写 4 个 face 文件。写入器
+    # 对 <u4 / <u2 输入是零拷贝视图、返回后不保留引用,提前释放安全。
+    # 写完逐件 fsync,落在 meta.json 之前(「数据 fsync → meta → ptr」
+    # 断电口径)。
     face = _memberface.write_member_face(tseg_arr, toff_arr, members_arr,
                                          nseg, out)
-    del tseg_chunks, toff_chunks, members_chunks, tseg_arr, toff_arr, members_arr
+    del tseg_arr, toff_arr, members_arr
     for n in _FORMAT3_FILES:
         with open(out / n, "rb") as f:
             os.fsync(f.fileno())
@@ -1127,16 +1133,20 @@ def _build_v6(family: str, target: Path, specs: list[SourceSpec],
     from ipdb import _memberface
     tseg_arr = (_np.concatenate(tseg_chunks) if tseg_chunks
                 else _np.empty(0, dtype="<u4"))
+    del tseg_chunks  # OCR-2346-2:与 v4 同款,拼完即放
     if len(tseg_arr) != n_tseg:
         raise ValueError("segtable: tseg item count self-check mismatch")
     toff_arr = _np.concatenate(toff_chunks)
+    del toff_chunks  # 同上
     members_arr = (_np.concatenate(members_chunks) if members_chunks
                    else _np.empty(0, dtype="<u2"))
-    # 成员面(T37 写入器;v6 与 v4 同段,成员三件布局同族无关)。写完
-    # 逐件 fsync,fsync 名单用登记处 _FORMAT3_FILES_V6。
+    del members_chunks  # 同上
+    # 成员面(T37 写入器;v6 与 v4 同段,成员三件布局同族无关)。写入器
+    # 对 <u4 / <u2 输入零拷贝、不保留引用,提前释放安全。写完逐件
+    # fsync,fsync 名单用登记处 _FORMAT3_FILES_V6。
     face = _memberface.write_member_face(tseg_arr, toff_arr, members_arr,
                                          nseg, out)
-    del tseg_chunks, toff_chunks, members_chunks, tseg_arr, toff_arr, members_arr
+    del tseg_arr, toff_arr, members_arr
     for n in _FORMAT3_FILES_V6:
         with open(out / n, "rb") as f:
             os.fsync(f.fileno())
