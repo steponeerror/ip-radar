@@ -125,6 +125,15 @@ def test_cell_readings_slice_by_kind(trio_plane):
     # 语料 → 两字段差恰为 1(对调两赋值此处即红)。
     tf_cell = _cell(res, "threatfox")
     assert tf_cell["source_cell_keys"] - tf_cell["source_accused_keys"] == 1
+    # 绝对值钉(review-2370-r1 P2:states→compact 改读数来源,若把
+    # compact 的 len(agg) 写成只数指控对,上面的差值钉抓不住;值按
+    # 夹具:threatfox domain = K1/K2/K3/K5 四条、K5 benign 不算指控;
+    # urlhaus md5 = K4;tweetfeed domain = K3)。
+    assert (tf_cell["source_cell_keys"], tf_cell["source_accused_keys"]) == (4, 3)
+    assert (_cell(res, "urlhaus", "md5")["source_cell_keys"],
+            _cell(res, "urlhaus", "md5")["source_accused_keys"]) == (1, 1)
+    assert (_cell(res, "tweetfeed")["source_cell_keys"],
+            _cell(res, "tweetfeed")["source_accused_keys"]) == (1, 1)
 
 
 # ── 池吃禁用态(#1421 评审 P1-2:CLI 传 registry 模块,不传 namespace)──
