@@ -7,10 +7,10 @@ import pathlib
 
 import pytest
 
-import ipdb._stix_build
+import ipdb._stix_model._stix_build
 from ipdb._merge import _has_malware_family
-from ipdb._stix_build import bundle_for, canonical_json
-from ipdb._stix_export import to_stix_bundle_for_key, _strip_excluded_result
+from ipdb._stix_model._stix_build import bundle_for, canonical_json
+from ipdb._stix_model._stix_export import to_stix_bundle_for_key, _strip_excluded_result
 from ipdb._stix_model import (assessment_from_dict, assessment_from_object,
                               evidence_from_objects, evidence_id,
                               fused_indicator_id, malware_id, opinion_id,
@@ -302,7 +302,7 @@ def test_location_asn_ids_match_existing_endpoint():
     endpoint's uuid5(_NS, "country-<c>" / "asn-<n>") convention
     (_stix_export.py:115/:132) — one country/ASN, one id everywhere."""
     from uuid import uuid5
-    from ipdb._stix_export import _NS
+    from ipdb._stix_model._stix_export import _NS
     errors = []
     for case, bundle in cached_bundles():
         for obj in bundle["objects"]:
@@ -329,7 +329,7 @@ def test_stix2_classes_only_reachable_through_make():
     """§6.1 seam: no stix2 class name appears as an identifier in
     _stix_build.py outside _make (string arguments to _make are fine; the
     guard only inspects Name/Attribute identifiers and import statements)."""
-    src = pathlib.Path(ipdb._stix_build.__file__).read_text(encoding="utf-8")
+    src = pathlib.Path(ipdb._stix_model._stix_build.__file__).read_text(encoding="utf-8")
     tree = ast.parse(src)
     hits = []
     for node in ast.walk(tree):

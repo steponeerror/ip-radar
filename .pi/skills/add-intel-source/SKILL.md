@@ -720,7 +720,7 @@ bash scripts/materialize_source.sh <name>        # fetch→rebuild→sentinel;�
 1. **源本体与声明**(`backend/ipdb/_sources/` 与 `backend/ipdb/sources.d/` 里的源文件、声明):这就是加 / 撤的源本身,永远人写。
 2. **`backend/tests/source_infra/test_registry_roster.py`**:它自身就是闸、运行时从登记表派生,加退源不用改;列在这里是提醒——它红是「源集合变了」的预期绊线,不是要你去改它。
 7. **事故回放链**(`backend/ipdb/_eval/incident_replay.py` + `backend/ipdb/_eval/quality_contract.json`):历史证据链,撤到它点名的源时才改(合成子类先例见工单 #760)。
-8. **许可裁决面**(`backend/ipdb/_registry.py` 的 `_LICENSE_DISABLED`、`backend/ipdb/_stix_export.py` 的 `_EXPORT_EXCLUDED_SOURCES`):逐源许可裁决写在代码里,是决定本身,机器代写不了;撤源时顺手摘名(两处注释已写口径)。
+8. **许可裁决面**(`backend/ipdb/_registry.py` 的 `_LICENSE_DISABLED`、`backend/ipdb/_stix_model/_stix_export.py` 的 `_EXPORT_EXCLUDED_SOURCES`):逐源许可裁决写在代码里,是决定本身,机器代写不了;撤源时顺手摘名(两处注释已写口径)。
 9. **撤源断链五步**:指回 `doc/SOURCE-ADMISSION.md` §3.3 的五步单子,不在此抄第二份;其中的许可摘名就是上一条。
 13. **`ops/pipeline-core/feeds.txt`**:免钥源进考题宇宙时加一行(或在测试的豁免表登记);人工清单,头注写了自动扫会把首页 URL 混进来伪报冻结,所以人写(兜底:Phase 4 命令块的 source_infra 测试,#456 豁免表)。
 14. **ops 冻结面**:免钥源进考题宇宙后跑 `node ops/agent-v2/refreeze.mjs` 重冻(universe / split、`gen-split.mjs`、`rrsi.json` 名册数、三份钉测试)——一条命令,但「何时跑」是流程决定;细账见 Phase 4「Ops frozen bench surface」块。

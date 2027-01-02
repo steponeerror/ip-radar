@@ -486,7 +486,7 @@ def test_stix_mirror_channel_matches_real_export():
     同步义务句):上游判定点变更而镜像未同步时,本守卫炸(Minor-1b,
     Task 2 终审遗留)。合成 LookupResult = 指控 + 存档 + attributes 三证人
     (tests/core/test_stix.py fixture 先例)。"""
-    from ipdb._stix_export import to_stix_bundle
+    from ipdb._stix_model._stix_export import to_stix_bundle
     from ipdb._types import (AssetStatement, ClassificationAssessment,
                              LookupResult, MergedField, SourceAttribution)
     accusing = ClassificationAssessment(

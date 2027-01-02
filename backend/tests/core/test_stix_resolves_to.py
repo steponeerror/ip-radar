@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 import main
 from conftest import SAME_ORIGIN
 from ipdb import _dns_obs
-from ipdb._stix_build import bundle_for, canonical_json, target_object
+from ipdb._stix_model._stix_build import bundle_for, canonical_json, target_object
 from ipdb._stix_model import (RELATION_DESTINATIONS, check_against_envelope,
                               identity_id)
 
@@ -181,7 +181,7 @@ def test_historical_record_writes_stop_time_and_single_obs_safe(caplog):
              last="2026-12-10T07:15:00Z", current=False),          # 倒置
     ]
     key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
-    with caplog.at_level(logging.WARNING, logger="ipdb._stix_build"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_model._stix_build"):
         bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
     by_val = {}
     for rel in _rels(bundle):
@@ -212,7 +212,7 @@ def test_nxdomain_nodata_and_missing_start_time_produce_no_relation(caplog):
         _rec(value="7.7.7.7", rcode=False),                       # P2-2:布尔 rcode
     ]
     key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
-    with caplog.at_level(logging.WARNING, logger="ipdb._stix_build"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_model._stix_build"):
         bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
     assert _rels(bundle) == []
     assert not [o for o in bundle["objects"]
@@ -268,7 +268,7 @@ def test_four_custom_properties_and_resolver_from_index():
 # ── 7: 门 2h 两道证明 ─────────────────────────────────────────────
 
 def test_two_proofs_gate_2h_catches_extra_and_missing():
-    from ipdb._stix_build import relationship_id, RADAR_NAME
+    from ipdb._stix_model._stix_build import relationship_id, RADAR_NAME
     from ipdb import _stix_model as m  # noqa: F401  (bogus target id 种子用)
     records = [_rec(value="9.9.9.9"),
                _rec(rtype="AAAA", value="2001:db8::1"),
@@ -321,7 +321,7 @@ def _rel_for(bundle, value):
 
 
 def test_gate_2h_tamper_table():
-    from ipdb._stix_build import relationship_id, RADAR_NAME
+    from ipdb._stix_model._stix_build import relationship_id, RADAR_NAME
     from ipdb import _stix_model as m
     records = [
         _rec(value="9.9.9.9", first="2026-12-10T07:15:00Z",
@@ -717,7 +717,7 @@ def test_non_current_missing_or_date_only_last_seen_warns_no_stop_time(
         _rec(value="9.9.9.10", current=False, last="2026-12-10"),
     ]
     key_out = _minimal_key_out("domain", DOMAIN, resolutions=_res(records))
-    with caplog.at_level(logging.WARNING, logger="ipdb._stix_build"):
+    with caplog.at_level(logging.WARNING, logger="ipdb._stix_model._stix_build"):
         bundle = bundle_for(key_out, [], [], {}, asof=ASOF)
     rels = _rels(bundle)
     assert len(rels) == 2

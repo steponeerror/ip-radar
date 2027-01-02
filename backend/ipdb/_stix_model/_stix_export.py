@@ -13,8 +13,8 @@ from uuid import UUID, uuid5
 
 # _ACCUSING 私有名跨模块借道(AS-1):指控章单一口径 —— 与 _types 顶层
 # threat_summary 同一集合;本地等义副本会漂移,借道优于复制。
-from ._types import LookupResult, _ACCUSING
-from ._detail_summary import summarize_details
+from .._types import LookupResult, _ACCUSING
+from .._detail_summary import summarize_details
 
 logger = logging.getLogger(__name__)
 
@@ -521,7 +521,7 @@ def to_stix_bundle_for_key(key_type: str, value: str, result: dict,
 # 可见性——导出是离线动作,但端点对 append 阶段异常本来就回 200 +
 # 不追加的 bundle,抛错并不能真正「停」,测试红才是硬闸)。
 def _source_attribution(source_name: str) -> dict | None:
-    from . import _registry   # 惰性导入:与 _psl_version 同款,压依赖图
+    from .. import _registry   # 惰性导入:与 _psl_version 同款,压依赖图
     src = _registry.default.find_source(source_name)
     attr = getattr(src, "attribution", None) if src is not None else None
     if not attr or not attr.get("name") or not attr.get("url"):
@@ -692,17 +692,17 @@ def append_related_objects(bundle: dict, key_type: str, value: str,
 def _psl_version() -> str:
     # 惰性导入:PSL 表全量规则首次查询才加载,_psl 模块 import 便宜
     # (只读文件头版本行),但让 _stix_export 的依赖图保持最小。
-    from . import _psl
+    from .. import _psl
     return _psl.PSL_VERSION
 
 
 def _get_src_reliability(name: str) -> float:
-    from ._merge import effective_reliability
+    from .._merge import effective_reliability
     return effective_reliability(name)
 
 
 def _is_authoritative(name: str) -> list[str]:
-    from ._merge import AUTHORITATIVE_SOURCES
+    from .._merge import AUTHORITATIVE_SOURCES
     return [
         field for field, sources in AUTHORITATIVE_SOURCES.items()
         if name in sources

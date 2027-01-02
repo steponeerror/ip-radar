@@ -28,20 +28,20 @@ from datetime import datetime
 from typing import Mapping, Sequence
 from uuid import uuid5
 
-from ._detail_summary import summarize_details
-from ._merge import _has_malware_family
+from .._detail_summary import summarize_details
+from .._merge import _has_malware_family
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES,
                            _HASH_KEY_BY_ALGO, _NS, _get_src_reliability,
                            _is_authoritative, _pattern_literal,
                            _psl_version, _source_attribution,
                            _strip_excluded_result)
-from ._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
+from .._stix_model import (asof_datetime, assessment_from_dict, bundle_id,
                           evidence_id, evidence_window_pair,
                           fused_indicator_id, identity_id, malware_id,
                           number_observed, opinion_id, parse_full_ts,
                           relationship_id, report_id, resolution_target_spec)
-from ._types import EvidenceObservation, _ACCUSING
-from . import _keys
+from .._types import EvidenceObservation, _ACCUSING
+from .. import _keys
 
 # radar 的固定源名(identity 种子用;§5.1)
 RADAR_NAME = "ip-radar"
@@ -63,8 +63,9 @@ _REPORT_KEY_ORDER = (
 
 def _make(type_name: str, props: dict) -> dict:
     """The single stix2 construction point: build, validate, serialize.
-    Function-local import keeps `import ipdb._stix_build` working without
-    stix2 installed (same convention as _stix_export.py:62-67)."""
+    Function-local import keeps `import ipdb._stix_model._stix_build` working
+    without stix2 installed (same function-local `import stix2` convention
+    as `to_stix_bundle` in `_stix_export`)."""
     try:
         import stix2
     except ImportError:
@@ -80,7 +81,7 @@ def canonical_json(bundle: dict) -> str:
 
 def _pattern_for(key_type: str, key_value: str) -> str:
     """Observation expression per key type; domain/url/hash go through
-    _pattern_literal (same as _stix_export.py:340-346)."""
+    _pattern_literal (both modules' copies stay in lockstep)."""
     if key_type in ("ipv4", "ipv6"):
         return f"[{key_type}-addr:value = '{key_value}']"
     if key_type == "domain":
@@ -183,11 +184,13 @@ def target_object(key_type: str, key_value: str, key_out: dict) -> dict:
 def scalar_objects(key_out: dict, *, asof: float) -> list[dict]:
     """location / autonomous-system (IP keys only). Missing country
     ("N/A"/None) → no location object; ASN 0/None → no AS object (same
-    emptiness tests as _stix_export.py:122-153). Both are SDOs — without an
+    emptiness tests as `_stix_export.to_stix_bundle` 的 Location /
+    Autonomous System 两段). Both are SDOs — without an
     explicit created/modified the library would use the wall clock (same
     trap as task reminder 1), so times are the anchor. Ids reuse the
     existing endpoint's convention (uuid5(_NS, "country-<c>" / "asn-<n>)",
-    _stix_export.py:115/:132) so one country/ASN has one id in both
+    同函数的 location-- / autonomous-system-- id 种子) so one country/ASN
+    has one id in both
     endpoints (review deviation ②, fix batch H; the array-encoded seed
     kinds "location"/"autonomous-system" are gone)."""
     key_type = key_out["key"]["type"]
@@ -320,7 +323,8 @@ def fused_indicator(assessment, target: dict, *, key_type: str,
                     key_value: str, asof: float) -> dict:
     """Accusing classification group → fused indicator, authored by
     ip-radar. name matches the existing key endpoint's shape
-    (_stix_export.py:357) so A2's projection needs no rewrite."""
+    (_stix_export.to_stix_bundle_for_key 的 Indicator name) so A2's
+    projection needs no rewrite."""
     anchor = asof_datetime(asof)
     ca = assessment
     props: dict = {
@@ -353,7 +357,8 @@ def fused_indicator(assessment, target: dict, *, key_type: str,
         "x_ipradar_detail_first_seen": ca.detail_first_seen,
         "x_ipradar_detail_last_seen": ca.detail_last_seen,
     }
-    # labels / external_references 只按组内指控行重算(照 _stix_export.py:158-184)
+    # labels / external_references 只按组内指控行重算(照
+    # _stix_export.to_stix_bundle 的 Indicator 组装段)
     summary = summarize_details(
         [d for d in ca.details if d.get("verdict") in _ACCUSING])
     if summary["detail_families"]:
@@ -860,7 +865,7 @@ def bundle_for(key_out: dict, observations, groups, source_updated, *,
     ["resolver"] 原样。observations = 融合前证据行(EvidenceObservation);
     groups = [(分类类型, [行下标,…]), …](组判定从
     result["classifications"][ctype]["verdict"] 读,分组规则在
-    _registry.py:1209-1220,A1 不复刻);source_updated = 源名 → 更新时间串;
+    _merge.group_observations(#1041 单一真源),A1 不复刻);source_updated = 源名 → 更新时间串;
     republishes = 源名 → 转载自谁;raw_objects = 发布者对象(id → dict),
     原样进 bundle、一个字段不加。
 

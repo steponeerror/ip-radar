@@ -17,7 +17,7 @@ from ipdb import _registry
 from ipdb._evidence import Evidence
 from ipdb._registry import Registry
 from ipdb._sources._base import CsvSource
-from ipdb._stix_build import bundle_for, publisher_indicates
+from ipdb._stix_model._stix_build import bundle_for, publisher_indicates
 from ipdb._stix_model import (check_against_envelope, project_related,
                               project_related_objects, publisher_objects)
 from tests.core.stix_corpus import cached_bundles
@@ -389,7 +389,7 @@ def _corpus_case():
 def test_family_objects_skip_publisher_rows():
     """发布者行(extra.indicator_stix_id 是串)不产我们编号的家族对象
     (同一家族不出现两个编号;A2 S4 口径,变异 M11 的红位)。"""
-    from ipdb._stix_build import malware_id, malware_objects
+    from ipdb._stix_model._stix_build import malware_id, malware_objects
     from ipdb._types import EvidenceObservation
     pub = EvidenceObservation(
         source="ransomware_live", classification_type="blacklist",

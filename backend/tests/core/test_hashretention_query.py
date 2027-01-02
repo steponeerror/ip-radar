@@ -39,7 +39,7 @@ import main
 from conftest import SAME_ORIGIN
 from ipdb import _registry
 from ipdb._hashretention import RetentionStore
-from ipdb._stix_export import to_stix_bundle_for_key
+from ipdb._stix_model._stix_export import to_stix_bundle_for_key
 from ipdb._sources._base import CsvSource
 
 NOW = datetime.now(timezone.utc)

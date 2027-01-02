@@ -15,7 +15,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 _PROBE = textwrap.dedent("""
     import json
-    from ipdb._stix_export import to_stix_bundle, to_stix_bundle_for_key
+    from ipdb._stix_model._stix_export import to_stix_bundle, to_stix_bundle_for_key
     from ipdb._types import (
         LookupResult, MergedField, ClassificationAssessment, SourceAttribution,
     )

@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from ipdb._stix_export import to_stix_bundle
+from ipdb._stix_model._stix_export import to_stix_bundle
 from ipdb._types import (
     LookupResult, MergedField, ClassificationAssessment, SourceAttribution,
 )

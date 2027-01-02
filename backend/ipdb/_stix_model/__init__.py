@@ -1,5 +1,15 @@
 """Internal model → STIX 2.1 mapping tables and pure helpers (design cut A1).
 
+地图(#2388 波 1,包化):
+- 职责:内部模型 ↔ STIX 2.1 的映射表、种子/id 函数、时间回退、反向
+  (对象 → 内部模型)函数与信封交叉核对;正文是原 `_stix_model.py` 原文。
+- 入口:包外只用 `__all__` 里的 6 个名字;`_stix_build` / `_stix_export`
+  是包内卫星,包外生产代码不得伸进去(import 合同门第二节管)。
+- 改它先读:docs/reports/2027-01-02-restructure/design-revised.md §2.3/§2.4、
+  #678 A1 任务书、tests/core/test_stix_model_rules.py。
+- 不要放:stix2 构造(只在两卫星的 `_make` / `to_stix_bundle`)、
+  组合根装配逻辑(归 `routers/query.py`)、源数据读侧(归 `_registry`)。
+
 Task: #678 cut A step A1 — the mapping tables (对照表), seed/id functions,
 time fallback, reverse (object → internal model) functions, and the
 envelope cross-check. Everything here is a pure function over stdlib +
@@ -25,12 +35,12 @@ from datetime import datetime, timezone
 from typing import Literal, Mapping, Optional
 from uuid import UUID, uuid5
 
-from . import _keys
-from ._logodds import parse_ts
+from .. import _keys
+from .._logodds import parse_ts
 from ._stix_export import (_CLASSIFICATION_INDICATOR_TYPES, _NS,
                            _get_src_reliability, _is_authoritative)
-from ._types import (ClassificationAssessment, EvidenceObservation,
-                     LookupResult, SourceAttribution, _ACCUSING)
+from .._types import (ClassificationAssessment, EvidenceObservation,
+                      LookupResult, SourceAttribution, _ACCUSING)
 
 # uuid5 from a pre-encoded byte string (hashlib copy of uuid5's algorithm):
 # json.dumps can emit lone surrogates from source extra payloads, and
@@ -416,7 +426,7 @@ RELATION_DESTINATIONS: dict[str, tuple[Destination, ...]] = {
     "subdomain_to_registrable": (
         Destination("relationship_type", "standard", note="related-to"),
         Destination("description", "standard",
-                    note="带公共后缀表版本(照 _stix_export.py:277-293)"),
+                    note="带公共后缀表版本(照 to_stix_bundle_for_key 的 subdomain related-to 描述)"),
         Destination("x_ipradar_relation", "custom", note='"subdomain-of"'),
         Destination("x_ipradar_first_seen", "custom", empty_ok=True,
                     note="原样块 related 项的值"),
@@ -542,7 +552,7 @@ def evidence_id(key_type: str, key_value: str, obs: EvidenceObservation) -> str:
 
 def fused_indicator_id(key_type: str, key_value: str, ctype: str) -> str:
     """Fused-indicator id — pipe form, same expression as the existing key
-    endpoint (_stix_export.py:356) so the two paths converge on one id
+    endpoint (_stix_export.to_stix_bundle_for_key 的 Indicator id) so the two paths converge on one id
     (gate 5b pins it)."""
     return "indicator--" + str(uuid5(_NS, f"indicator|{key_type}|{key_value}|{ctype}"))
 
@@ -688,7 +698,7 @@ def resolution_target_spec(rec: Mapping) -> tuple[str, str, str] | None:
 
 def assessment_from_dict(d: dict) -> ClassificationAssessment:
     """Rebuild a ClassificationAssessment from its to_dict() shape (keys per
-    _types.py:252-269; sources items are {source, value, reliability,
+    _types.ClassificationAssessment.to_dict; sources items are {source, value, reliability,
     authoritative} dicts)."""
     return ClassificationAssessment(
         type=d["type"],
@@ -1331,3 +1341,20 @@ def project_related_objects(bundle: dict) -> list[dict]:
                 "object": _publisher_object_view(by_id.get(src) or {}),
             })
     return out
+
+
+# ── 末尾急切再导出(slim Q5;样板 _hashretention/__init__.py)──────────
+# 只列包外生产代码今天实际用到的名字(routers/query.py 组合根),
+# 每名带出处;新名字进包面先过 import 合同门(第二节)。
+from ._stix_build import bundle_for, publisher_indicates  # noqa: E402
+from ._stix_export import (append_related_objects, to_stix_bundle,  # noqa: E402
+                           to_stix_bundle_for_key)
+
+__all__ = [
+    "publisher_objects",       # routers/query.py GET /api/stix/bundle(A2 #1017)
+    "bundle_for",              # 同上,bundle 装配(A2)
+    "publisher_indicates",     # 同上,我方产关系(A2)
+    "to_stix_bundle",          # routers/query.py 老 IP 端点(#934)
+    "to_stix_bundle_for_key",  # routers/query.py 键端点(#1747)
+    "append_related_objects",  # routers/query.py 追加段(fix-B2 #1017)
+]

@@ -2179,7 +2179,7 @@ _HAND_CHECKLIST = (
     "带钥源只在 ops/agent-v2/bench/add-domain/keyless-rules.json 登记一行"
     "(不重冻,所有者 2026-12-10 裁)",
     "许可裁决面:backend/ipdb/_registry.py 的 _LICENSE_DISABLED 与 "
-    "backend/ipdb/_stix_export.py 的 _EXPORT_EXCLUDED_SOURCES"
+    "backend/ipdb/_stix_model/_stix_export.py 的 _EXPORT_EXCLUDED_SOURCES"
     "(撤源时顺手摘名)",
     "backend/ipdb/_eval/incident_replay.py 与 "
     "backend/ipdb/_eval/quality_contract.json(撤到它点名的源时才改)",

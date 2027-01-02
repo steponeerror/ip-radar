@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from ipdb._stix_export import _CLASSIFICATION_INDICATOR_TYPES
+from ipdb._stix_model._stix_export import _CLASSIFICATION_INDICATOR_TYPES
 from ipdb._stix_model import (EVIDENCE_ACCUSING_DESTINATIONS,
                               EVIDENCE_OTHER_DESTINATIONS,
                               OPINION_DESTINATIONS,

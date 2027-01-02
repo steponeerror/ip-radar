@@ -110,5 +110,5 @@ def test_t3_single_get_literal_inside_effective_reliability():
 def test_t3_stix_export_no_longer_imports_the_table():
     # _stix_export 改 import effective_reliability,不再 import 表本体
     import inspect
-    from ipdb import _stix_export
+    from ipdb._stix_model import _stix_export
     assert "SOURCE_RELIABILITY" not in inspect.getsource(_stix_export)

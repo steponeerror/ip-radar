@@ -112,7 +112,7 @@ def build_bundle(case: Case, meta: dict | None = None) -> dict:
     """Run bundle_for for one corpus case with the corpus's own metadata
     (asof / source_updated / republishes). Import is function-local so the
     pure-function test file stays loadable without stix2."""
-    from ipdb._stix_build import bundle_for
+    from ipdb._stix_model._stix_build import bundle_for
     meta = meta or corpus_meta()
     return bundle_for(case.key_out, case.observations, case.groups,
                       meta["source_updated"], asof=meta["asof"],

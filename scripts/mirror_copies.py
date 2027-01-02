@@ -32,7 +32,7 @@ measure() 与 backend/ipdb/_disk_ledger.py 同口径;与 du --apparent-size
 这边回答「转载副本具体是谁、占多少」。
 
 限制(写进清单脚注):STIX 构建的源运行时才灌 republishes
-(backend/ipdb/_stix_build.py),import 期读不到,清单以 import 期为准。
+(backend/ipdb/_stix_model/_stix_build.py),import 期读不到,清单以 import 期为准。
 _entry_bytes 不计目录自身占的块(只计文件);子项不跟符号链接,但根路径若
 本身是指向目录的符号链接,scandir 会跟进(与头注「不跟符号链接」的差异
 只在这一个入口,一审 P3-6/#2318)。
