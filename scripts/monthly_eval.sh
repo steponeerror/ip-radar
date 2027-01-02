@@ -54,7 +54,9 @@
 # check_family(缺一即死);产物进月报「域名 / 网址 / 文件哈希的证据」节(monthly.py
 # load_keyed_evidence / render_keyed_evidence),rc=0 却没落本轮新件时
 # 整轮在报告族校验处退出 1。
-# ⑤ 每命令打印尾行摘要(腿日志全文落 monthly/logs/,#468) ⑥ 报告族齐全校验 → 评估报告推送(#453:rsync
+# ⑤ 每命令打印尾行摘要(腿日志全文落 monthly/logs/,#468;run_step 与
+# keyed-evidence 腿的尾行带逐腿峰值 RSS peak-rss=<MB>,其余腿尾行不带,#2369
+# T5,/usr/bin/time -v) ⑥ 报告族齐全校验 → 评估报告推送(#453:rsync
 # 本轮逐源 verdict 件+model/model-*.json 到生产卷 eval/monthly/,推失败
 # 记红态心跳照写结尾非零)→ 生产 volume 心跳推送(S5)。
 # 自验:`bash -n scripts/monthly_eval.sh`(语法);`bash scripts/monthly_eval.sh
@@ -165,6 +167,22 @@ if [ "$DRY_RUN" != 1 ]; then
   fi
 fi
 
+# #2369 T5 review-r1 P2-2:time 套壳后 /usr/bin/time 成硬依赖,缺件 →
+# 全腿 rc=127 且无读数;开跑前 fail-fast(干跑不执行腿,豁免)
+if [ "$DRY_RUN" != 1 ]; then
+  [ -x /usr/bin/time ] || { echo "拒绝: 缺 GNU time(/usr/bin/time)" >&2; exit 1; }
+fi
+
+_peak_rss_mb() {  # <time -v -o 报告件> → 峰值 RSS 整数 MB(#2369 T5);无读数 → 空串
+  # int() 向下取整:<1 MiB 会出 peak-rss=0MB(r1 P2-3)。两处 time 调用点均钉
+  # LC_ALL=C(r2 P2-A):time -v 报告文案与数字格式不随环境漂,否则非英文
+  # locale 下这行 awk 静默丢读数。ru_maxrss 口径(r2 P3-D):进程树内单进程
+  # 高水位,exec 换 mm 时内核把旧 mm 高水位并进 maxrss——读数 = max(bash 垫层
+  # 峰值, python 峰值),取 max 不相加:垫层不把真腿读数抬高;带垫 3652 kB /
+  # 直挂 1872 kB 量的是 bash 桩件自己,3 MB 只是小进程读数的下限。
+  awk '/Maximum resident set size/{printf "%d", int($NF/1024); exit}' "$1" 2>/dev/null || :
+}
+
 run_step() {  # run_step <label> <ipdb._eval args...> — 执行并打印尾行摘要;rc=命令退出码
   # 管线 rc 显式捕获后 return(不靠 set -e 在函数内炸出——调用方在 || 语境下调
   # 用时 set -e 全程失效,靠尾命令 echo 会吞 rc;终审修单 F4 判例)
@@ -181,12 +199,36 @@ run_step() {  # run_step <label> <ipdb._eval args...> — 执行并打印尾行�
   if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑不建目录不写文件(#468)
   mkdir -p "$LOG_DIR"
   # cwd 须在 backend/(模块路径 ipdb);报告目录用绝对路径防 cwd 歧义
+  # #2369 T5(逐腿峰值读数):/usr/bin/time -v 套壳量每腿峰值 RSS。报告经
+  # -o 走 mktemp 临时件,不直接进腿日志——否则 tail 尾行摘要会被 time 的
+  # 报告行顶掉(eval 本身的末行才是腿的结论);读数抽成 MB 并进尾行
+  # peak-rss=<MB>,原始报告随后附到腿日志末尾存档(腿日志自带读数)。
+  # 不落 logs/ 旁文件:级联测试按腿名精确数 logs/ 份数
+  # (backend/tests/eval/test_monthly_eval_cascade.py 的 leg-logs 用例)。
+  # time→python3 中间垫一层 bash -c exec:PATH 桩(级联测试)的 python3
+  # 首行带缩进、shebang 不在第 0 字节(实证:夹具字节 head -c 24 =
+  # 4 空格 + "#!/usr/bin/env bash";成因是 PY_STUB 字面量里 printf 格式串
+  # 的 \n 转义成真换行、续行顶格,textwrap.dedent 公共前缀为 0、不去缩进),
+  # 内核 ENOEXEC,直挂 time 时 glibc execvp 按 POSIX 回落执行 /bin/sh
+  # (dash),dash 撞桩里的 bash 语法必红(实测红:级联用例报
+  # "stubs/python3: 12: [[: not found",去掉垫层单用例即红、垫回即绿);
+  # bash 直跑子命令时用 bash 自己的 ENOEXEC 回落按 bash 解释,与无 time
+  # 的基线行为一致。
+  local rss_tmp; rss_tmp=$(mktemp)
+  # 调用点都在 || 语境、函数内 set -e 失效:mktemp 失败(变量空)时
+  # "/usr/bin/time -o \"\"" 会由 time 自己报错退出,腿红但指不到 TMPDIR(r1 P2-1)
+  [ -n "$rss_tmp" ] || { echo "拒绝: mktemp 失败(TMPDIR 不可写或已满?)" >&2; return 1; }
   ( cd "$REPO/backend" && \
       IP_RADAR_DATA_DIR="$DATA_DIR" \
       IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
       IP_RADAR_EVAL_ENV=monthly \
-      python3 -m ipdb._eval "$@" ) 2>&1 | tee "$log" || rc=$?
-  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+      LC_ALL=C /usr/bin/time -v -o "$rss_tmp" \
+      bash -c 'exec python3 -m ipdb._eval "$@"' _ \
+      "$@" ) 2>&1 | tee "$log" || rc=$?
+  local rss; rss=$(_peak_rss_mb "$rss_tmp")
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')${rss:+ peak-rss=${rss}MB}"
+  if [ -s "$rss_tmp" ]; then cat "$rss_tmp" >> "$log"; fi
+  rm -f "$rss_tmp"
   return "$rc"
 }
 
@@ -333,6 +375,21 @@ run_step_face() {  # run_step <label> <ipdb._eval args...> 的旧面补跑变体
   return "$rc"
 }
 
+_timed_keyed_step() {  # <time 报告件> <stdout 产物件> <腿日志> <ipdb._eval args…>(#2369 T5 r1 P2-5 单源)
+  # keyed 三步同壳(env 四件、/usr/bin/time -v、bash -c exec 垫层)抽一处;
+  # stdout 进产物件、stderr 追加进腿日志,rc 透传由调用方在 || 语境自行捕获。
+  # 垫层理由同 run_step 顶部注释。
+  local rss_tmp=$1 out=$2 log=$3; shift 3
+  ( cd "$REPO/backend" && \
+      IP_RADAR_DATA_DIR="$DATA_DIR" \
+      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
+      IP_RADAR_EVAL_ENV=monthly \
+      PYTHONHASHSEED=0 \
+      LC_ALL=C /usr/bin/time -v -o "$rss_tmp" \
+      bash -c 'exec python3 -m ipdb._eval "$@"' _ \
+      "$@" ) > "$out" 2>> "$log"
+}
+
 run_keyed_evidence() {  # #1416 E3 域名 / 网址 / 文件哈希的证据腿:三步各落一份 JSON 到 model/
   # 不进 LEG_ORDER(同 scan-equiv #500:那个数组的每一项 = 一条 `python3 -m
   # ipdb._eval <旗标>` 腿,本腿是多步);rc 进 LEG_RC[keyed-evidence],
@@ -359,37 +416,50 @@ run_keyed_evidence() {  # #1416 E3 域名 / 网址 / 文件哈希的证据腿:�
   if [ "$DRY_RUN" = 1 ]; then return 0; fi  # 干跑只打印命令,不建目录不写文件(#468)
   mkdir -p "$LOG_DIR" "$model_dir"
   : > "$log"
+  # #2369 T5:三进程各套 /usr/bin/time -v 量峰值 RSS(mktemp -o 临时件,
+  # stdout JSON 产物与 stderr 腿日志都保持纯净);尾行并报各步 MB;原始
+  # 报告在尾行算完后附到腿日志末尾存档(报告自带 Command being timed 行,
+  # 归属自明)。不落 logs/ 旁文件、bash -c exec 垫层的理由同 run_step。
+  local t1; t1=$(mktemp)
+  local t2; t2=$(mktemp)
+  local t3; t3=$(mktemp)
+  local _t
+  # 同 run_step:|| 语境下 set -e 失效,三件统一判一次(r1 P2-1);守卫在
+  # 函数尾清理循环之前 return,t1/t2 成功而 t3 失败时会漏两份空临时件,
+  # return 前先清(GNU rm -f "" 会报错,带 -n 判;r2 P3-C = OCR-2375-1)
+  [ -n "$t1" ] && [ -n "$t2" ] && [ -n "$t3" ] || {
+    echo "拒绝: mktemp 失败(TMPDIR 不可写或已满?)" >&2
+    for _t in "$t1" "$t2" "$t3"; do [ -n "$_t" ] && rm -f "$_t"; done
+    return 1
+  }
   local step_rc=0
   echo "==> 第 1 步(keyed-scorecard)" >> "$log"
-  ( cd "$REPO/backend" && \
-      IP_RADAR_DATA_DIR="$DATA_DIR" \
-      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
-      IP_RADAR_EVAL_ENV=monthly \
-      PYTHONHASHSEED=0 \
-      python3 -m ipdb._eval --keyed-scorecard --asof "$asof" --json ) \
-      > "$model_dir/keyed-scorecard-$run_id.json" 2>> "$log" || step_rc=$?
+  _timed_keyed_step "$t1" "$model_dir/keyed-scorecard-$run_id.json" "$log" \
+      --keyed-scorecard --asof "$asof" --json || step_rc=$?
   if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
   echo "==> 第 2 步(keyed-ablation)" >> "$log"
   step_rc=0
-  ( cd "$REPO/backend" && \
-      IP_RADAR_DATA_DIR="$DATA_DIR" \
-      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
-      IP_RADAR_EVAL_ENV=monthly \
-      PYTHONHASHSEED=0 \
-      python3 -m ipdb._eval --keyed-ablation --asof "$asof" --json ) \
-      > "$model_dir/keyed-ablation-$run_id.json" 2>> "$log" || step_rc=$?
+  _timed_keyed_step "$t2" "$model_dir/keyed-ablation-$run_id.json" "$log" \
+      --keyed-ablation --asof "$asof" --json || step_rc=$?
   if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
   echo "==> 第 3 步(keyed-verdict-readout)" >> "$log"
   step_rc=0
-  ( cd "$REPO/backend" && \
-      IP_RADAR_DATA_DIR="$DATA_DIR" \
-      IP_RADAR_EVAL_DIR="$REPO/backend/data/eval" \
-      IP_RADAR_EVAL_ENV=monthly \
-      PYTHONHASHSEED=0 \
-      python3 -m ipdb._eval --keyed-verdict-readout --json ) \
-      > "$model_dir/keyed-verdict-$run_id.json" 2>> "$log" || step_rc=$?
+  _timed_keyed_step "$t3" "$model_dir/keyed-verdict-$run_id.json" "$log" \
+      --keyed-verdict-readout --json || step_rc=$?
   if [ "$step_rc" != 0 ] && [ "$rc" = 0 ]; then rc=$step_rc; fi
-  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')"
+  local r1; r1=$(_peak_rss_mb "$t1")
+  local r2; r2=$(_peak_rss_mb "$t2")
+  local r3; r3=$(_peak_rss_mb "$t3")
+  # 尾行同 run_step 的 peak-rss=<MB> 一字一键(r1 P2-4:2 月轮日志落地前改形零成本,落地后改形即破坏解析)
+  local rss_note=""
+  [ -n "$r1" ] && rss_note="$rss_note peak-rss-scorecard=${r1}MB"
+  [ -n "$r2" ] && rss_note="$rss_note peak-rss-ablation=${r2}MB"
+  [ -n "$r3" ] && rss_note="$rss_note peak-rss-verdict-readout=${r3}MB"
+  echo "-- [$label 尾行] $(tail -n 2 "$log" | tr '\n' ' ')${rss_note:+$rss_note}"
+  for _t in "$t1" "$t2" "$t3"; do
+    if [ -s "$_t" ]; then cat "$_t" >> "$log"; fi
+    rm -f "$_t"
+  done
   return "$rc"
 }
 
