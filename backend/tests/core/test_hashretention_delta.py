@@ -30,15 +30,23 @@ from ipdb._hashretention._layout import (
     RetentionError,
     RetentionUnavailable,
     canonical_json,
+    decode_stats,
+    fmt_round,
     hash_key,
     hash_prefix,
     index_base,
+    raw_path,
     read_meta,
     read_sources,
     ts_number,
     write_meta,
 )
-from ipdb._hashretention._store import RetentionStore
+from ipdb._hashretention._raw import read_raw
+from ipdb._hashretention._store import (
+    RetentionReader,
+    RetentionStore,
+    rebuild_from_raw,
+)
 from ipdb._sources import _lmdb
 
 S = "s1"
@@ -773,3 +781,182 @@ def test_delta_guard_samples_large_list(tmp_path, caplog):
     assert 1 <= len(stat_calls) <= 256                 # 抽样分支:样本数 ≤ 上限
     assert "guard sample failed (stats row missing" in caplog.text
     plan.close()
+
+
+# ── S3(票 #2359):轮末三步(消失键回写 → 清单落位 → meta)──────────
+# 钉什么(任务书 task-S3-round-end.md;设计稿 §4.2/§4.3、§8.3
+# T-D2/D4/D8/D9/D10):带 plan 的轮在轮末多做三步;不带 plan 的轮 meta
+# 整条重建,天然没有 list / last_delta。R1 重开(2027-01-03):带 plan
+# 的轮 untouched 组不经 _apply_group,消失键与 untouched 的锚时间唯一
+# 来源是轮末回写(冻结在上一轮 round_at)。
+
+T_R3 = datetime(2026, 12, 13, 4, 10, 0, tzinfo=timezone.utc)
+
+
+def _round_plan(root):
+    """S3 台面:只 Plan.open;bind 由 apply_round 自己接本轮写事务
+    (探针 = w.txn.get,不另开读环境——同进程同路径二次 open,py-lmdb
+    直接拒)。"""
+    return _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+
+
+def _stats_snapshot(root) -> dict:
+    base = index_base(root)
+    env, sdb, _edb = _index.open_env_read(_lmdb.env_dir(base, _lmdb.read_ptr(base)))
+    try:
+        with env.begin() as txn:
+            return {k: txn.get(k, db=sdb) for k, _ in txn.cursor(db=sdb)}
+    finally:
+        env.close()
+
+
+def _evidence_get(root, skey: bytes):
+    base = index_base(root)
+    env, _sdb, edb = _index.open_env_read(_lmdb.env_dir(base, _lmdb.read_ptr(base)))
+    try:
+        with env.begin() as txn:
+            return txn.get(skey, db=edb)
+    finally:
+        env.close()
+
+
+def test_round_end_publishes_list_and_freezes_untouched(tmp_path):
+    """T-D2 轮末三步(二轮同内容):untouched == n、原始文件零行、统计
+    行逐字节不动(锚时间冻在上一轮)、清单落位第 2 版(report.list_seq)、
+    meta list / last_delta / stats_count 同一次 write_meta、tmp 无残留、
+    第 1 版还在(保当版 + 上一版,所有者 R6)。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))            # 第 1 版(meta list=1)
+
+    before = _stats_snapshot(root)
+    plan = _round_plan(root)
+    report = store.apply_round(
+        S, T_R2,
+        plan.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=6, plan=plan)
+    assert (report.untouched, report.gone) == (3, 0)
+    assert (report.list_seq, report.baseline) == (2, "list")
+    assert report.raw_lines == 0
+    assert _stats_snapshot(root) == before             # 逐字节:锚时间不推
+    rr = read_raw(raw_path(root, S, T_R2.date()))
+    assert rr.rows == [] and rr.bad_lines == 0     # 原始文件零行
+    meta = read_meta(root)
+    rec = meta["sources"][S]
+    assert rec["list"] == 2
+    assert rec["last_delta"] == {"baseline": "list",
+                                 "untouched": 3, "gone": 0}
+    assert meta["stats_count"] == len(before)
+    with _list.open_list_read(_list.list_dir(root, S, 2)).begin() as txn:
+        assert txn.stat()["entries"] == 3
+        for r in rows:                                 # 新版清单值同款字节串
+            assert txn.get(_digest(r["k"])) == _expect_fp([r]) + hash_prefix(r["k"])
+    assert _list.list_dir(root, S, 1).exists()         # 上一版保留
+    assert _no_tmp_left(root)
+
+
+def test_round_end_gone_key_frozen_at_prev_round(tmp_path, caplog):
+    """T-D4 消失键回写:删一键的轮——gone == 1、无 missing WARNING、该键
+    统计行逐字节不动(锚时间冻在上一轮 round_at、rounds 不加)、证据行
+    仍在、meta 记 last_delta.gone == 1;第三轮键回来了 gone == 0。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))
+    skey3 = hash_key(_canon(3), _sid(root))
+    stats_before = _stats_snapshot(root)
+    ev_before = _evidence_get(root, skey3)
+
+    plan = _round_plan(root)
+    with caplog.at_level(logging.WARNING):
+        report = store.apply_round(
+            S, T_R2,
+            plan.filter(lambda: iter([_row(1), _row(2)]),
+                        stop_requested=lambda: False),
+            epoch=6, plan=plan)
+    assert (report.gone, report.untouched) == (1, 2)
+    assert "gone key has no stats row" not in caplog.text
+    stats_after = _stats_snapshot(root)
+    assert stats_after[skey3] == stats_before[skey3]   # 逐字节:锚时间、rounds 都不动
+    assert decode_stats(stats_after[skey3]).last_listed_ts == ts_number(T_R1)
+    assert _evidence_get(root, skey3) == ev_before     # 证据行仍在
+    meta = read_meta(root)
+    assert meta["sources"][S]["list"] == 2
+    assert meta["sources"][S]["last_delta"] == {"baseline": "list",
+                                                "untouched": 2, "gone": 1}
+
+    plan2 = _round_plan(root)
+    report3 = store.apply_round(
+        S, T_R3,
+        plan2.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=7, plan=plan2)
+    assert report3.gone == 0                           # 清单已更新,不再报消失
+    assert report3.untouched == 2                      # 键 3 回来了:走 pass 进索引
+
+
+def test_round_end_no_plan_round_leaves_no_list(tmp_path, monkeypatch):
+    """T-D9 不带 plan 的归档轮(_hook 关闭开关路径):meta 的 sources[S]
+    整条重建,无 list / last_delta——下一轮带 plan 以空基线开。"""
+    from ipdb import _strkeys
+    from ipdb._hashretention import _hook
+    from tests.core.test_strkeys import _Ev, _FakeSrc
+
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))        # 第 1 版(meta list=1)
+    plan = _round_plan(root)
+    store.apply_round(
+        S, T_R2,
+        plan.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=6, plan=plan)
+    assert read_meta(root)["sources"][S]["list"] == 2
+
+    monkeypatch.setenv("IP_RADAR_RETENTION_SORTED_FEED", "0")
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    src = _FakeSrc(src_dir,
+                   [("md5:" + "a" * 32,
+                     _Ev({"classification_type": "c2-server",
+                          "verdict": "malicious", "reliability": 0.7}))])
+    _strkeys.stage_keys(src).commit()
+    _hook.archive_keys_base(S, _strkeys.keys_base(src),
+                            root=root, round_at=T_R3, store=store)
+
+    rec = read_meta(root)["sources"][S]
+    assert "list" not in rec and "last_delta" not in rec
+    assert rec["round_at"] == fmt_round(T_R3)
+
+    plan2 = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan2.baseline == "empty"                   # 下一轮空基线
+    plan2.close()
+
+
+def test_round_end_rebuild_from_raw_leaves_no_list(tmp_path):
+    """T-D10 重建路径:rebuild_from_raw 后 meta sources[S] 无 list /
+    last_delta,下一轮带 plan 以空基线开(清单是派生件,不进重建面)。"""
+    rows = [_row(1), _row(2), _row(3)]
+    root = tmp_path / "hr"
+    store = RetentionStore(root)
+    store.apply_round(S, T_R1, rows, epoch=5)
+    _publish_list(root, lambda: iter(rows))        # 第 1 版(meta list=1)
+    plan = _round_plan(root)
+    store.apply_round(
+        S, T_R2,
+        plan.filter(lambda: iter(rows), stop_requested=lambda: False),
+        epoch=6, plan=plan)
+    assert read_meta(root)["sources"][S]["list"] == 2
+
+    rebuild_from_raw(root)
+
+    rec = read_meta(root)["sources"][S]
+    assert "list" not in rec and "last_delta" not in rec
+    plan2 = _delta.Plan.open(root, S, map_size=TEST_MAP_SIZE)
+    assert plan2.baseline == "empty"
+    plan2.close()
+
+
